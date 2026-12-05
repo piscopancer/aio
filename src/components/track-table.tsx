@@ -18,11 +18,13 @@ import { Hint } from '@/components/hint'
 import { Marquee } from '@/components/marquee'
 import { Equalizer } from '@/components/equalizer'
 import { TrackMenu } from '@/components/track-menu'
+import { type TrackRowStatus, trackArtistText, trackTitleColor } from '@/components/track-text'
 import { startTrackDrag } from '@/lib/dnd'
 import { formatClock } from '@/lib/format'
 import { useLocateRequest } from '@/lib/locate'
 import { contextKey, currentItem, player, showOrder, useIsPlayingFrom, usePlayer } from '@/lib/player'
 import { mutations } from '@/lib/query'
+import { matchesFirst, trackMatcher } from '@/lib/search'
 import { type TrackSort, type TrackSortKey, cycleTrackSort, sortTracks, useTrackSorts } from '@/lib/track-sort'
 import { cn } from '@/lib/utils'
 import { useMainListVirtualizer } from '@/lib/virtual'
@@ -35,25 +37,17 @@ const columns = {
   album: 'grid-cols-[2.5rem_minmax(0,1fr)_4.5rem]',
 } as const
 
-/** How a row relates to the player: `elsewhere` means the same track plays from another view. */
-type RowStatus = 'idle' | 'playing' | 'paused' | 'elsewhere'
-
-const titleColor = {
-  idle: 'text-foreground',
-  playing: 'text-primary',
-  paused: 'text-primary',
-  elsewhere: 'text-primary-dim',
-} as const satisfies Record<RowStatus, string>
-
 type DropEdge = 'before' | 'after'
 
 /** Virtualized track list of a view, sortable by its column headers; playing from it makes `context` the playback context, in the order shown. */
 export function TrackTable({
   tracks: pageTracks,
   context: pageContext,
+  query,
 }: {
   tracks: Track[]
   context: PlaybackContext
+  query: string
 }) {
   const key = contextKey(pageContext)
   // pages build a fresh context object on every render, which would defeat the memoized rows
@@ -61,15 +55,17 @@ export function TrackTable({
   const layout = context.kind === 'album' ? 'album' : 'full'
   const sort = useTrackSorts((sorts) => sorts[context.kind])
   const tracks = useMemo(() => sortTracks(pageTracks, sort), [pageTracks, sort])
-  // a sorted table hands its order to the player for as long as it is shown
+  const rows = useMemo(() => matchesFirst(tracks, trackMatcher(query)), [tracks, query])
+  const grouped = rows[0]?.match === true && rows.at(-1)?.match === false
+  // the player follows the order of the visible table when the rows have been rearranged
   useEffect(() => {
-    if (sort === undefined) return undefined
+    if (sort === undefined && !grouped) return undefined
     return showOrder(
       context,
-      tracks.map((track) => track.id),
+      rows.map(({ item }) => item.id),
     )
-  }, [context, sort, tracks])
-  const { listRef, items, totalSize, scrollMargin, centerRow } = useMainListVirtualizer(tracks.length, ROW_HEIGHT)
+  }, [context, sort, grouped, rows])
+  const { listRef, items, totalSize, scrollMargin, centerRow } = useMainListVirtualizer(rows.length, ROW_HEIGHT)
   const currentId = usePlayer((state) => currentItem(state)?.track.id)
   const isPlaying = usePlayer((state) => state.isPlaying)
   const playingHere = useIsPlayingFrom(context)
@@ -78,17 +74,17 @@ export function TrackTable({
   // a passive effect, so the song is centred after the main view has put back the scroll of the page it opened
   useEffect(() => {
     if (locate?.key !== key) return
-    useLocateRequest.setState({ request: null })
-    const index = tracks.findIndex((track) => track.id === locate.trackId)
+    const index = rows.findIndex(({ item }) => item.id === locate.trackId)
     if (index < 0) return
+    useLocateRequest.setState({ request: null })
     setSelected(locate.trackId)
     centerRow(index)
-  }, [locate, key, tracks, centerRow])
+  }, [locate, key, rows, centerRow])
   const playlistReorder = usePlaylistReorder(context, tracks)
-  // dragging a song to a new place only makes sense in the playlist's own order
-  const reorder = sort === undefined ? playlistReorder : undefined
+  // drag positions refer to the playlist's own order, so pause reordering while the table groups matches
+  const reorder = sort === undefined && !grouped ? playlistReorder : undefined
 
-  const statusOf = (id: TrackId): RowStatus => {
+  const statusOf = (id: TrackId): TrackRowStatus => {
     if (id !== currentId) return 'idle'
     if (!playingHere) return 'elsewhere'
     return isPlaying ? 'playing' : 'paused'
@@ -96,6 +92,11 @@ export function TrackTable({
 
   return (
     <div className="px-6 pb-10">
+      {rows[0]?.match === false && (
+        <p role="status" className="sr-only">
+          No matching songs
+        </p>
+      )}
       <div
         className={cn(
           'sticky top-0 z-10 -mx-6 mb-2 grid h-9 items-center gap-4 border-b bg-surface px-10 text-sm text-muted-foreground',
@@ -117,8 +118,9 @@ export function TrackTable({
       </div>
       <div ref={listRef} className="relative" style={{ height: totalSize }}>
         {items.map((item) => {
-          const track = tracks[item.index]
-          if (track === undefined) return null
+          const row = rows[item.index]
+          if (row === undefined) return null
+          const { item: track, match } = row
           return (
             // scrolling only moves this wrapper; the memoized row inside renders again only when its own data changes
             <div
@@ -136,6 +138,7 @@ export function TrackTable({
                 position={layout === 'album' ? (track.trackNo ?? item.index + 1) : item.index + 1}
                 status={statusOf(track.id)}
                 selected={selected === track.id}
+                dimmed={!match}
                 dropEdge={reorder?.drop?.trackId === track.id ? reorder.drop.edge : undefined}
                 reorder={reorder?.handlers}
                 onSelect={setSelected}
@@ -156,6 +159,7 @@ const TrackRow = memo(function TrackRow({
   position,
   status,
   selected,
+  dimmed,
   dropEdge,
   reorder,
   onSelect,
@@ -164,8 +168,9 @@ const TrackRow = memo(function TrackRow({
   context: PlaybackContext
   layout: keyof typeof columns
   position: number
-  status: RowStatus
+  status: TrackRowStatus
   selected: boolean
+  dimmed: boolean
   dropEdge: DropEdge | undefined
   reorder: ReorderHandlers | undefined
   onSelect: (id: TrackId) => void
@@ -190,6 +195,7 @@ const TrackRow = memo(function TrackRow({
           'data-[drop=after]:shadow-[inset_0_-2px_0_var(--primary)] data-[drop=before]:shadow-[inset_0_2px_0_var(--primary)]',
           columns[layout],
           selected && 'bg-foreground/20 hover:bg-foreground/20',
+          dimmed && 'opacity-35',
           track.presence !== 'present' && 'text-muted-foreground *:not-first:opacity-50',
         )}
       >
@@ -207,11 +213,8 @@ const TrackRow = memo(function TrackRow({
         <div className="flex min-w-0 items-center gap-3">
           {layout === 'full' && <Cover src={track.cover} kind="track" className="size-10 rounded-sm" />}
           <div className="flex min-w-0 flex-col">
-            <Marquee className={titleColor[status]}>{track.title}</Marquee>
-            <ArtistLinks
-              artists={track.artists}
-              className="text-sm text-muted-foreground group-hover:text-foreground"
-            />
+            <Marquee className={cn('text-base', trackTitleColor[status])}>{track.title}</Marquee>
+            <ArtistLinks artists={track.artists} className={trackArtistText} />
           </div>
         </div>
         {layout === 'full' &&
@@ -225,7 +228,7 @@ const TrackRow = memo(function TrackRow({
               </Link>
             </Marquee>
           ))}
-        <span className="mr-4 justify-self-end text-sm text-muted-foreground tabular-nums">
+        <span className="pr-4 text-right text-sm text-muted-foreground tabular-nums">
           {formatClock(track.durationMs)}
         </span>
       </div>
@@ -288,14 +291,14 @@ function UnplayableMark({ presence }: { presence: keyof typeof unplayable }) {
   )
 }
 
-function IndexCell({ status, position, onPlay }: { status: RowStatus; position: number; onPlay: () => void }) {
+function IndexCell({ status, position, onPlay }: { status: TrackRowStatus; position: number; onPlay: () => void }) {
   const Icon = status === 'playing' ? PauseIcon : PlayIcon
   return (
     <div className="flex justify-center">
       <span
         className={cn(
           'tabular-nums group-hover:hidden',
-          status === 'idle' ? 'text-muted-foreground' : titleColor[status],
+          status === 'idle' ? 'text-muted-foreground' : trackTitleColor[status],
         )}
       >
         {status === 'playing' ? <Equalizer /> : position}

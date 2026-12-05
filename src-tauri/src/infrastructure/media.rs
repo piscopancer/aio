@@ -1,5 +1,6 @@
 //! Streaming sites read through yt-dlp and plain HTTP, and the tags written into downloaded files with lofty.
 
+use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 use std::process::{Child, Stdio};
@@ -18,12 +19,15 @@ use super::files::{main_tag, set_song_tags};
 use super::tools::{ToolKit, command, fetch_error, kill_tree, last_error};
 use crate::application::error::{AppError, AppResult};
 use crate::application::ports::{FetchJob, FetchProgress, MediaSource, SpotifyTrack, VideoInfo};
-use crate::application::views::CoverSource;
-use crate::domain::download::{AudioQuality, Candidate, DownloadError, VideoFacts, year_of};
+use crate::application::views::{CoverSource, PlaylistPreview, PlaylistSong};
+use crate::domain::artists::Artists;
+use crate::domain::download::{AudioQuality, Candidate, DownloadError, SongLink, VideoFacts, guess_tags, year_of};
 use crate::domain::tags::SongTags;
 
 /// How many search results are compared by length when matching a Spotify track.
 const SEARCH_RESULTS: u32 = 5;
+/// Spotify's public playlist embed exposes at most the first hundred entries.
+const SPOTIFY_EMBED_LIMIT: u32 = 100;
 /// Marks the progress lines Aio asks yt-dlp for, among everything else it prints.
 const PROGRESS_MARK: &str = "aio-progress";
 /// Some sites send a stripped page to clients that do not look like a browser.
@@ -81,6 +85,28 @@ impl YtDlpMedia {
     Ok(bytes)
   }
 
+  fn spotify_entity(&self, kind: &str, id: &str) -> AppResult<Value> {
+    let page = self
+      .http
+      .get(&format!("https://open.spotify.com/embed/{kind}/{id}"))
+      .call()
+      .map_err(fetch_error)?
+      .into_body()
+      .read_to_string()
+      .map_err(fetch_error)?;
+    let missing = || AppError::Fetch(format!("Spotify did not describe this {kind}"));
+    let data = page
+      .split_once(r#"<script id="__NEXT_DATA__" type="application/json">"#)
+      .and_then(|(_, rest)| rest.split_once("</script>"))
+      .map(|(json, _)| json)
+      .ok_or_else(missing)?;
+    let mut data: Value = serde_json::from_str(data).map_err(fetch_error)?;
+    data
+      .pointer_mut("/props/pageProps/state/data/entity")
+      .map(Value::take)
+      .ok_or_else(missing)
+  }
+
   /// The image `cover` points to, cut to a centred square and saved as JPEG, the cover shape the app shows.
   fn square_cover(&self, cover: &CoverSource) -> AppResult<Vec<u8>> {
     let bytes = match cover {
@@ -93,6 +119,23 @@ impl YtDlpMedia {
 }
 
 impl MediaSource for YtDlpMedia {
+  fn youtube_playlist(&self, id: &str) -> AppResult<PlaylistPreview> {
+    let url = format!("https://www.youtube.com/playlist?list={id}");
+    let playlist = self.json(&[
+      "--yes-playlist",
+      "--flat-playlist",
+      "--dump-single-json",
+      "--skip-download",
+      &url,
+    ])?;
+    playlist_preview(&playlist, "entries", youtube_playlist_song, None)
+  }
+
+  fn spotify_playlist(&self, id: &str) -> AppResult<PlaylistPreview> {
+    let playlist = self.spotify_entity("playlist", id)?;
+    playlist_preview(&playlist, "trackList", spotify_playlist_song, Some(SPOTIFY_EMBED_LIMIT))
+  }
+
   fn video(&self, url: &str) -> AppResult<VideoInfo> {
     let info = self.json(&["--dump-single-json", "--skip-download", url])?;
     let text = |key: &str| info.get(key).and_then(Value::as_str).map(str::to_owned);
@@ -178,23 +221,7 @@ impl MediaSource for YtDlpMedia {
 
   /// Reads the track from Spotify's embed page, which carries its data as JSON and needs no account.
   fn spotify_track(&self, id: &str) -> AppResult<SpotifyTrack> {
-    let page = self
-      .http
-      .get(&format!("https://open.spotify.com/embed/track/{id}"))
-      .call()
-      .map_err(fetch_error)?
-      .into_body()
-      .read_to_string()
-      .map_err(fetch_error)?;
-    let data = page
-      .split_once(r#"<script id="__NEXT_DATA__" type="application/json">"#)
-      .and_then(|(_, rest)| rest.split_once("</script>"))
-      .map(|(json, _)| json)
-      .ok_or_else(|| AppError::Fetch("Spotify did not describe this track".into()))?;
-    let data: Value = serde_json::from_str(data).map_err(fetch_error)?;
-    let entity = data
-      .pointer("/props/pageProps/state/data/entity")
-      .ok_or_else(|| AppError::Fetch("Spotify did not describe this track".into()))?;
+    let entity = self.spotify_entity("track", id)?;
     let title = entity
       .get("name")
       .or_else(|| entity.get("title"))
@@ -346,6 +373,79 @@ impl MediaSource for YtDlpMedia {
   }
 }
 
+fn playlist_preview(
+  data: &Value,
+  list_key: &str,
+  parse: impl Fn(&Value) -> Option<PlaylistSong>,
+  max_entries: Option<u32>,
+) -> AppResult<PlaylistPreview> {
+  let entries = data[list_key]
+    .as_array()
+    .ok_or_else(|| AppError::Fetch("This playlist is unavailable".into()))?;
+  let mut seen = HashSet::new();
+  let songs: Vec<_> = entries
+    .iter()
+    .filter_map(parse)
+    .filter(|song| seen.insert(song.url.clone()))
+    .collect();
+  Ok(PlaylistPreview {
+    title: data["title"]
+      .as_str()
+      .or_else(|| data["name"].as_str())
+      .unwrap_or("Imported playlist")
+      .to_owned(),
+    skipped: u32::try_from(entries.len() - songs.len()).unwrap_or(u32::MAX),
+    limit: max_entries.filter(|limit| entries.len() == *limit as usize),
+    songs,
+  })
+}
+
+fn youtube_playlist_song(entry: &Value) -> Option<PlaylistSong> {
+  let id = entry["id"].as_str()?;
+  let url = SongLink::parse(&format!("https://www.youtube.com/watch?v={id}"))
+    .ok()?
+    .url();
+  let title = entry["title"].as_str()?;
+  if matches!(title, "[Private video]" | "[Deleted video]")
+    || matches!(
+      entry["availability"].as_str(),
+      Some("private" | "premium_only" | "subscriber_only" | "needs_auth")
+    )
+  {
+    return None;
+  }
+  let facts = VideoFacts {
+    title: title.to_owned(),
+    channel: entry["channel"]
+      .as_str()
+      .or_else(|| entry["uploader"].as_str())
+      .unwrap_or("Unknown artist")
+      .to_owned(),
+    ..VideoFacts::default()
+  };
+  let (title, credits, album) = guess_tags(&facts);
+  let artists = Artists::parse(&credits).ok()?.names().to_vec();
+  Some(PlaylistSong {
+    url,
+    title,
+    artists,
+    album,
+  })
+}
+
+fn spotify_playlist_song(entry: &Value) -> Option<PlaylistSong> {
+  let uri = entry["uri"].as_str()?.strip_prefix("spotify:track:")?;
+  let url = SongLink::parse(&format!("spotify:track:{uri}")).ok()?.url();
+  let title = entry["title"].as_str()?.trim();
+  let artists = Artists::parse(entry["subtitle"].as_str()?).ok()?.names().to_vec();
+  (!title.is_empty()).then(|| PlaylistSong {
+    url,
+    title: title.to_owned(),
+    artists,
+    album: None,
+  })
+}
+
 fn seconds_to_ms(value: Option<&Value>) -> u32 {
   value.and_then(Value::as_f64).map_or(0, |seconds| {
     (seconds * 1000.0).round().clamp(0.0, f64::from(u32::MAX)) as u32
@@ -407,6 +507,21 @@ mod tests {
   use crate::application::ports::DownloadTools as _;
   use crate::domain::artists::Artists;
   use crate::domain::download::{SongLink, guess_tags};
+
+  #[test]
+  fn playlist_preview_keeps_order_and_counts_entries_it_cannot_queue() {
+    let first = serde_json::json!({"id":"aBcDeFg1234", "title":"Artist - First"});
+    let data = serde_json::json!({"title":"Mix", "entries":[
+      &first, &first, {"id":"aBcDeFg1235", "title":"[Private video]"},
+      {"id":"aBcDeFg1236", "title":"Artist - Second"}
+    ]});
+    let preview = playlist_preview(&data, "entries", youtube_playlist_song, None).unwrap();
+    assert_eq!(preview.skipped, 2);
+    assert_eq!(
+      preview.songs.iter().map(|song| song.title.as_str()).collect::<Vec<_>>(),
+      ["First", "Second"]
+    );
+  }
 
   /// Runs the whole pipeline against the real sites, keeping the tools in `<AIO_DATA_DIR>/tools`: `cargo test -- --ignored live_download`.
   #[test]

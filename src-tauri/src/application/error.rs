@@ -38,6 +38,8 @@ pub enum AppError {
   /// A song file cannot be read or rewritten.
   #[error("the song file cannot be changed: {0}")]
   SongFile(String),
+  #[error("clipboard failed: {0}")]
+  Clipboard(String),
   /// A download tool, the network or the media site failed.
   #[error("{0}")]
   Fetch(String),

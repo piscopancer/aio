@@ -16,6 +16,7 @@ import { Route as AlbumsAlbumIdRouteImport } from './routes/albums/$albumId'
 import { Route as ArtistsIndexRouteImport } from './routes/artists/index'
 import { Route as ArtistsArtistIdRouteImport } from './routes/artists/$artistId'
 import { Route as FoldersFolderIdRouteImport } from './routes/folders/$folderId'
+import { Route as GenresGenreNameRouteImport } from './routes/genres/$genreName'
 import { Route as PlaylistsPlaylistIdRouteImport } from './routes/playlists/$playlistId'
 import { Route as SettingsFoldersRouteImport } from './routes/settings/folders'
 
@@ -54,6 +55,11 @@ const FoldersFolderIdRoute = FoldersFolderIdRouteImport.update({
   path: '/folders/$folderId',
   getParentRoute: () => rootRouteImport,
 } as any)
+const GenresGenreNameRoute = GenresGenreNameRouteImport.update({
+  id: '/genres/$genreName',
+  path: '/genres/$genreName',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const PlaylistsPlaylistIdRoute = PlaylistsPlaylistIdRouteImport.update({
   id: '/playlists/$playlistId',
   path: '/playlists/$playlistId',
@@ -71,6 +77,7 @@ export interface FileRoutesByFullPath {
   '/albums/$albumId': typeof AlbumsAlbumIdRoute
   '/artists/$artistId': typeof ArtistsArtistIdRoute
   '/folders/$folderId': typeof FoldersFolderIdRoute
+  '/genres/$genreName': typeof GenresGenreNameRoute
   '/playlists/$playlistId': typeof PlaylistsPlaylistIdRoute
   '/settings/folders': typeof SettingsFoldersRoute
   '/albums/': typeof AlbumsIndexRoute
@@ -82,6 +89,7 @@ export interface FileRoutesByTo {
   '/albums/$albumId': typeof AlbumsAlbumIdRoute
   '/artists/$artistId': typeof ArtistsArtistIdRoute
   '/folders/$folderId': typeof FoldersFolderIdRoute
+  '/genres/$genreName': typeof GenresGenreNameRoute
   '/playlists/$playlistId': typeof PlaylistsPlaylistIdRoute
   '/settings/folders': typeof SettingsFoldersRoute
   '/albums': typeof AlbumsIndexRoute
@@ -94,6 +102,7 @@ export interface FileRoutesById {
   '/albums/$albumId': typeof AlbumsAlbumIdRoute
   '/artists/$artistId': typeof ArtistsArtistIdRoute
   '/folders/$folderId': typeof FoldersFolderIdRoute
+  '/genres/$genreName': typeof GenresGenreNameRoute
   '/playlists/$playlistId': typeof PlaylistsPlaylistIdRoute
   '/settings/folders': typeof SettingsFoldersRoute
   '/albums/': typeof AlbumsIndexRoute
@@ -107,6 +116,7 @@ export interface FileRouteTypes {
     | '/albums/$albumId'
     | '/artists/$artistId'
     | '/folders/$folderId'
+    | '/genres/$genreName'
     | '/playlists/$playlistId'
     | '/settings/folders'
     | '/albums/'
@@ -118,6 +128,7 @@ export interface FileRouteTypes {
     | '/albums/$albumId'
     | '/artists/$artistId'
     | '/folders/$folderId'
+    | '/genres/$genreName'
     | '/playlists/$playlistId'
     | '/settings/folders'
     | '/albums'
@@ -129,6 +140,7 @@ export interface FileRouteTypes {
     | '/albums/$albumId'
     | '/artists/$artistId'
     | '/folders/$folderId'
+    | '/genres/$genreName'
     | '/playlists/$playlistId'
     | '/settings/folders'
     | '/albums/'
@@ -141,6 +153,7 @@ export interface RootRouteChildren {
   AlbumsAlbumIdRoute: typeof AlbumsAlbumIdRoute
   ArtistsArtistIdRoute: typeof ArtistsArtistIdRoute
   FoldersFolderIdRoute: typeof FoldersFolderIdRoute
+  GenresGenreNameRoute: typeof GenresGenreNameRoute
   PlaylistsPlaylistIdRoute: typeof PlaylistsPlaylistIdRoute
   SettingsFoldersRoute: typeof SettingsFoldersRoute
   AlbumsIndexRoute: typeof AlbumsIndexRoute
@@ -198,6 +211,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof FoldersFolderIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/genres/$genreName': {
+      id: '/genres/$genreName'
+      path: '/genres/$genreName'
+      fullPath: '/genres/$genreName'
+      preLoaderRoute: typeof GenresGenreNameRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/playlists/$playlistId': {
       id: '/playlists/$playlistId'
       path: '/playlists/$playlistId'
@@ -221,6 +241,7 @@ const rootRouteChildren: RootRouteChildren = {
   AlbumsAlbumIdRoute: AlbumsAlbumIdRoute,
   ArtistsArtistIdRoute: ArtistsArtistIdRoute,
   FoldersFolderIdRoute: FoldersFolderIdRoute,
+  GenresGenreNameRoute: GenresGenreNameRoute,
   PlaylistsPlaylistIdRoute: PlaylistsPlaylistIdRoute,
   SettingsFoldersRoute: SettingsFoldersRoute,
   AlbumsIndexRoute: AlbumsIndexRoute,

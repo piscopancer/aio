@@ -1,9 +1,9 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link, useMatchRoute } from '@tanstack/react-router'
 import { Disc3Icon, FolderOpenIcon, HouseIcon, MicVocalIcon, Music2Icon } from 'lucide-react'
-import { motion } from 'motion/react'
 import type { ReactNode } from 'react'
 import type { PlaybackContext } from '@/bindings'
+import { ActiveTabPill, tabPillClass, tabPillListClass } from '@/components/ui/tab-pills'
 import { usePlayer } from '@/lib/player'
 import { queries } from '@/lib/query'
 import { cn } from '@/lib/utils'
@@ -11,15 +11,11 @@ import { cn } from '@/lib/utils'
 /** A chip of the tab bar; TanStack Router marks the one of the current page with `data-status=active`. A chip is a link,
  * which the webview would let the user drag away as a URL, so dragging is off. It isolates its layers, so the grey
  * background gliding under its label still sits above the group's track. */
-export const tabClass =
-  'relative isolate flex h-8 items-center gap-2 rounded-full px-3.5 text-sm font-semibold text-muted-foreground transition-colors [-webkit-user-drag:none] hover:text-foreground data-[status=active]:text-foreground [&_svg]:size-4'
+export const tabClass = cn(tabPillClass, '[-webkit-user-drag:none] data-[status=active]:text-foreground')
 
 /** The tab of the section the queue was started from takes the accent, like a playlist playing in the sidebar; it wins
  * over the colours of hovering and of the current page. */
 const playingTabClass = 'text-primary!'
-
-/** How the grey background of the current tab glides to the next one. */
-const chipTransition = { type: 'spring', bounce: 0.15, duration: 0.25 } as const
 
 /** Tabs of the library above the main view: Home and Folders each on its own, then Artists, Albums and Songs from general to specific. */
 export function LibraryTabs() {
@@ -37,7 +33,7 @@ export function LibraryTabs() {
   const playingFrom = (kind: PlaybackContext['kind']) => playingKind === kind && playingTabClass
 
   return (
-    <nav className="flex shrink-0 items-center gap-3 px-4 py-3">
+    <nav aria-label="Library" className="flex min-w-0 shrink-0 items-center gap-3 overflow-x-auto px-4 py-3">
       <TabGroup>
         <Link
           to="/"
@@ -86,13 +82,7 @@ function TabLabel({
 }) {
   return (
     <>
-      {active && (
-        <motion.span
-          layoutId="library-tab-chip"
-          transition={chipTransition}
-          className="absolute inset-0 -z-10 rounded-full bg-foreground/15"
-        />
-      )}
+      {active && <ActiveTabPill layoutId="library-tab-chip" />}
       {icon}
       {label}
       <CountPill count={count} />
@@ -102,7 +92,7 @@ function TabLabel({
 
 /** Chips that belong together, on one shared track. */
 function TabGroup({ children }: { children: ReactNode }) {
-  return <div className="flex items-center gap-0.5 rounded-full bg-foreground/5 p-1">{children}</div>
+  return <div className={tabPillListClass}>{children}</div>
 }
 
 /** How many items a library section holds, as a small muted pill; hidden until loaded. */

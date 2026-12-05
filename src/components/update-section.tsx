@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { Button } from '@/components/ui/button'
 import { ExplainOnHover } from '@/components/ui/field-label'
+import { formatBytes } from '@/lib/format'
 import { queries } from '@/lib/query'
 import { type UpdateStatus, checkForUpdates, installUpdate, useUpdates } from '@/lib/updates'
 
@@ -13,8 +14,12 @@ function describe(status: UpdateStatus) {
       return 'Checking for updates…'
     case 'latest':
       return 'You are on the latest version.'
-    case 'downloading':
-      return `Downloading version ${status.version}, ${Math.floor(status.percent)}%.`
+    case 'downloading': {
+      const progress = status.totalBytes
+        ? `${Math.min(100, Math.floor((status.doneBytes / status.totalBytes) * 100))}%`
+        : formatBytes(status.doneBytes)
+      return `Downloading version ${status.version}, ${progress}.`
+    }
     case 'ready':
       return `Version ${status.version} is ready to install.`
     case 'failed':
@@ -46,7 +51,7 @@ export function UpdateSection() {
       ) : (
         <Button
           size="sm"
-          variant="outline"
+          variant="secondary"
           disabled={busy || status.kind === 'unsupported'}
           onClick={() => void checkForUpdates()}
         >

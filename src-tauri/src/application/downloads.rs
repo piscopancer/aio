@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -14,8 +14,11 @@ use super::ports::{
 };
 use super::views::*;
 use crate::domain::artists::Artists;
-use crate::domain::download::{AudioQuality, Candidate, SongLink, closest_match, guess_tags, unique_file_name};
+use crate::domain::download::{
+  AudioQuality, Candidate, PlaylistLink, SongLink, closest_match, guess_tags, unique_file_name,
+};
 use crate::domain::ids::{DownloadId, PlaylistId, TrackId};
+use crate::domain::playlist::PlaylistName;
 use crate::domain::tags::SongTags;
 
 /// How long a check for newer download tools counts as fresh.
@@ -54,6 +57,8 @@ pub struct DownloadService {
   downloads: Mutex<Vec<DownloadView>>,
   /// The cancel flag of each download still running.
   cancels: Mutex<HashMap<DownloadId, Arc<AtomicBool>>>,
+  /// Target names held by jobs that have not yet written their output file.
+  reserved_targets: Mutex<HashSet<PathBuf>>,
   tools_view: Mutex<ToolsView>,
   /// Held while tools are installed or updated, so two dialogs never fetch the same tool at once.
   tools_busy: Mutex<()>,
@@ -81,6 +86,7 @@ impl DownloadService {
       music_dir,
       downloads: Mutex::new(Vec::new()),
       cancels: Mutex::new(HashMap::new()),
+      reserved_targets: Mutex::new(HashSet::new()),
       tools_view: Mutex::new(ToolsView::default()),
       tools_busy: Mutex::new(()),
     }
@@ -231,6 +237,101 @@ impl DownloadService {
     lock(&self.downloads).clone()
   }
 
+  pub fn preview_playlist(&self, link: &str) -> AppResult<PlaylistPreview> {
+    match PlaylistLink::parse(link)? {
+      PlaylistLink::YouTube(id) => {
+        self.install_missing()?;
+        self.media.youtube_playlist(&id)
+      }
+      PlaylistLink::Spotify(id) => self.media.spotify_playlist(&id),
+    }
+  }
+
+  /// Queues a playlist as individual saved jobs, in the order they will be added to the local playlist.
+  pub fn start_playlist(
+    self: &Arc<Self>,
+    preview: PlaylistPreview,
+    folder: Option<String>,
+    destination: Option<PlaylistId>,
+  ) -> AppResult<u32> {
+    if preview.songs.is_empty() {
+      return Err(AppError::Fetch("This playlist has no available songs".into()));
+    }
+    let target = self.checked_target(folder.as_deref())?;
+    let mut requests = Vec::with_capacity(preview.songs.len());
+    let mut validated = Vec::with_capacity(preview.songs.len());
+    for song in preview.songs {
+      let source = SongLink::parse(&song.url)?;
+      let request = DownloadRequest {
+        video_url: source.url(),
+        title: song.title,
+        artists: song.artists,
+        album: song.album,
+        cover: None,
+        year: None,
+        quality: AudioQuality::Original,
+        folder: folder.clone(),
+        playlist_ids: Vec::new(),
+      };
+      validated.push((source, tags_of(&request)?));
+      requests.push(request);
+    }
+    let created = destination.is_none();
+    let playlist = match destination {
+      Some(id) => id,
+      None => {
+        let name: String = preview
+          .title
+          .trim()
+          .chars()
+          .take(PlaylistName::MAX_CHARS as usize)
+          .collect();
+        self
+          .playlists
+          .create(if name.is_empty() { "Imported playlist" } else { &name }, None)?
+      }
+    };
+    for request in &mut requests {
+      request.playlist_ids.push(playlist);
+    }
+    let ids = match self.store.add_downloads(&requests, &target) {
+      Ok(ids) => ids,
+      Err(error) => {
+        if created && let Err(cleanup) = self.playlists.delete(playlist) {
+          eprintln!("cannot remove the empty playlist after queuing failed: {cleanup}");
+        }
+        return Err(error);
+      }
+    };
+    let count = u32::try_from(ids.len()).unwrap_or(u32::MAX);
+    let jobs: Vec<_> = ids
+      .into_iter()
+      .zip(requests)
+      .zip(validated)
+      .map(|((id, request), (source, tags))| Job {
+        id,
+        source,
+        tags,
+        request,
+        folder: target.clone(),
+        file_name: None,
+      })
+      .collect();
+    self.launch(jobs);
+    if created {
+      self.notifier.library_changed();
+    }
+    Ok(count)
+  }
+
+  fn checked_target(&self, folder: Option<&str>) -> AppResult<PathBuf> {
+    let target = self.target_folder(folder);
+    if let FolderCheck::Overlaps { existing, .. } = self.library.check_folder(&target)? {
+      return Err(crate::domain::library::LibraryError::Overlaps { existing }.into());
+    }
+    Ok(target)
+  }
+
   /// Validates the request and runs the download on its own thread; progress arrives as events.
   pub fn start(self: &Arc<Self>, request: DownloadRequest) -> AppResult<DownloadId> {
     let song = SongLink::parse(&request.video_url)?;
@@ -240,21 +341,16 @@ impl DownloadService {
       ));
     }
     let tags = tags_of(&request)?;
-    let folder = self.target_folder(request.folder.as_deref());
-    // fails early when the folder can never join the library
-    if let FolderCheck::Overlaps { existing, .. } = self.library.check_folder(&folder)? {
-      return Err(crate::domain::library::LibraryError::Overlaps { existing }.into());
-    }
+    let folder = self.checked_target(request.folder.as_deref())?;
     let id = self.store.add_download(&request, &folder)?;
-    self.update(|downloads| downloads.push(view(id, &tags, &request, &folder, DownloadStage::Queued)));
-    self.launch(Job {
+    self.launch(vec![Job {
       id,
-      url: song.url(),
+      source: song,
       tags,
       request,
       folder,
       file_name: None,
-    });
+    }]);
     Ok(id)
   }
 
@@ -264,6 +360,7 @@ impl DownloadService {
       eprintln!("cannot read the saved downloads: {error}");
       Vec::new()
     });
+    let mut jobs = Vec::new();
     for SavedDownload {
       id,
       request,
@@ -283,39 +380,68 @@ impl DownloadService {
         None => DownloadStage::Queued,
       };
       let running = matches!(stage, DownloadStage::Queued);
-      self.update(|downloads| downloads.push(view(id, &tags, &request, &folder, stage)));
       if running {
-        self.launch(Job {
+        jobs.push(Job {
           id,
-          url: song.url(),
+          source: song,
           tags,
           request,
           folder,
           file_name,
         });
+      } else {
+        self.update(|downloads| downloads.push(view(id, &tags, &request, &folder, stage)));
       }
     }
+    self.launch(jobs);
   }
 
-  /// Runs a kept download on its own thread.
-  fn launch(self: &Arc<Self>, job: Job) {
-    let id = job.id;
-    let cancelled = Arc::new(AtomicBool::new(false));
-    lock(&self.cancels).insert(id, cancelled.clone());
+  /// Runs a single download or a playlist's consecutive jobs off the UI thread.
+  fn launch(self: &Arc<Self>, jobs: Vec<Job>) {
+    if jobs.is_empty() {
+      return;
+    }
+    let jobs: Vec<_> = {
+      let mut cancels = lock(&self.cancels);
+      jobs
+        .into_iter()
+        .map(|job| {
+          let cancelled = Arc::new(AtomicBool::new(false));
+          cancels.insert(job.id, cancelled.clone());
+          (job, cancelled)
+        })
+        .collect()
+    };
+    self.update(|downloads| {
+      downloads.extend(
+        jobs
+          .iter()
+          .map(|(job, _)| view(job.id, &job.tags, &job.request, &job.folder, DownloadStage::Queued)),
+      );
+      downloads.sort_by_key(|download| download.id.0);
+    });
     let service = self.clone();
     thread::spawn(move || {
-      let result = service.run(job, &cancelled);
-      lock(&service.cancels).remove(&id);
+      for (job, cancelled) in jobs {
+        service.run_kept(job, &cancelled);
+      }
+    });
+  }
+
+  fn run_kept(&self, job: Job, cancelled: &AtomicBool) {
+    let id = job.id;
+    if !cancelled.load(Ordering::Relaxed) {
+      let result = self.run(job, cancelled);
       // a cancelled download has already left the list
       if !cancelled.load(Ordering::Relaxed) {
         let outcome = match &result {
           Ok(track_id) => DownloadOutcome::Done(*track_id),
           Err(error) => DownloadOutcome::Failed(error.to_string()),
         };
-        if let Err(error) = service.store.end_download(id, &outcome) {
+        if let Err(error) = self.store.end_download(id, &outcome) {
           eprintln!("cannot save how download {} ended: {error}", id.0);
         }
-        service.set_stage(
+        self.set_stage(
           id,
           match result {
             Ok(track_id) => DownloadStage::Done { track_id },
@@ -323,7 +449,8 @@ impl DownloadService {
           },
         );
       }
-    });
+    }
+    lock(&self.cancels).remove(&id);
   }
 
   /// Stops a running download, removes what it wrote so far and takes it off the list.
@@ -348,6 +475,23 @@ impl DownloadService {
     }
   }
 
+  /// Clears finished and failed songs from download history.
+  pub fn clear_finished(&self) {
+    let mut removed = Vec::new();
+    self.update(|downloads| {
+      downloads.retain(|download| {
+        let finished = matches!(download.stage, DownloadStage::Done { .. } | DownloadStage::Failed { .. });
+        if finished {
+          removed.push(download.id);
+        }
+        !finished
+      });
+    });
+    for id in removed {
+      self.forget(id);
+    }
+  }
+
   fn forget(&self, id: DownloadId) {
     if let Err(error) = self.store.remove_download(id) {
       eprintln!("cannot remove download {} from the saved list: {error}", id.0);
@@ -357,30 +501,31 @@ impl DownloadService {
   fn run(&self, job: Job, cancelled: &AtomicBool) -> AppResult<TrackId> {
     let Job {
       id,
-      url,
+      source,
       tags,
       request,
       folder,
       file_name,
     } = job;
     self.install_missing()?;
+    let url = if source.has_audio() {
+      source.url()
+    } else {
+      let track = self.media.spotify_track(source.id())?;
+      let query = format!("{} {}", track.artists.join(" "), track.title);
+      closest_match(self.media.search_songs(&query)?, track.duration_ms)?.url
+    };
+    if cancelled.load(Ordering::Relaxed) {
+      return Err(AppError::Fetch("the download was cancelled".into()));
+    }
     std::fs::create_dir_all(&folder)
       .map_err(|e| AppError::Fetch(format!("cannot create {}: {e}", folder.display())))?;
-    let name = file_name.unwrap_or_else(|| {
-      let name = unique_file_name(&tags.file_stem(), request.quality.extension(), |name| {
-        folder.join(name).exists()
-      });
-      // kept, so that a run cut short by quitting resumes into the same partial file rather than starting a new one
-      if let Err(error) = self.store.set_download_file(id, &name) {
-        eprintln!("cannot save the file name of download {}: {error}", id.0);
-      }
-      name
-    });
-    let target = folder.join(name);
+    let reservation = self.reserve_target(id, &folder, &tags, request.quality, file_name.as_deref());
+    let target = &reservation.path;
     let job = FetchJob {
       video_url: &url,
       quality: request.quality,
-      target: &target,
+      target,
       cancelled,
     };
     if let Err(first) = self.fetch(id, &job) {
@@ -395,18 +540,47 @@ impl DownloadService {
       self.fetch(id, &job)?;
     }
     if cancelled.load(Ordering::Relaxed) {
-      let _ = std::fs::remove_file(&target);
+      let _ = std::fs::remove_file(target);
       return Err(AppError::Fetch("the download was cancelled".into()));
     }
     self.set_stage(id, DownloadStage::Tagging);
-    self.media.write_tags(&target, &tags, request.cover.as_ref())?;
+    self.media.write_tags(target, &tags, request.cover.as_ref())?;
     let library_folder = self.library.ensure_folder(&folder)?;
-    let track = self.library.index_file(&library_folder, &target)?;
+    let track = self.library.index_file(&library_folder, target)?;
     for playlist in &request.playlist_ids {
       self.playlists.add_tracks(*playlist, &[track])?;
     }
     self.notifier.library_changed();
     Ok(track)
+  }
+
+  fn reserve_target(
+    &self,
+    id: DownloadId,
+    folder: &Path,
+    tags: &SongTags,
+    quality: AudioQuality,
+    saved: Option<&str>,
+  ) -> TargetReservation<'_> {
+    let mut reserved = lock(&self.reserved_targets);
+    let name = match saved {
+      Some(name) if !reserved.contains(&folder.join(name)) => name.to_owned(),
+      _ => unique_file_name(&tags.file_stem(), quality.extension(), |name| {
+        let target = folder.join(name);
+        target.exists() || reserved.contains(&target)
+      }),
+    };
+    let path = folder.join(&name);
+    reserved.insert(path.clone());
+    if saved != Some(name.as_str())
+      && let Err(error) = self.store.set_download_file(id, &name)
+    {
+      eprintln!("cannot save the file name of download {}: {error}", id.0);
+    }
+    TargetReservation {
+      path,
+      reserved: &self.reserved_targets,
+    }
   }
 
   fn fetch(&self, id: DownloadId, job: &FetchJob<'_>) -> AppResult<()> {
@@ -458,12 +632,23 @@ impl DownloadService {
 /// One run of a kept download.
 struct Job {
   id: DownloadId,
-  url: String,
+  source: SongLink,
   tags: SongTags,
   request: DownloadRequest,
   folder: PathBuf,
   /// The file an earlier run picked, so this one resumes into it.
   file_name: Option<String>,
+}
+
+struct TargetReservation<'a> {
+  path: PathBuf,
+  reserved: &'a Mutex<HashSet<PathBuf>>,
+}
+
+impl Drop for TargetReservation<'_> {
+  fn drop(&mut self) {
+    lock(self.reserved).remove(&self.path);
+  }
 }
 
 /// The tags a new song gets from the request.

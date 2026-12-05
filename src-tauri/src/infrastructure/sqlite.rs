@@ -8,7 +8,7 @@ use std::sync::{Mutex, MutexGuard};
 
 use diesel::connection::SimpleConnection;
 use diesel::dsl::auto_type;
-use diesel::dsl::{count, max, sum};
+use diesel::dsl::{case_when, count, max, sum};
 use diesel::helper_types::{IsNull, LeftJoin, LeftJoinOn};
 use diesel::prelude::*;
 use diesel::result::{ConnectionError, Error as DieselError};
@@ -98,9 +98,10 @@ fn ranked<I>(rows: Vec<ScoreRow>, id: impl Fn(u32) -> I) -> AppResult<Vec<(I, u3
 }
 
 /// Stored spelling of the kind of a playback context, the same words the migration's CHECK allows.
-fn context_kind(context: PlaybackContext) -> &'static str {
+fn context_kind(context: &PlaybackContext) -> &'static str {
   match context {
-    PlaybackContext::Songs => "songs",
+    // Genre plays count in song history, which has no genre records.
+    PlaybackContext::Songs | PlaybackContext::Genre { .. } => "songs",
     PlaybackContext::Album { .. } => "album",
     PlaybackContext::Artist { .. } => "artist",
     PlaybackContext::Playlist { .. } => "playlist",
@@ -111,13 +112,13 @@ fn context_kind(context: PlaybackContext) -> &'static str {
 }
 
 /// The record a context is of, when it is one.
-fn context_id(context: PlaybackContext) -> Option<u32> {
+fn context_id(context: &PlaybackContext) -> Option<u32> {
   match context {
     PlaybackContext::Album { id } => Some(id.0),
     PlaybackContext::Artist { id } => Some(id.0),
     PlaybackContext::Playlist { id } => Some(id.0),
     PlaybackContext::Folder { id } => Some(id.0),
-    PlaybackContext::Songs | PlaybackContext::Recent | PlaybackContext::Added => None,
+    PlaybackContext::Songs | PlaybackContext::Genre { .. } | PlaybackContext::Recent | PlaybackContext::Added => None,
   }
 }
 
@@ -535,13 +536,13 @@ impl SqliteStore {
   fn load_artists(&self, only: Option<i32>) -> AppResult<Vec<Artist>> {
     let conn = &mut *self.conn();
     let mut query = artists::table
-      .select((artists::id, artists::name, artists::pin))
+      .select((artists::id, artists::name, artists::pin, artists::cover))
       .order(artists::name)
       .into_boxed();
     if let Some(id) = only {
       query = query.filter(artists::id.eq(id));
     }
-    let rows: Vec<(i32, String, Option<i32>)> = query.load(conn)?;
+    let rows: Vec<(i32, String, Option<i32>, Option<String>)> = query.load(conn)?;
     let track_counts: HashMap<i32, i64> = track_artists::table
       .inner_join(tracks::table)
       .filter(present())
@@ -556,46 +557,16 @@ impl SqliteStore {
       .load(conn)?
       .into_iter()
       .collect();
-    // the newest album with art stands for the artist, or else the newest one they sing on as a guest, or else a song
-    // of theirs that is on no album
-    let covers = first_per_key(
-      album_artists::table
-        .inner_join(albums::table)
-        .filter(albums::cover.is_not_null())
-        .order(albums::year.desc())
-        .select((album_artists::artist_id, albums::cover.assume_not_null()))
-        .load::<(i32, String)>(conn)?,
-    );
-    let guest_covers = first_per_key(
-      track_artists::table
-        .inner_join(tracks::table.inner_join(albums::table))
-        .filter(albums::cover.is_not_null())
-        .order(albums::year.desc())
-        .select((track_artists::artist_id, albums::cover.assume_not_null()))
-        .load::<(i32, String)>(conn)?,
-    );
-    let own_covers = first_per_key(
-      track_artists::table
-        .inner_join(tracks::table)
-        .filter(tracks::album_id.is_null())
-        .filter(tracks::cover.is_not_null())
-        .select((track_artists::artist_id, tracks::cover.assume_not_null()))
-        .load::<(i32, String)>(conn)?,
-    );
     // an artist counts once they sing on a song or own an album, as the album artist of a compilation may do neither else
     rows
       .into_iter()
       .filter(|(id, ..)| track_counts.contains_key(id) || album_counts.contains_key(id))
-      .map(|(id, name, pin)| {
+      .map(|(id, name, pin, cover)| {
         let track_count = track_counts.get(&id).copied().unwrap_or_default();
         Ok(Artist {
           id: ArtistId(stored(id)?),
           name,
-          cover: covers
-            .get(&id)
-            .or_else(|| guest_covers.get(&id))
-            .or_else(|| own_covers.get(&id))
-            .cloned(),
+          cover,
           album_count: stored(album_counts.get(&id).copied().unwrap_or_default())?,
           track_count: stored(track_count)?,
           pin: stored_opt(pin)?,
@@ -1053,6 +1024,17 @@ impl PlaylistRepository for SqliteStore {
 }
 
 impl TrackIndex for SqliteStore {
+  fn set_artist_cover(&self, artist: ArtistId, cover: Option<&str>) -> AppResult<()> {
+    let key = column(artist.0)?;
+    let updated = diesel::update(artists::table.find(key))
+      .set(artists::cover.eq(cover))
+      .execute(&mut *self.conn())?;
+    if updated == 0 {
+      return Err(AppError::NotFound(Missing::Artist(artist)));
+    }
+    Ok(())
+  }
+
   fn indexed_files(&self, folder: &FolderPath) -> AppResult<Vec<AudioFile>> {
     let rows: Vec<(String, i64)> = tracks::table
       .inner_join(folders::table)
@@ -1223,6 +1205,7 @@ impl LibraryQueries for SqliteStore {
   }
 
   fn genres(&self) -> AppResult<Vec<Genre>> {
+    let conn = &mut *self.conn();
     let song_count = count(track_genres::track_id);
     let rows: Vec<(String, i64)> = track_genres::table
       .inner_join(tracks::table)
@@ -1230,16 +1213,47 @@ impl LibraryQueries for SqliteStore {
       .group_by(track_genres::name)
       .select((track_genres::name, song_count))
       .order((song_count.desc(), track_genres::name))
-      .load(&mut *self.conn())?;
+      .load(conn)?;
+    let cover = case_when(tracks::album_id.is_not_null(), albums::cover.nullable()).otherwise(tracks::cover);
+    let artwork: Vec<(String, String)> = track_source()
+      .inner_join(track_genres::table.on(track_genres::track_id.eq(tracks::id)))
+      .filter(present())
+      .filter(cover.is_not_null())
+      .select((track_genres::name, cover.assume_not_null()))
+      .distinct()
+      .order((track_genres::name, cover))
+      .load(conn)?;
+    let mut covers = HashMap::<String, Vec<String>>::new();
+    for (name, cover) in artwork {
+      let stack = covers.entry(name).or_default();
+      if stack.len() < 3 {
+        stack.push(cover);
+      }
+    }
     rows
       .into_iter()
       .map(|(name, track_count)| {
         Ok(Genre {
+          covers: covers.remove(&name).unwrap_or_default(),
           name,
           track_count: stored(track_count)?,
         })
       })
       .collect()
+  }
+
+  fn genre_tracks(&self, name: &str) -> AppResult<Vec<Track>> {
+    let conn = &mut *self.conn();
+    let tagged = track_genres::table
+      .filter(track_genres::name.eq(name))
+      .select(track_genres::track_id);
+    let rows = library_source()
+      .filter(tracks::id.eq_any(tagged))
+      .filter(present())
+      .order(library_order())
+      .select(TrackRow::as_select())
+      .load(conn)?;
+    tracks_from(conn, rows)
   }
 
   fn artist(&self, id: ArtistId) -> AppResult<ArtistDetail> {
@@ -1292,7 +1306,7 @@ impl LibraryQueries for SqliteStore {
       .load(conn)?;
     let playlists: Vec<ScoreRow> = plays::table
       .filter(plays::counted)
-      .filter(plays::context_kind.eq(context_kind(PlaybackContext::Playlist { id: PlaylistId(0) })))
+      .filter(plays::context_kind.eq(context_kind(&PlaybackContext::Playlist { id: PlaylistId(0) })))
       .filter(plays::context_id.is_not_null())
       .group_by(plays::context_id)
       .select((plays::context_id.assume_not_null(), max(plays::started_at)))
@@ -1507,6 +1521,19 @@ const DOWNLOAD_RUNNING: &str = "running";
 const DOWNLOAD_DONE: &str = "done";
 const DOWNLOAD_FAILED: &str = "failed";
 
+fn insert_download(conn: &mut SqliteConnection, request: &DownloadRequest, folder: &Path) -> AppResult<DownloadId> {
+  let request = serde_json::to_string(request).map_err(|error| AppError::Storage(error.to_string()))?;
+  let id: i32 = diesel::insert_into(downloads::table)
+    .values((
+      downloads::request.eq(request),
+      downloads::folder.eq(folder.to_string_lossy()),
+      downloads::state.eq(DOWNLOAD_RUNNING),
+    ))
+    .returning(downloads::id)
+    .get_result(conn)?;
+  Ok(DownloadId(stored(id)?))
+}
+
 impl DownloadRow {
   fn saved(self) -> AppResult<SavedDownload> {
     let request = serde_json::from_str(&self.request).map_err(|error| AppError::Storage(error.to_string()))?;
@@ -1546,16 +1573,16 @@ impl DownloadStore for SqliteStore {
   }
 
   fn add_download(&self, request: &DownloadRequest, folder: &Path) -> AppResult<DownloadId> {
-    let request = serde_json::to_string(request).map_err(|error| AppError::Storage(error.to_string()))?;
-    let id: i32 = diesel::insert_into(downloads::table)
-      .values((
-        downloads::request.eq(request),
-        downloads::folder.eq(folder.to_string_lossy()),
-        downloads::state.eq(DOWNLOAD_RUNNING),
-      ))
-      .returning(downloads::id)
-      .get_result(&mut *self.conn())?;
-    Ok(DownloadId(stored(id)?))
+    insert_download(&mut self.conn(), request, folder)
+  }
+
+  fn add_downloads(&self, requests: &[DownloadRequest], folder: &Path) -> AppResult<Vec<DownloadId>> {
+    self.conn().transaction(|conn| {
+      requests
+        .iter()
+        .map(|request| insert_download(conn, request, folder))
+        .collect()
+    })
   }
 
   fn set_download_file(&self, id: DownloadId, file_name: &str) -> AppResult<()> {
@@ -1680,20 +1707,21 @@ impl LyricsStore for SqliteStore {
   }
 
   fn unwritten_lyrics(&self) -> AppResult<Vec<UnwrittenLyrics>> {
-    let rows: Vec<(i32, String, Option<String>)> = lyrics::table
+    let rows: Vec<(i32, String, Option<String>, i32)> = lyrics::table
       .inner_join(tracks::table)
       .filter(lyrics::kind.eq(LYRICS_UNWRITTEN))
       .filter(present())
-      .select((lyrics::track_id, tracks::path, lyrics::text))
+      .select((lyrics::track_id, tracks::path, lyrics::text, lyrics::length_ms))
       .load(&mut *self.conn())?;
     rows
       .into_iter()
-      .filter_map(|(id, path, text)| text.map(|text| (id, path, text)))
-      .map(|(id, path, text)| {
+      .filter_map(|(id, path, text, length_ms)| text.map(|text| (id, path, text, length_ms)))
+      .map(|(id, path, text, length_ms)| {
         Ok(UnwrittenLyrics {
           track: TrackId(stored(id)?),
           path,
           text,
+          length_ms: stored(length_ms)?,
         })
       })
       .collect()
@@ -2122,6 +2150,17 @@ mod tests {
     assert!(covers.contains(&(None, Some("a.jpg".into()))));
     assert!(covers.contains(&(None, Some("b.jpg".into()))));
     assert!(covers.contains(&(Some(albums[0].id), Some("album.jpg".into()))));
+
+    let artist = store.artists().unwrap().remove(0);
+    assert_eq!(artist.cover, None);
+    store.set_artist_cover(artist.id, Some("picked.gif")).unwrap();
+    store.retag_tracks(&songs).unwrap();
+    assert_eq!(
+      store.artist(artist.id).unwrap().artist.cover.as_deref(),
+      Some("picked.gif")
+    );
+    store.set_artist_cover(artist.id, None).unwrap();
+    assert_eq!(store.artist(artist.id).unwrap().artist.cover, None);
   }
 
   #[test]

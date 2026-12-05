@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use super::error::{AppError, AppResult};
 use super::ports::{AudioFiles, FolderRepository, Notifier, TrackIndex};
 use super::views::{Folder, FolderCheck};
-use crate::domain::ids::TrackId;
+use crate::domain::ids::{ArtistId, TrackId};
 use crate::domain::library::{FolderPath, LibraryError, LibraryFolders};
 
 /// Files written per transaction, which also sets how often scan progress is reported.
@@ -25,6 +25,12 @@ pub struct LibraryService {
 }
 
 impl LibraryService {
+  pub fn set_artist_cover(&self, artist: ArtistId, cover: Option<&str>) -> AppResult<()> {
+    self.index.set_artist_cover(artist, cover)?;
+    self.notifier.library_changed();
+    Ok(())
+  }
+
   pub fn new(
     folders: Arc<dyn FolderRepository>,
     index: Arc<dyn TrackIndex>,
@@ -146,6 +152,13 @@ impl LibraryService {
     let id = self.index.track_at(&file.path)?;
     self.notifier.library_changed();
     Ok(id)
+  }
+
+  /// Updates the library after a file was removed from disk.
+  pub fn mark_file_missing(&self, path: String) -> AppResult<()> {
+    self.index.drop_files(&[path])?;
+    self.notifier.library_changed();
+    Ok(())
   }
 
   /// Indexes new and modified files of every folder and drops vanished ones; a request during a running scan

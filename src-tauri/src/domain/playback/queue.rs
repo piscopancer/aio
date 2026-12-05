@@ -142,7 +142,7 @@ impl<T: Clone> Queue<T> {
   }
 
   pub fn context(&self) -> Option<PlaybackContext> {
-    self.context
+    self.context.clone()
   }
 
   pub fn entries(&self) -> &[QueueEntry<T>] {
@@ -178,7 +178,7 @@ impl<T: Clone> Queue<T> {
   /// The queue as it is saved between runs, each item named by what `name` makes of it.
   pub fn snapshot<U>(&self, name: impl Fn(&T) -> U) -> QueueSnapshot<U> {
     QueueSnapshot {
-      context: self.context,
+      context: self.context.clone(),
       items: self.entries.iter().map(|entry| name(&entry.item)).collect(),
       unshuffled: self.unshuffled.as_ref().map(|original| {
         original

@@ -1,12 +1,13 @@
 import { useMutation, useSuspenseQuery } from '@tanstack/react-query'
 import { Link, createFileRoute } from '@tanstack/react-router'
 import { open } from '@tauri-apps/plugin-dialog'
-import { EyeIcon, EyeOffIcon, FolderPlusIcon, RefreshCwIcon, Trash2Icon } from 'lucide-react'
+import { EyeIcon, EyeOffIcon, FolderPlusIcon, InfoIcon, RefreshCwIcon, Trash2Icon } from 'lucide-react'
 import { useState } from 'react'
 import type { Folder } from '@/bindings'
 import { Count, Counts } from '@/components/count'
 import { Cover } from '@/components/cover'
 import { Hint } from '@/components/hint'
+import { LibrarySearchField } from '@/components/library-search-field'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -18,9 +19,11 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useScan } from '@/lib/backend'
 import { plural } from '@/lib/format'
 import { mutations, queries } from '@/lib/query'
+import { matcher, matchesFirst } from '@/lib/search'
 import { cn } from '@/lib/utils'
 
 export const Route = createFileRoute('/settings/folders')({
@@ -30,23 +33,32 @@ export const Route = createFileRoute('/settings/folders')({
 
 function Folders() {
   const { data: folders } = useSuspenseQuery(queries.folders())
+  const [query, setQuery] = useState('')
   const addFolder = useMutation(mutations.addFolder())
   const [removing, setRemoving] = useState<Folder | null>(null)
   const scan = useMutation(mutations.scan())
   const busy = addFolder.isPending || scan.isPending
+  const matches = matcher(query)
+  const rows = matchesFirst(folders, (folder) => matches(folder.path))
 
   return (
-    <div className="flex max-w-3xl flex-col gap-6 p-6">
-      <header className="flex flex-col gap-2">
+    <div className="flex min-w-0 flex-col gap-6 p-6">
+      <header className="flex items-center gap-2 overflow-x-auto">
         <h1 className="text-3xl font-bold">Folders</h1>
-        <p className="text-muted-foreground">
-          Aio reads every audio file inside these folders and their subfolders. A folder cannot sit inside another one
-          that is already here. Your system Music folder always stays in the list. A hidden folder's songs leave the
-          library and the queue, while playlists keep showing them dimmed until the folder is shown again.
-        </p>
-      </header>
-      <div className="flex gap-2">
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button type="button" variant="ghost" size="icon" aria-label="About library folders">
+              <InfoIcon aria-hidden="true" />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="bottom" className="max-w-[min(22rem,var(--radix-tooltip-content-available-width))] p-3">
+            Aio reads every audio file inside these folders and their subfolders. A folder cannot sit inside another one
+            that is already here. Your system Music folder always stays in the list. A hidden folder's songs leave the
+            library and the queue, while playlists keep showing them dimmed until the folder is shown again.
+          </TooltipContent>
+        </Tooltip>
         <Button
+          className="ml-auto"
           disabled={busy}
           onClick={async () => {
             const path = await open({ directory: true, title: 'Add a music folder' })
@@ -56,15 +68,22 @@ function Folders() {
           <FolderPlusIcon />
           Add folder
         </Button>
-        <Button variant="outline" disabled={busy || folders.length === 0} onClick={() => scan.mutate()}>
+        <Button variant="secondary" disabled={busy || folders.length === 0} onClick={() => scan.mutate()}>
           <RefreshCwIcon className={busy ? 'animate-spin' : undefined} />
           Rescan
         </Button>
-      </div>
+        <LibrarySearchField label="Search folders" query={query} onQueryChange={setQuery} className="min-w-32" />
+      </header>
       <ScanStatus />
+      {query.trim() !== '' && !rows[0]?.match && (
+        <p role="status" className="sr-only">No matching folders</p>
+      )}
       <ul className="flex flex-col gap-1">
-        {folders.map((folder) => (
-          <li key={folder.id} className="flex items-center gap-4 rounded-md p-2 hover:bg-surface-hover">
+        {rows.map(({ item: folder, match }) => (
+          <li
+            key={folder.id}
+            className={cn('flex items-center gap-4 rounded-md p-2 hover:bg-surface-hover', !match && 'opacity-35')}
+          >
             <Link
               to="/folders/$folderId"
               params={{ folderId: folder.id }}

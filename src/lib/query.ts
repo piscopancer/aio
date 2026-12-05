@@ -13,6 +13,8 @@ import {
   type Playlist,
   type PlaylistDetail,
   type PlaylistId,
+  type PlaylistPreview,
+  type SearchLyrics,
   type TagSearchQuery,
   type TrackEdit,
   type TrackId,
@@ -55,6 +57,8 @@ const roots = {
   downloads: ['downloads'],
 } as const
 
+const searchLyricsKey = [...roots.library, 'search-lyrics'] as const
+
 export const queries = {
   appVersion: () => queryOptions({ queryKey: ['appVersion'], queryFn: () => getVersion() }),
   /** Whether Windows starts the app at sign-in, as its startup list holds it; the user may change it there too. */
@@ -72,6 +76,8 @@ export const queries = {
   artists: () =>
     queryOptions({ queryKey: [...roots.library, 'artists'], queryFn: () => unwrap(commands.listArtists()) }),
   genres: () => queryOptions({ queryKey: [...roots.library, 'genres'], queryFn: () => unwrap(commands.listGenres()) }),
+  genreTracks: (name: string) =>
+    queryOptions({ queryKey: [...roots.library, 'genre', name], queryFn: () => unwrap(commands.getGenreTracks(name)) }),
   artist: (id: ArtistId) =>
     queryOptions({ queryKey: [...roots.library, 'artists', id], queryFn: () => unwrap(commands.getArtist(id)) }),
   playlists: () => queryOptions({ queryKey: [...roots.playlists], queryFn: () => unwrap(commands.listPlaylists()) }),
@@ -125,9 +131,25 @@ export const queries = {
   lyrics: (id: TrackId) =>
     queryOptions({
       queryKey: ['lyrics', id],
-      queryFn: () => unwrap(commands.trackLyrics(id)),
+      queryFn: async () => {
+        const lyrics = await unwrap(commands.trackLyrics(id))
+        if (
+          (lyrics.kind === 'plain' || lyrics.kind === 'synced') &&
+          lyrics.origin.kind === 'lrclib' &&
+          !queryClient.getQueryData<SearchLyrics[]>(searchLyricsKey)?.some((entry) => entry.trackId === id)
+        ) {
+          void queryClient.invalidateQueries({ queryKey: searchLyricsKey })
+        }
+        return lyrics
+      },
       staleTime: Infinity,
       retry: false,
+      meta: { inline: true },
+    }),
+  searchLyrics: () =>
+    queryOptions({
+      queryKey: searchLyricsKey,
+      queryFn: () => unwrap(commands.searchLyrics()),
       meta: { inline: true },
     }),
   /** What LRCLIB has for a song whose file holds other lyrics, null when it has nothing different. */
@@ -152,6 +174,13 @@ export const queries = {
     queryOptions({
       queryKey: [...roots.downloads, 'preview', link],
       queryFn: () => unwrap(commands.previewDownload(link)),
+      meta: { inline: true },
+    }),
+  downloadPlaylistPreview: (link: string) =>
+    queryOptions({
+      queryKey: [...roots.downloads, 'playlist-preview', link],
+      queryFn: () => unwrap(commands.previewPlaylistDownload(link)),
+      staleTime: SEARCH_FRESH_MS,
       meta: { inline: true },
     }),
   /** Songs and videos on YouTube Music found by a typed name for the download dialog; kept a while, so going back to the results shows them at once. */
@@ -218,12 +247,34 @@ export const mutations = {
       },
     }),
   updateDownloadTools: () => mutationOptions({ mutationFn: () => unwrap(commands.updateDownloadTools()) }),
-  startDownload: () =>
+  startDownload: (videoUrl: string, { resolveMissingArtists = false } = {}) =>
     mutationOptions({
-      mutationFn: (request: DownloadRequest) => unwrap(commands.startDownload(request)),
+      mutationKey: [...roots.downloads, 'start', videoUrl],
+      mutationFn: async (request: DownloadRequest) => {
+        if (resolveMissingArtists && request.artists.length === 0) {
+          const { artists } = await queryClient.fetchQuery(queries.downloadPreview(request.videoUrl))
+          return unwrap(commands.startDownload({ ...request, artists }))
+        }
+        return unwrap(commands.startDownload(request))
+      },
       onSuccess: (_, { title }) => toast(`Downloading ${title}`),
     }),
+  startPlaylistDownload: (link: string) =>
+    mutationOptions({
+      mutationKey: [...roots.downloads, 'start-playlist', link],
+      mutationFn: ({
+        preview,
+        folder,
+        destination,
+      }: {
+        preview: PlaylistPreview
+        folder: string | null
+        destination: PlaylistId | null
+      }) => unwrap(commands.startPlaylistDownload(preview, folder, destination)),
+      onSuccess: (count) => toast(`Queued ${plural(count, 'song')}`),
+    }),
   dismissDownload: () => mutationOptions({ mutationFn: (id: DownloadId) => commands.dismissDownload(id) }),
+  clearFinishedDownloads: () => mutationOptions({ mutationFn: () => unwrap(commands.clearFinishedDownloads()) }),
   cancelDownload: () => mutationOptions({ mutationFn: (id: DownloadId) => commands.cancelDownload(id) }),
   createPlaylist: () =>
     mutationOptions({
@@ -239,6 +290,10 @@ export const mutations = {
     }),
   /** Stores a square copy of a picked image file and resolves to the copy's path, ready to become a cover. */
   importCover: () => mutationOptions({ mutationFn: (file: string) => unwrap(commands.importCover(file)) }),
+  setArtistCover: () =>
+    mutationOptions({
+      mutationFn: ({ id, cover }: { id: ArtistId; cover: string | null }) => unwrap(commands.setArtistCover(id, cover)),
+    }),
   /** Variants of a song's tags from online music databases, looked up by the tags its edit form holds now. */
   searchTags: () =>
     mutationOptions({
@@ -259,7 +314,11 @@ export const mutations = {
     mutationOptions({
       mutationFn: ({ id, text, origin }: { id: TrackId; text: string; origin: LyricsOrigin }) =>
         unwrap(commands.saveLyrics(id, text, origin)),
-      onSettled: (_, __, { id }) => queryClient.invalidateQueries({ queryKey: queries.lyrics(id).queryKey }),
+      onSettled: (_, __, { id }) =>
+        Promise.all([
+          queryClient.invalidateQueries({ queryKey: queries.lyrics(id).queryKey }),
+          queryClient.invalidateQueries({ queryKey: searchLyricsKey }),
+        ]),
     }),
   deletePlaylist: () =>
     mutationOptions({

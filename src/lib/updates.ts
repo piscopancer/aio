@@ -7,7 +7,7 @@ export type UpdateStatus =
   | { kind: 'idle' }
   | { kind: 'checking' }
   | { kind: 'latest' }
-  | { kind: 'downloading'; version: string; percent: number }
+  | { kind: 'downloading'; version: string; doneBytes: number; totalBytes: number | null }
   | { kind: 'ready'; version: string }
   | { kind: 'failed'; message: string }
   | { kind: 'unsupported' }
@@ -32,14 +32,15 @@ export async function checkForUpdates() {
   try {
     const update = await check()
     if (update === null) return useUpdates.setState({ kind: 'latest' }, true)
-    let total = 0
-    let received = 0
-    const progress = (percent: number) =>
-      useUpdates.setState({ kind: 'downloading', version: update.version, percent }, true)
-    progress(0)
+    let totalBytes: number | null = null
+    let doneBytes = 0
+    const reportProgress = () =>
+      useUpdates.setState({ kind: 'downloading', version: update.version, doneBytes, totalBytes }, true)
+    reportProgress()
     await update.download((event) => {
-      if (event.event === 'Started') total = event.data.contentLength ?? 0
-      if (event.event === 'Progress' && total > 0) progress(((received += event.data.chunkLength) / total) * 100)
+      if (event.event === 'Started') totalBytes = event.data.contentLength || null
+      if (event.event === 'Progress') doneBytes += event.data.chunkLength
+      if (event.event !== 'Finished') reportProgress()
     })
     downloaded = update
     useUpdates.setState({ kind: 'ready', version: update.version }, true)

@@ -10,7 +10,7 @@ use url::Url;
 pub enum DownloadError {
   #[error("this is not a YouTube, YouTube Music or Spotify song link")]
   UnsupportedLink,
-  #[error("playlist, album and artist links are not supported yet, paste a link to one song")]
+  #[error("this link is not a supported song or playlist")]
   CollectionLink,
   #[error("no matching song was found on YouTube Music")]
   NoMatch,
@@ -122,6 +122,41 @@ impl SongLink {
   /// True when the audio itself can be fetched from this link; Spotify links have to be matched on YouTube first.
   pub fn has_audio(&self) -> bool {
     self.service != Service::Spotify
+  }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum PlaylistLink {
+  YouTube(String),
+  Spotify(String),
+}
+
+impl PlaylistLink {
+  pub fn parse(text: &str) -> Result<Self, DownloadError> {
+    let text = text.trim();
+    if let Some(id) = text.strip_prefix("spotify:playlist:") {
+      return Self::spotify(id);
+    }
+    let url = Url::parse(text)
+      .or_else(|_| Url::parse(&format!("https://{text}")))
+      .map_err(|_| DownloadError::UnsupportedLink)?;
+    let host = url.host_str().ok_or(DownloadError::UnsupportedLink)?;
+    let mut segments = url.path_segments().into_iter().flatten().filter(|s| !s.is_empty());
+    match host.strip_prefix("www.").unwrap_or(host) {
+      "youtube.com" | "m.youtube.com" | "music.youtube.com" if segments.next() == Some("playlist") => {
+        let id = query(&url, "list")
+          .filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'));
+        id.map(Self::YouTube).ok_or(DownloadError::UnsupportedLink)
+      }
+      "open.spotify.com" | "play.spotify.com" if segments.find(|s| !s.starts_with("intl-")) == Some("playlist") => {
+        Self::spotify(segments.next().unwrap_or_default())
+      }
+      _ => Err(DownloadError::CollectionLink),
+    }
+  }
+
+  fn spotify(id: &str) -> Result<Self, DownloadError> {
+    SongLink::spotify(id).map(|song| Self::Spotify(song.id))
   }
 }
 
@@ -325,6 +360,25 @@ mod tests {
       SongLink::parse("https://www.youtube.com/playlist?list=PL123"),
       Err(DownloadError::CollectionLink)
     );
+  }
+
+  #[test]
+  fn resolves_explicit_playlist_links() {
+    assert_eq!(
+      PlaylistLink::parse("https://music.youtube.com/playlist?list=PL123&si=x").unwrap(),
+      PlaylistLink::YouTube("PL123".into())
+    );
+    for link in [
+      "spotify:playlist:37i9dQZF1DXcBWIGoYBM5M",
+      "https://open.spotify.com/intl-de/playlist/37i9dQZF1DXcBWIGoYBM5M?si=x",
+    ] {
+      assert_eq!(
+        PlaylistLink::parse(link).unwrap(),
+        PlaylistLink::Spotify("37i9dQZF1DXcBWIGoYBM5M".into())
+      );
+    }
+    assert!(PlaylistLink::parse("https://youtube.com/watch?v=dQw4w9WgXcQ&list=PL123").is_err());
+    assert!(PlaylistLink::parse("https://youtube.com/playlist?list=PL%2F123").is_err());
   }
 
   #[test]

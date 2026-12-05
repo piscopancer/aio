@@ -20,7 +20,7 @@ export function RouteError({ error, reset }: ErrorComponentProps) {
         >
           Try again
         </Button>
-        <Button variant="outline" asChild>
+        <Button variant="secondary" asChild>
           <Link to="/">Back home</Link>
         </Button>
       </div>

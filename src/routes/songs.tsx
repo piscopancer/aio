@@ -4,6 +4,7 @@ import { Music2Icon } from 'lucide-react'
 import { EmptyLibrary } from '@/components/empty-state'
 import { MetaStat, MetaStats, PageHeader } from '@/components/page-header'
 import { PlayButton } from '@/components/play-button'
+import { TrackSearchActions, useTrackSearch } from '@/components/track-search-field'
 import { TrackTable } from '@/components/track-table'
 import { totalDuration } from '@/lib/format'
 import { songsContext as context } from '@/lib/player'
@@ -17,6 +18,7 @@ export const Route = createFileRoute('/songs')({
 
 function Songs() {
   const { data: tracks } = useSuspenseQuery(queries.tracks())
+  const [query, setQuery] = useTrackSearch(context)
 
   return (
     <>
@@ -39,8 +41,9 @@ function Songs() {
         }
       >
         <PlayButton context={context} disabled={tracks.length === 0} />
+        <TrackSearchActions query={query} onQueryChange={setQuery} />
       </PageHeader>
-      {tracks.length === 0 ? <EmptyLibrary /> : <TrackTable tracks={tracks} context={context} />}
+      {tracks.length === 0 ? <EmptyLibrary /> : <TrackTable tracks={tracks} context={context} query={query} />}
     </>
   )
 }

@@ -15,22 +15,28 @@ export type PlaylistOrder = (typeof PLAYLIST_ORDERS)[number]
 const initialLayout: {
   panel: SidePanel | null
   lyricsView: LyricsView
+  lyricsCoverVisible: boolean
   sidebarCompact: boolean
   playlistOrder: PlaylistOrder
   creatingPlaylist: boolean
 } = {
   panel: null,
   lyricsView: 'panel',
+  lyricsCoverVisible: true,
   sidebarCompact: false,
   playlistOrder: 'played',
   creatingPlaylist: false,
 }
 
-/** Only the sidebar mode and its playlist order are remembered across restarts; the side panels always start closed. */
+/** Remembers sidebar and lyrics preferences. The side panels always start closed. */
 export const useLayout = create<typeof initialLayout>()(
   persist(() => initialLayout, {
     name: 'aio-layout',
-    partialize: ({ sidebarCompact, playlistOrder }) => ({ sidebarCompact, playlistOrder }),
+    partialize: ({ sidebarCompact, playlistOrder, lyricsCoverVisible }) => ({
+      sidebarCompact,
+      playlistOrder,
+      lyricsCoverVisible,
+    }),
   }),
 )
 
@@ -62,6 +68,10 @@ export function setLyricsView(lyricsView: LyricsView) {
   useLayout.setState({ lyricsView })
 }
 
+export function toggleLyricsCover() {
+  useLayout.setState(({ lyricsCoverVisible }) => ({ lyricsCoverVisible: !lyricsCoverVisible }))
+}
+
 /** Switches the playlists column between full rows and covers only. */
 export function toggleSidebar() {
   useLayout.setState(({ sidebarCompact }) => ({ sidebarCompact: !sidebarCompact }))
@@ -79,6 +89,7 @@ export const FORWARD_KEYS = ['Alt', '→'] as const
 
 /** Keys that open and close the lyrics panel. */
 export const LYRICS_KEYS = ['Ctrl', 'L'] as const
+export const LYRICS_COVER_KEYS = ['Ctrl', 'I'] as const
 
 /** Keys that open the lyrics over the whole screen, and close them from there. */
 export const FULLSCREEN_LYRICS_KEYS = ['Ctrl', 'Shift', 'L'] as const

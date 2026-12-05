@@ -1,5 +1,4 @@
-//! Player buttons in the window's taskbar preview on Windows: the sound, previous, play or pause, next and the repeat mode, the
-//! way music players offer them; they follow the player's state and send it commands.
+//! The song title and player buttons in the window's taskbar preview on Windows.
 
 use std::cell::RefCell;
 use std::sync::Arc;
@@ -15,19 +14,23 @@ use windows::Win32::UI::Shell::{
   THBN_CLICKED, THUMBBUTTON, TaskbarList,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-  CreateIconIndirect, HICON, ICONINFO, RegisterWindowMessageW, WM_COMMAND,
+  CreateIconIndirect, HICON, ICONINFO, RegisterWindowMessageW, SetWindowTextW, WM_COMMAND,
 };
-use windows::core::w;
+use windows::core::{HSTRING, w};
 
 use super::icons::{coverage, pixels};
 use crate::application::playback::{PlayerCommand, PlayerHandle};
-use crate::application::views::PlayerState;
+use crate::application::views::{PlayerState, Track};
 use crate::domain::playback::RepeatMode;
 
 /// Size of a taskbar button's icon at 100% scale.
 const ICON_PX: f64 = 16.0;
 /// Id of this window subclass among others on the same window.
 const SUBCLASS_ID: usize = 1;
+
+fn preview_title(state: &PlayerState) -> String {
+  state.current_track().map_or_else(|| "Aio".to_owned(), Track::credited_title)
+}
 
 /// The buttons, in the order the preview shows them; their index is their id.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -210,6 +213,7 @@ struct Bar {
   /// Set once the taskbar accepted the buttons; they can be added only after the window's taskbar button exists.
   added: bool,
   shown: Shown,
+  title: String,
 }
 
 impl Bar {
@@ -223,6 +227,16 @@ impl Bar {
   fn add(&mut self) {
     // SAFETY: the window handle belongs to the live main window and the list was made on this thread
     self.added = unsafe { self.list.ThumbBarAddButtons(self.window, &self.thumbs()) }.is_ok();
+  }
+
+  fn show_title(&mut self, title: String) {
+    if title == self.title {
+      return;
+    }
+    // SAFETY: the handle belongs to the live window on this thread, and HSTRING supplies null-terminated UTF-16.
+    if unsafe { SetWindowTextW(self.window, &HSTRING::from(title.as_str())) }.is_ok() {
+      self.title = title;
+    }
   }
 
   fn show(&mut self, shown: Shown) {
@@ -266,15 +280,17 @@ pub fn attach(window: &WebviewWindow, player: Arc<PlayerHandle>) {
   if unsafe { list.HrInit() }.is_err() {
     return;
   }
-  let shown = Shown::of(&player.state());
+  let state = player.state();
   let mut bar = Bar {
     list,
     window: hwnd,
     icons,
     player,
     added: false,
-    shown,
+    shown: Shown::of(&state),
+    title: String::new(),
   };
+  bar.show_title(preview_title(&state));
   // the taskbar button may already be there; otherwise the buttons follow the message announcing it
   bar.add();
   BAR.with(|cell| *cell.borrow_mut() = Some(bar));
@@ -282,12 +298,14 @@ pub fn attach(window: &WebviewWindow, player: Arc<PlayerHandle>) {
   let _ = unsafe { SetWindowSubclass(hwnd, Some(on_message), SUBCLASS_ID, 0) };
 }
 
-/// Shows the player's new state on the buttons, from whichever thread reports it.
+/// Updates the preview from whichever thread reports the player's new state.
 pub fn show(app: &AppHandle, state: &PlayerState) {
   let shown = Shown::of(state);
+  let title = preview_title(state);
   let _ = app.run_on_main_thread(move || {
     BAR.with(|cell| {
       if let Some(bar) = cell.borrow_mut().as_mut() {
+        bar.show_title(title);
         bar.show(shown);
       }
     });

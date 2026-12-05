@@ -2,17 +2,21 @@ import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import type { AlbumId, ArtistId, PlaylistId, TrackId } from '@/bindings'
 
-/** A search result the user picked, remembered by kind and id so it shows its current name and cover. */
+/** A picked result, remembered by its library ID or, for a genre, its tag name. */
 export type RecentEntry =
   | { kind: 'songs'; id: TrackId }
   | { kind: 'artists'; id: ArtistId }
   | { kind: 'albums'; id: AlbumId }
   | { kind: 'playlists'; id: PlaylistId }
+  | { kind: 'genres'; name: string }
 
 /** How many picked results the search remembers. */
 const RECENT_LIMIT = 8
 
-const same = (a: RecentEntry, b: RecentEntry) => a.kind === b.kind && a.id === b.id
+function same(a: RecentEntry, b: RecentEntry) {
+  if (a.kind === 'genres') return b.kind === 'genres' && a.name === b.name
+  return b.kind !== 'genres' && a.kind === b.kind && a.id === b.id
+}
 
 const initialRecent: { entries: RecentEntry[] } = { entries: [] }
 

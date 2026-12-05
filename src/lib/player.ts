@@ -45,6 +45,7 @@ export function currentItem(state: PlayerState) {
 }
 
 export function sameContext(a: PlaybackContext, b: PlaybackContext) {
+  if (a.kind === 'genre') return b.kind === 'genre' && a.name === b.name
   return a.kind === b.kind && (!('id' in a) || ('id' in b && a.id === b.id))
 }
 
@@ -61,14 +62,16 @@ export function useIsPlayingFrom(context: PlaybackContext, trackId?: TrackId) {
   return usePlayer((state) => isPlayingFrom(state, context, trackId))
 }
 
-/** Same kind and id means the same context, whichever object the page built for it. */
-export const contextKey = (context: PlaybackContext) =>
-  'id' in context ? `${context.kind}:${context.id}` : context.kind
+/** Stable identity of the source of a queue. */
+export function contextKey(context: PlaybackContext) {
+  if (context.kind === 'genre') return `genre:${context.name}`
+  return 'id' in context ? `${context.kind}:${context.id}` : context.kind
+}
 
-/** Track order of each sorted song table on screen, by `contextKey`, so playing its context follows what is shown. */
+/** Custom track order of each song table on screen, by `contextKey`, so playback follows what is shown. */
 const shownOrders = new Map<string, TrackId[]>()
 
-/** Makes playing `context` follow `order` until the returned function is called, as a sorted table does while it is shown. */
+/** Makes playing `context` follow `order` until the returned function is called. */
 export function showOrder(context: PlaybackContext, order: TrackId[]) {
   const key = contextKey(context)
   shownOrders.set(key, order)
@@ -108,6 +111,7 @@ export const player = {
   previous: () => report(commands.previousTrack()),
   seek: (positionMs: number) => report(commands.seek(positionMs)),
   setVolume: (volume: number) => report(unwrap(commands.setVolume(volume))),
+  adjustVolume: (step: number) => report(commands.adjustVolume(step)),
   setMuted: (muted: boolean) => report(commands.setMuted(muted)),
   setShuffle: (shuffle: boolean) => report(commands.setShuffle(shuffle)),
   setRepeat: (repeat: RepeatMode) => report(commands.setRepeat(repeat)),

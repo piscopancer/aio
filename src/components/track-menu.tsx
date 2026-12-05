@@ -1,8 +1,11 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
+import { writeText } from '@tauri-apps/plugin-clipboard-manager'
 import { revealItemInDir } from '@tauri-apps/plugin-opener'
 import {
+  CopyIcon,
   Disc3Icon,
+  FileAudioIcon,
   FolderOpenIcon,
   ListEndIcon,
   ListPlusIcon,
@@ -10,11 +13,13 @@ import {
   PencilIcon,
   PlayIcon,
   PlusIcon,
+  Share2Icon,
   Trash2Icon,
 } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { type ReactNode, useState } from 'react'
 import type { PlaybackContext, Track } from '@/bindings'
 import { Cover } from '@/components/cover'
+import { Button } from '@/components/ui/button'
 import { Shortcut } from '@/components/ui/shortcut'
 import {
   ContextMenu,
@@ -26,6 +31,19 @@ import {
   ContextMenuSubTrigger,
   ContextMenuTrigger,
 } from '@/components/ui/context-menu'
+import {
+  Dialog,
+  DialogBody,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import { reportError } from '@/lib/errors'
+import { credit } from '@/lib/format'
+import { commands, unwrap } from '@/lib/ipc'
 import { currentItem, player, usePlayer } from '@/lib/player'
 import { useCreatePlaylist, useOrderedPlaylists } from '@/lib/playlists'
 import { EDIT_PLAYING_KEYS, editTrack } from '@/lib/track-editor'
@@ -35,18 +53,22 @@ type TrackMenuProps = { track: Track; context: PlaybackContext }
 
 /** Right-click menu of a track row. */
 export function TrackMenu({ children, ...props }: TrackMenuProps & { children: ReactNode }) {
+  const [confirming, setConfirming] = useState(false)
   return (
-    <ContextMenu>
-      <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
-      <ContextMenuContent>
-        <TrackMenuItems {...props} />
-      </ContextMenuContent>
-    </ContextMenu>
+    <>
+      <ContextMenu>
+        <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
+        <ContextMenuContent>
+          <TrackMenuItems {...props} onRecycle={() => setConfirming(true)} />
+        </ContextMenuContent>
+      </ContextMenu>
+      {confirming && <RecycleTrackDialog track={props.track} onClose={() => setConfirming(false)} />}
+    </>
   )
 }
 
 /** Mounted only while the menu is open, so closed rows run no queries. */
-function TrackMenuItems({ track, context }: TrackMenuProps) {
+function TrackMenuItems({ track, context, onRecycle }: TrackMenuProps & { onRecycle: () => void }) {
   const { albumId } = track
   const navigate = useNavigate()
   // one artist is a plain item, several get a submenu to pick from
@@ -84,7 +106,6 @@ function TrackMenuItems({ track, context }: TrackMenuProps) {
         <ListEndIcon />
         Add to queue
       </ContextMenuItem>
-      <ContextMenuSeparator />
       <ContextMenuSub>
         <ContextMenuSubTrigger>
           <ListPlusIcon />
@@ -165,12 +186,82 @@ function TrackMenuItems({ track, context }: TrackMenuProps) {
         </>
       )}
       <ContextMenuSeparator />
+      <ShareTrackMenu track={track} />
       <ContextMenuItem onSelect={() => void revealItemInDir(track.path)}>
         <FolderOpenIcon />
         Show in Explorer
       </ContextMenuItem>
       <EditDetailsItem track={track} />
+      <ContextMenuItem onSelect={onRecycle}>
+        <Trash2Icon />
+        Delete file
+      </ContextMenuItem>
     </>
+  )
+}
+
+function RecycleTrackDialog({ track, onClose }: { track: Track; onClose: () => void }) {
+  const recycle = useMutation({ mutationFn: () => unwrap(commands.recycleTrackFile(track.id)) })
+
+  return (
+    <Dialog open onOpenChange={onClose}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Move song to Recycle Bin?</DialogTitle>
+        </DialogHeader>
+        <DialogBody>
+          <DialogDescription>
+            <span className="font-semibold text-foreground">{track.title}</span> will be moved to the Recycle Bin.
+          </DialogDescription>
+        </DialogBody>
+        <DialogFooter>
+          <DialogClose asChild>
+            <Button variant="ghost">Cancel</Button>
+          </DialogClose>
+          <Button
+            variant="destructive"
+            disabled={recycle.isPending}
+            onClick={() => recycle.mutate(undefined, { onSuccess: onClose })}
+          >
+            Move to Recycle Bin
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function ShareTrackMenu({ track }: { track: Track }) {
+  const artists = credit(track.artists)
+  const text = artists === '' ? track.title : `${artists} — ${track.title}`
+
+  return (
+    <ContextMenuSub>
+      <ContextMenuSubTrigger>
+        <Share2Icon />
+        Share
+      </ContextMenuSubTrigger>
+      <ContextMenuSubContent>
+        <ContextMenuItem
+          onSelect={() =>
+            void writeText(text).catch((error: unknown) => reportError(error, 'Copying the song title and artist'))
+          }
+        >
+          <CopyIcon />
+          Copy title and artist
+        </ContextMenuItem>
+        <ContextMenuItem
+          onSelect={() =>
+            void unwrap(commands.copyTrackFile(track.id)).catch((error: unknown) =>
+              reportError(error, 'Copying the song file'),
+            )
+          }
+        >
+          <FileAudioIcon />
+          Copy as file
+        </ContextMenuItem>
+      </ContextMenuSubContent>
+    </ContextMenuSub>
   )
 }
 

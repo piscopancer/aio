@@ -61,21 +61,29 @@ export function ArtistLinks({
   artists,
   play,
   className,
+  onNavigate,
 }: {
   artists: readonly ArtistName[]
   play?: ComponentProps<typeof Marquee>['play']
   className?: string
+  onNavigate?: (() => void) | undefined
 }) {
   if (artists.length === 0) return null
   return (
     <Marquee play={play} className={className}>
-      <ArtistLinkList artists={artists} />
+      <ArtistLinkList artists={artists} onNavigate={onNavigate} />
     </Marquee>
   )
 }
 
 /** The links of `ArtistLinks` alone, for a line that already runs as a marquee. */
-export function ArtistLinkList({ artists }: { artists: readonly ArtistName[] }) {
+export function ArtistLinkList({
+  artists,
+  onNavigate,
+}: {
+  artists: readonly ArtistName[]
+  onNavigate?: (() => void) | undefined
+}) {
   return artists.map((artist, index) => (
     <Fragment key={artist.id}>
       {index > 0 && ', '}
@@ -84,6 +92,7 @@ export function ArtistLinkList({ artists }: { artists: readonly ArtistName[] }) 
           to="/artists/$artistId"
           params={{ artistId: artist.id }}
           className="hover:text-foreground hover:underline"
+          onClick={onNavigate}
         >
           {artist.name}
         </Link>

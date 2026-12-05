@@ -24,6 +24,7 @@ diesel::table! {
     id -> Integer,
     name -> Text,
     pin -> Nullable<Integer>,
+    cover -> Nullable<Text>,
   }
 }
 

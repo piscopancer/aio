@@ -2,13 +2,21 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import { useRouter } from '@tanstack/react-router'
 import { useEffect } from 'react'
 import { SEARCH_INPUT_ID } from '@/components/search'
-import { setCreatingPlaylist, toggleFullscreenLyrics, togglePanel, toggleSidebar } from '@/lib/layout'
+import {
+  setCreatingPlaylist,
+  toggleFullscreenLyrics,
+  toggleLyricsCover,
+  togglePanel,
+  toggleSidebar,
+  useLayout,
+} from '@/lib/layout'
 import { useLocatePlaying } from '@/lib/locate'
 import { currentItem, nextRepeat, player, usePlayer } from '@/lib/player'
 import { editTrack } from '@/lib/track-editor'
 
 /** `MouseEvent.button` values of the side buttons most mice have. */
 const MouseButton = { back: 3, forward: 4 } as const
+const VOLUME_STEP = 5
 
 /** Whether the key press lands in a field the user types into, an editor such as the lyrics one included. */
 function editsText(target: EventTarget | null) {
@@ -32,7 +40,31 @@ export function useAppShortcuts() {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      const ctrlOnly = event.ctrlKey && !event.shiftKey && !event.altKey
+      if (
+        ctrlOnly &&
+        !event.metaKey &&
+        (event.key === 'ArrowUp' || event.key === 'ArrowDown') &&
+        !event.defaultPrevented &&
+        !editsText(event.target)
+      ) {
+        event.preventDefault()
+        player.adjustVolume(event.key === 'ArrowUp' ? VOLUME_STEP : -VOLUME_STEP)
+        return
+      }
       if (event.repeat) return
+      if (
+        ctrlOnly &&
+        !event.metaKey &&
+        event.code === 'KeyI' &&
+        !event.defaultPrevented &&
+        !editsText(event.target) &&
+        useLayout.getState().panel === 'lyrics'
+      ) {
+        event.preventDefault()
+        toggleLyricsCover()
+        return
+      }
       if (event.altKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
         event.preventDefault()
         if (event.key === 'ArrowLeft') history.back()
@@ -56,7 +88,6 @@ export function useAppShortcuts() {
         void toggleFullscreen()
         return
       }
-      const ctrlOnly = event.ctrlKey && !event.shiftKey && !event.altKey
       // in a text field Ctrl with an arrow moves the caret by words, so the player leaves it alone there
       if (ctrlOnly && (event.key === 'ArrowLeft' || event.key === 'ArrowRight') && !editsText(event.target)) {
         event.preventDefault()

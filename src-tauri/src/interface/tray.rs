@@ -12,7 +12,7 @@ use tauri::{AppHandle, Manager, Theme, Wry};
 use super::icons::{coverage, pixels};
 use super::window::{self, MAIN};
 use crate::application::playback::{PlayerCommand, PlayerHandle};
-use crate::application::views::PlayerState;
+use crate::application::views::{PlayerState, Track};
 
 /// Size of a menu icon at 100% scale.
 const ICON_PX: f64 = 16.0;
@@ -69,14 +69,7 @@ struct Shown {
 impl Shown {
   fn of(state: &PlayerState) -> Self {
     Self {
-      song: state.current_track().map(|track| {
-        let credit = track.credit();
-        if credit.is_empty() {
-          track.title.clone()
-        } else {
-          format!("{credit} — {}", track.title)
-        }
-      }),
+      song: state.current_track().map(Track::credited_title),
       playing: state.is_playing,
     }
   }

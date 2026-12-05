@@ -45,8 +45,8 @@ impl Listen {
     self.track
   }
 
-  pub fn context(&self) -> Option<PlaybackContext> {
-    self.context
+  pub fn context(&self) -> Option<&PlaybackContext> {
+    self.context.as_ref()
   }
 
   pub fn started_at(&self) -> i64 {

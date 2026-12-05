@@ -6,6 +6,7 @@ import { DownloadDialog } from '@/components/download-dialog'
 import { EmptyState } from '@/components/empty-state'
 import { MetaStat, MetaStats, PageHeader } from '@/components/page-header'
 import { PlayButton } from '@/components/play-button'
+import { TrackSearchActions, useTrackSearch } from '@/components/track-search-field'
 import { TrackTable } from '@/components/track-table'
 import { Button } from '@/components/ui/button'
 import { totalDuration } from '@/lib/format'
@@ -29,6 +30,7 @@ function FolderPage() {
     data: { folder, tracks },
   } = useSuspenseQuery(queries.folder(folderId))
   const context = { kind: 'folder', id: folder.id } as const
+  const [query, setQuery] = useTrackSearch(context)
 
   return (
     <>
@@ -45,17 +47,19 @@ function FolderPage() {
         }
       >
         <PlayButton context={context} disabled={tracks.length === 0} />
-        <DownloadDialog origin={{ folder: folder.path }}>
-          <Button variant="outline" className="ml-auto">
-            <DownloadIcon />
-            Download
-          </Button>
-        </DownloadDialog>
+        <TrackSearchActions query={query} onQueryChange={setQuery}>
+          <DownloadDialog key={folder.id} origin={{ folder: folder.path }}>
+            <Button variant="secondary">
+              <DownloadIcon />
+              Download more
+            </Button>
+          </DownloadDialog>
+        </TrackSearchActions>
       </PageHeader>
       {tracks.length === 0 ? (
-        <EmptyState title="No songs in this folder">Press Download to get a song from YouTube or Spotify.</EmptyState>
+        <EmptyState title="No songs in this folder">Press Download more to get a song from YouTube or Spotify.</EmptyState>
       ) : (
-        <TrackTable tracks={tracks} context={context} />
+        <TrackTable tracks={tracks} context={context} query={query} />
       )}
     </>
   )

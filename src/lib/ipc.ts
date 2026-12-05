@@ -139,7 +139,7 @@ function downloadMessage(reason: DownloadError) {
     case 'unsupportedLink':
       return 'This is not a YouTube, YouTube Music or Spotify song link'
     case 'collectionLink':
-      return 'Playlist, album and artist links are not supported yet, paste a link to one song'
+      return 'This link is not a supported song or playlist'
     case 'noMatch':
       return 'No matching song was found on YouTube Music'
     case 'unsupportedPlatform':
@@ -181,6 +181,8 @@ export function errorMessage(error: AppError) {
       return pinMessage(error.reason)
     case 'songFile':
       return `The song file cannot be changed: ${error.reason}`
+    case 'clipboard':
+      return error.reason
     case 'fetch':
       return error.reason
     case 'notFound':

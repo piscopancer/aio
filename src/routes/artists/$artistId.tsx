@@ -1,13 +1,17 @@
 import { useSuspenseQuery } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
+import { DownloadIcon } from 'lucide-react'
 import type { Album } from '@/bindings'
-import { Cover } from '@/components/cover'
+import { ArtistCoverDialog } from '@/components/artist-cover-dialog'
+import { DownloadDialog } from '@/components/download-dialog'
 import { AlbumCard } from '@/components/library-cards'
 import { MediaGrid } from '@/components/media-card'
 import { MetaStat, MetaStats, PageHeader } from '@/components/page-header'
 import { PinButton } from '@/components/pin-controls'
 import { PlayButton } from '@/components/play-button'
+import { TrackSearchActions, useTrackSearch } from '@/components/track-search-field'
 import { TrackTable } from '@/components/track-table'
+import { Button } from '@/components/ui/button'
 import { totalDuration } from '@/lib/format'
 import { idParam } from '@/lib/params'
 import { queries } from '@/lib/query'
@@ -24,6 +28,7 @@ function ArtistPage() {
     data: { artist, albums, appearsOn, tracks },
   } = useSuspenseQuery(queries.artist(artistId))
   const context = { kind: 'artist', id: artist.id } as const
+  const [query, setQuery] = useTrackSearch(context)
   // an album whose files do not say what it is counts as an album
   const short = (album: Album) => album.releaseType === 'single' || album.releaseType === 'ep'
 
@@ -33,7 +38,7 @@ function ArtistPage() {
         eyebrow="Artist"
         title={artist.name}
         art={artist.cover}
-        cover={<Cover src={artist.cover} kind="artist" />}
+        cover={<ArtistCoverDialog key={artist.id} artist={artist} albums={[...albums, ...appearsOn]} tracks={tracks} />}
         meta={
           <>
             <MetaStats>
@@ -46,11 +51,23 @@ function ArtistPage() {
       >
         <PlayButton context={context} disabled={tracks.length === 0} />
         <PinButton target={{ kind: 'artist', id: artist.id }} />
+        <TrackSearchActions query={query} onQueryChange={setQuery}>
+          <DownloadDialog
+            key={`download-${artist.id}`}
+            origin={{ defaultFolder: true }}
+            initialSearch={{ query: artist.name }}
+          >
+            <Button variant="secondary">
+              <DownloadIcon />
+              Download more
+            </Button>
+          </DownloadDialog>
+        </TrackSearchActions>
       </PageHeader>
       {/* an album artist may have no songs of their own, only the albums below */}
       {tracks.length > 0 && (
         <section className="pb-6">
-          <TrackTable tracks={tracks} context={context} />
+          <TrackTable tracks={tracks} context={context} query={query} />
         </section>
       )}
       <AlbumSection title="Albums" albums={albums.filter((album) => !short(album))} showArtist={false} />

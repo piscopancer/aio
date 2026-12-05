@@ -276,7 +276,12 @@ export function VolumeControl() {
   return (
     <div className="flex items-center gap-1">
       <Hint label={muted ? 'Unmute' : 'Mute'} keys={MUTE_KEYS}>
-        <Button variant="ghost" size="icon" onClick={() => player.setMuted(!muted)}>
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label={muted ? 'Unmute' : 'Mute'}
+          onClick={() => player.setMuted(!muted)}
+        >
           <Icon />
         </Button>
       </Hint>

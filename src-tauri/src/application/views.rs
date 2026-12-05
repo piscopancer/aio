@@ -51,6 +51,17 @@ impl Track {
       .collect::<Vec<_>>()
       .join(", ")
   }
+
+  /// The credited artists and song title for a single line of text.
+  #[cfg(windows)]
+  pub fn credited_title(&self) -> String {
+    let credit = self.credit();
+    if credit.is_empty() {
+      self.title.clone()
+    } else {
+      format!("{credit} — {}", self.title)
+    }
+  }
 }
 
 /// Whether a song can be played from the library; only playlists list the songs that cannot.
@@ -133,6 +144,8 @@ pub struct Artist {
 pub struct Genre {
   pub name: String,
   pub track_count: u32,
+  /// Up to three different covers from the genre's songs.
+  pub covers: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Type)]
@@ -280,6 +293,24 @@ pub struct DownloadPreview {
   pub qualities: Vec<QualityOption>,
 }
 
+#[derive(Debug, Clone, Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaylistPreview {
+  pub title: String,
+  pub songs: Vec<PlaylistSong>,
+  pub skipped: u32,
+  pub limit: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaylistSong {
+  pub url: String,
+  pub title: String,
+  pub artists: Vec<String>,
+  pub album: Option<String>,
+}
+
 /// A song found by its name to download, either a release on YouTube Music or an uploaded video.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -383,11 +414,20 @@ impl ToolVersions {
   }
 }
 
-/// A tool being fetched; `total_bytes` is null when the server does not say.
+/// Whether the tool's files are being downloaded or put into place.
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ToolInstallPhase {
+  Downloading,
+  Installing,
+}
+
+/// A tool being prepared; `total_bytes` is null when the server does not say.
 #[derive(Debug, Clone, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolInstall {
   pub tool: Tool,
+  pub phase: ToolInstallPhase,
   pub done_bytes: u32,
   pub total_bytes: Option<u32>,
 }
@@ -452,6 +492,14 @@ pub enum LyricsView {
   },
   Instrumental,
   Missing,
+}
+
+/// Words available locally for a song, with timing and LRC headers removed.
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchLyrics {
+  pub track_id: TrackId,
+  pub text: String,
 }
 
 /// An online music database the tag search asks.

@@ -1,19 +1,23 @@
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use super::downloads::now;
-use super::error::AppResult;
+use super::error::{AppError, AppResult};
 use super::ports::PlaylistRepository;
 use crate::domain::ids::{PlaylistId, TrackId};
-use crate::domain::playlist::{AddOutcome, PlaylistName};
+use crate::domain::playlist::{AddOutcome, Playlist, PlaylistName};
 
 /// Playlist changes, each one a load → domain action → save round trip on the playlist aggregate.
 pub struct PlaylistService {
   playlists: Arc<dyn PlaylistRepository>,
+  changes: Mutex<()>,
 }
 
 impl PlaylistService {
   pub fn new(playlists: Arc<dyn PlaylistRepository>) -> Self {
-    Self { playlists }
+    Self {
+      playlists,
+      changes: Mutex::new(()),
+    }
   }
 
   /// `cover` is a path `CoverService::import` returned, or none to let the songs' art stand in.
@@ -24,10 +28,11 @@ impl PlaylistService {
   /// Renames the playlist and sets its cover, which takes the same values as in `create`.
   pub fn edit(&self, id: PlaylistId, name: &str, cover: Option<String>) -> AppResult<()> {
     let name = PlaylistName::new(name)?;
-    let mut playlist = self.playlists.load_playlist(id)?;
-    playlist.rename(name);
-    playlist.change_cover(cover);
-    self.playlists.save_playlist(&playlist)
+    self.change(id, |playlist| {
+      playlist.rename(name);
+      playlist.change_cover(cover);
+      Ok(())
+    })
   }
 
   /// Remembers that playback just started from the playlist, which orders it among the recently played.
@@ -36,25 +41,33 @@ impl PlaylistService {
   }
 
   pub fn delete(&self, id: PlaylistId) -> AppResult<()> {
+    let _change = self
+      .changes
+      .lock()
+      .map_err(|error| AppError::Storage(error.to_string()))?;
     self.playlists.delete_playlist(id)
   }
 
   pub fn add_tracks(&self, id: PlaylistId, tracks: &[TrackId]) -> AppResult<AddOutcome> {
-    let mut playlist = self.playlists.load_playlist(id)?;
-    let outcome = playlist.add(tracks);
-    self.playlists.save_playlist(&playlist)?;
-    Ok(outcome)
+    self.change(id, |playlist| Ok(playlist.add(tracks)))
   }
 
   pub fn remove_tracks(&self, id: PlaylistId, tracks: &[TrackId]) -> AppResult<()> {
-    let mut playlist = self.playlists.load_playlist(id)?;
-    playlist.remove(tracks)?;
-    self.playlists.save_playlist(&playlist)
+    self.change(id, |playlist| Ok(playlist.remove(tracks)?))
   }
 
   pub fn move_track(&self, id: PlaylistId, track: TrackId, to: u32) -> AppResult<()> {
+    self.change(id, |playlist| Ok(playlist.move_track(track, to as usize)?))
+  }
+
+  fn change<T>(&self, id: PlaylistId, change: impl FnOnce(&mut Playlist) -> AppResult<T>) -> AppResult<T> {
+    let _change = self
+      .changes
+      .lock()
+      .map_err(|error| AppError::Storage(error.to_string()))?;
     let mut playlist = self.playlists.load_playlist(id)?;
-    playlist.move_track(track, to as usize)?;
-    self.playlists.save_playlist(&playlist)
+    let outcome = change(&mut playlist)?;
+    self.playlists.save_playlist(&playlist)?;
+    Ok(outcome)
   }
 }

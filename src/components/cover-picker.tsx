@@ -11,12 +11,16 @@ const IMAGE_EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp']
 
 /** Square artwork that picks an image file on click and stores a cropped copy, with a cross that drops the image. */
 export function CoverPicker({
+  animated = false,
+  label = 'Choose image',
   removable,
   onPick,
   onRemove,
   className,
   children,
 }: {
+  animated?: boolean
+  label?: string
   removable: boolean
   /** Receives the path of the stored square copy. */
   onPick: (path: string) => void
@@ -30,13 +34,13 @@ export function CoverPicker({
     <div className={cn('group relative aspect-square shrink-0', className)}>
       <button
         type="button"
-        aria-label="Choose image"
+        aria-label={label}
         disabled={importCover.isPending}
         className="size-full cursor-pointer rounded-md outline-none focus-visible:ring-1 focus-visible:ring-ring/50"
         onClick={async () => {
           const file = await open({
             title: 'Choose an image',
-            filters: [{ name: 'Images', extensions: IMAGE_EXTENSIONS }],
+            filters: [{ name: 'Images', extensions: animated ? [...IMAGE_EXTENSIONS, 'gif'] : IMAGE_EXTENSIONS }],
           })
           if (file !== null) importCover.mutate(file, { onSuccess: onPick })
         }}
@@ -51,7 +55,7 @@ export function CoverPicker({
           ) : (
             <ImageIcon className="size-8" strokeWidth={1.5} />
           )}
-          Choose image
+          {label}
         </span>
       </button>
       {removable && (

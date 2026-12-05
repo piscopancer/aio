@@ -1,5 +1,6 @@
 import { PinIcon, PinOffIcon } from 'lucide-react'
 import type { PinTarget } from '@/bindings'
+import { CoverBadge } from '@/components/cover'
 import { Hint } from '@/components/hint'
 import { Button } from '@/components/ui/button'
 import { ContextMenuItem } from '@/components/ui/context-menu'
@@ -8,7 +9,9 @@ import { cn } from '@/lib/utils'
 
 /** Small accent pin that marks a pinned item. */
 export function PinMarker({ className }: { className?: string }) {
-  return <PinIcon aria-label="Pinned" className={cn('size-3.5 shrink-0 rotate-45 fill-current text-primary', className)} />
+  return (
+    <PinIcon aria-label="Pinned" className={cn('size-3.5 shrink-0 rotate-45 fill-current text-primary', className)} />
+  )
 }
 
 /** Badge sizes: on a grid card cover, and on the small cover of a sidebar row. */
@@ -21,14 +24,9 @@ const PIN_BADGE_SIZES = {
 export function PinBadge({ size }: { size: keyof typeof PIN_BADGE_SIZES }) {
   const classes = PIN_BADGE_SIZES[size]
   return (
-    <span
-      className={cn(
-        'pointer-events-none absolute flex items-center justify-center rounded-full bg-black/70 shadow-md',
-        classes.badge,
-      )}
-    >
+    <CoverBadge className={cn('pointer-events-none', classes.badge)}>
       <PinMarker className={classes.icon} />
-    </span>
+    </CoverBadge>
   )
 }
 

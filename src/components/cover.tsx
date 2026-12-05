@@ -1,19 +1,33 @@
-import { Disc3Icon, FolderIcon, ListMusicIcon, MicVocalIcon, MusicIcon } from 'lucide-react'
+import { Disc3Icon, FolderIcon, ListMusicIcon, MicVocalIcon, Music2Icon } from 'lucide-react'
+import type { ComponentProps } from 'react'
 import type { CoverSource } from '@/bindings'
 import { coverSrc } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
-const fallbackIcons = {
+export const coverIcons = {
   album: Disc3Icon,
   artist: MicVocalIcon,
   playlist: ListMusicIcon,
-  track: MusicIcon,
+  track: Music2Icon,
   folder: FolderIcon,
 } as const
 
 /** Peach light of a pinned cover, shining from the top-right corner where the pin badge sits towards the opposite one. */
 const PINNED_GLOW =
   'pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top_right,oklch(from_var(--primary)_calc(l+0.02)_calc(c*1.4)_h/0.85),transparent_50%)] mix-blend-screen'
+
+/** Dark round background shared by the icons over cover artwork. */
+export function CoverBadge({ className, ...props }: ComponentProps<'span'>) {
+  return (
+    <span
+      className={cn(
+        'absolute flex items-center justify-center rounded-full bg-black/70 text-foreground shadow-md',
+        className,
+      )}
+      {...props}
+    />
+  )
+}
 
 /** Artwork of a library item, or an icon of its kind when it has none; a `pinned` one glows from its top-right corner. */
 export function Cover({
@@ -23,11 +37,11 @@ export function Cover({
   className,
 }: {
   src: string | null
-  kind: keyof typeof fallbackIcons
+  kind: keyof typeof coverIcons
   pinned?: boolean
   className?: string | undefined
 }) {
-  const Fallback = fallbackIcons[kind]
+  const Fallback = coverIcons[kind]
   return (
     <div
       className={cn(

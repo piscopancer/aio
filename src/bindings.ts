@@ -22,6 +22,7 @@ export const commands = {
   getAlbum: (id: AlbumId) => typedError<AlbumDetail, AppError>(__TAURI_INVOKE("get_album", { id })),
   listArtists: () => typedError<Artist[], AppError>(__TAURI_INVOKE("list_artists")),
   listGenres: () => typedError<Genre[], AppError>(__TAURI_INVOKE("list_genres")),
+  getGenreTracks: (name: string) => typedError<Track[], AppError>(__TAURI_INVOKE("get_genre_tracks", { name })),
   getArtist: (id: ArtistId) => typedError<ArtistDetail, AppError>(__TAURI_INVOKE("get_artist", { id })),
   listPlaylists: () => typedError<Playlist[], AppError>(__TAURI_INVOKE("list_playlists")),
   /**  The home page: what was played last and the songs added last. */
@@ -34,6 +35,7 @@ export const commands = {
   editPlaylist: (id: PlaylistId, name: string, cover: string | null) => typedError<null, AppError>(__TAURI_INVOKE("edit_playlist", { id, name, cover })),
   /**  Stores a square copy of the image file at `file` and returns the copy's path, for a playlist's or a download's cover. */
   importCover: (file: string) => typedError<string, AppError>(__TAURI_INVOKE("import_cover", { file })),
+  setArtistCover: (id: ArtistId, cover: string | null) => typedError<null, AppError>(__TAURI_INVOKE("set_artist_cover", { id, cover })),
   /**  The colour that covers most of the image at `file`, as `#rrggbb`, which pages tint their header with. */
   coverColor: (file: string) => typedError<string, AppError>(__TAURI_INVOKE("cover_color", { file })),
   /**
@@ -49,6 +51,10 @@ export const commands = {
   trackTags: (id: TrackId) => typedError<TrackTags, AppError>(__TAURI_INVOKE("track_tags", { id })),
   /**  Rewrites a song's tags; a playing song resumes where it was once its file is written. */
   editTrack: (id: TrackId, edit: TrackEdit) => typedError<null, AppError>(__TAURI_INVOKE("edit_track", { id, edit })),
+  /**  Puts the song on the clipboard as a file that a file manager can paste. */
+  copyTrackFile: (id: TrackId) => typedError<null, AppError>(__TAURI_INVOKE("copy_track_file", { id })),
+  /**  Moves a library song's file to the Recycle Bin and removes it from the playable library. */
+  recycleTrackFile: (id: TrackId) => typedError<null, AppError>(__TAURI_INVOKE("recycle_track_file", { id })),
   deletePlaylist: (id: PlaylistId) => typedError<null, AppError>(__TAURI_INVOKE("delete_playlist", { id })),
   /**  Pins a playlist, album or artist first among the pinned of its list. */
   pin: (target: PinTarget) => typedError<null, AppError>(__TAURI_INVOKE("pin", { target })),
@@ -70,6 +76,7 @@ export const commands = {
   previousTrack: () => __TAURI_INVOKE<void>("previous_track"),
   seek: (positionMs: number) => __TAURI_INVOKE<void>("seek", { positionMs }),
   setVolume: (volume: number) => typedError<null, AppError>(__TAURI_INVOKE("set_volume", { volume })),
+  adjustVolume: (step: number) => __TAURI_INVOKE<void>("adjust_volume", { step }),
   setMuted: (muted: boolean) => __TAURI_INVOKE<void>("set_muted", { muted }),
   setShuffle: (shuffle: boolean) => __TAURI_INVOKE<void>("set_shuffle", { shuffle }),
   setRepeat: (repeat: RepeatMode) => __TAURI_INVOKE<void>("set_repeat", { repeat }),
@@ -95,6 +102,8 @@ export const commands = {
   updateDownloadTools: () => typedError<ToolsView, AppError>(__TAURI_INVOKE("update_download_tools")),
   /**  Resolves a pasted song link to what would be downloaded. */
   previewDownload: (link: string) => typedError<DownloadPreview, AppError>(__TAURI_INVOKE("preview_download", { link })),
+  previewPlaylistDownload: (link: string) => typedError<PlaylistPreview, AppError>(__TAURI_INVOKE("preview_playlist_download", { link })),
+  startPlaylistDownload: (preview: PlaylistPreview, folder: string | null, destination: PlaylistId | null) => typedError<number, AppError>(__TAURI_INVOKE("start_playlist_download", { preview, folder, destination })),
   /**  Songs and videos on YouTube Music matching a typed name. */
   searchDownloads: (query: string) => typedError<SongFinds, AppError>(__TAURI_INVOKE("search_downloads", { query })),
   /**  A direct address of a found song's audio, to listen to it before downloading. */
@@ -102,8 +111,11 @@ export const commands = {
   startDownload: (request: DownloadRequest) => typedError<DownloadId, AppError>(__TAURI_INVOKE("start_download", { request })),
   listDownloads: () => __TAURI_INVOKE<DownloadView[]>("list_downloads"),
   dismissDownload: (id: DownloadId) => __TAURI_INVOKE<void>("dismiss_download", { id }),
+  clearFinishedDownloads: () => typedError<null, AppError>(__TAURI_INVOKE("clear_finished_downloads")),
   /**  Lyrics of a song, from its file or else looked up on LRCLIB. */
   trackLyrics: (id: TrackId) => typedError<LyricsView, AppError>(__TAURI_INVOKE("track_lyrics", { id })),
+  /**  The texts available locally for the library's songs. */
+  searchLyrics: () => typedError<SearchLyrics[], AppError>(__TAURI_INVOKE("search_lyrics")),
   /**  What LRCLIB has for a song whose file holds other lyrics, if anything. */
   lrclibLyrics: (id: TrackId) => typedError<LyricsView | null, AppError>(__TAURI_INVOKE("lrclib_lyrics", { id })),
   /**  Writes lyrics into the song's file over those it holds. */
@@ -167,7 +179,7 @@ export type AppError = { type: "library"; reason: LibraryError } | { type: "play
 /**  A picked image file cannot be read or decoded. */
 { type: "image"; reason: string } | 
 /**  A song file cannot be read or rewritten. */
-{ type: "songFile"; reason: string } | 
+{ type: "songFile"; reason: string } | { type: "clipboard"; reason: string } | 
 /**  A download tool, the network or the media site failed. */
 { type: "fetch"; reason: string };
 
@@ -318,6 +330,8 @@ export type FoundSong = {
 export type Genre = {
   name: string,
   trackCount: number,
+  /**  Up to three different covers from the genre's songs. */
+  covers: string[],
 };
 
 /**  The play history gained a play or more time heard, so the home page is stale. */
@@ -372,7 +386,7 @@ export type PinError = { type: "notPinned" };
 export type PinTarget = { kind: "playlist"; id: PlaylistId } | { kind: "album"; id: AlbumId } | { kind: "artist"; id: ArtistId };
 
 /**  Where the queue was started from, so a view can tell whether the playing track belongs to it. */
-export type PlaybackContext = { kind: "songs" } | { kind: "album"; id: AlbumId } | { kind: "artist"; id: ArtistId } | { kind: "playlist"; id: PlaylistId } | { kind: "folder"; id: FolderId } | 
+export type PlaybackContext = { kind: "songs" } | { kind: "album"; id: AlbumId } | { kind: "artist"; id: ArtistId } | { kind: "genre"; name: string } | { kind: "playlist"; id: PlaylistId } | { kind: "folder"; id: FolderId } | 
 /**  The songs the home page shows as played last. */
 { kind: "recent" } | 
 /**  The songs the home page shows as added last. */
@@ -437,6 +451,20 @@ export type PlaylistError = { type: "nameEmpty" } | { type: "nameTooLong"; max: 
 /**  A user playlist. */
 export type PlaylistId = number;
 
+export type PlaylistPreview = {
+  title: string,
+  songs: PlaylistSong[],
+  skipped: number,
+  limit: number | null,
+};
+
+export type PlaylistSong = {
+  url: string,
+  title: string,
+  artists: string[],
+  album: string | null,
+};
+
 /**  Whether a song can be played from the library; only playlists list the songs that cannot. */
 export type Presence = "present" | 
 /**  Its folder is hidden, until it is shown again. */
@@ -481,6 +509,12 @@ export type Scenario =
 "library" | 
 /**  The library with an album already playing from the middle of a track, shuffle on and repeat all. */
 "playing";
+
+/**  Words available locally for a song, with timing and LRC headers removed. */
+export type SearchLyrics = {
+  trackId: TrackId,
+  text: string,
+};
 
 /**  Where a song link points to. */
 export type Service = "youtube" | "youtubeMusic" | "spotify";
@@ -540,12 +574,16 @@ export type TagSource =
 /**  The command line programs downloads need, by name. */
 export type Tool = "ytDlp" | "ffmpeg" | "deno";
 
-/**  A tool being fetched; `total_bytes` is null when the server does not say. */
+/**  A tool being prepared; `total_bytes` is null when the server does not say. */
 export type ToolInstall = {
   tool: Tool,
+  phase: ToolInstallPhase,
   doneBytes: number,
   totalBytes: number | null,
 };
+
+/**  Whether the tool's files are being downloaded or put into place. */
+export type ToolInstallPhase = "downloading" | "installing";
 
 /**  Installed version of each tool, missing ones as null. */
 export type ToolVersions = {

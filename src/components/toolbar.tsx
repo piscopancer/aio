@@ -2,6 +2,8 @@ import { useQuery } from '@tanstack/react-query'
 import { useCanGoBack, useRouter } from '@tanstack/react-router'
 import { ChevronLeftIcon, ChevronRightIcon, type LucideIcon, SettingsIcon } from 'lucide-react'
 import type { ComponentProps } from 'react'
+import apricotIcon from '@/assets/apricot-color.svg'
+import type { FoundSong } from '@/bindings'
 import { DownloadsButton } from '@/components/downloads-button'
 import { Hint } from '@/components/hint'
 import { Search } from '@/components/search'
@@ -11,7 +13,13 @@ import { BACK_KEYS, FORWARD_KEYS } from '@/lib/layout'
 import { queries } from '@/lib/query'
 
 /** App bar that also serves as the window's title bar: the brand and history arrows, the search, then the settings; empty stretches drag the window. */
-export function Toolbar() {
+export function Toolbar({
+  onDownloadMore,
+  onOnlineSong,
+}: {
+  onDownloadMore: () => void
+  onOnlineSong: (query: string, song: FoundSong) => void
+}) {
   const { history } = useRouter()
   const canGoBack = useCanGoBack()
   return (
@@ -42,9 +50,9 @@ export function Toolbar() {
         <ToolButton icon={ChevronRightIcon} label="Forward" keys={FORWARD_KEYS} onClick={() => history.forward()} />
       </div>
       <div data-tauri-drag-region className="flex flex-1 justify-center self-stretch px-4">
-        <Search />
+        <Search onOnlineSong={onOnlineSong} />
       </div>
-      <DownloadsButton />
+      <DownloadsButton onDownloadMore={onDownloadMore} />
       <SettingsDialog>
         <ToolButton icon={SettingsIcon} label="Settings" />
       </SettingsDialog>
@@ -52,13 +60,12 @@ export function Toolbar() {
   )
 }
 
-/** Logo, name and the dev scenario badge; the name lets clicks through so it drags the window too. */
+/** App icon and the dev scenario badge. */
 function Brand() {
   const { data: scenario } = useQuery(queries.scenario())
   return (
     <div className="flex items-center gap-2">
-      <img src="/app-icon.svg" alt="" className="pointer-events-none size-7" />
-      <span className="pointer-events-none text-xl font-black tracking-tight">Aio</span>
+      <img src={apricotIcon} alt="" className="pointer-events-none size-7" />
       {scenario != null && (
         <Hint label={`Started with --scenario ${scenario}, changes are not saved`}>
           <span className="rounded-full border border-primary/60 px-2 py-0.5 text-xs text-primary">{scenario}</span>

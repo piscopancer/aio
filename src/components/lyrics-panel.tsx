@@ -7,6 +7,8 @@ import {
   CheckIcon,
   CircleAlertIcon,
   CopyIcon,
+  ImageIcon,
+  ImageOffIcon,
   LoaderCircleIcon,
   Maximize2Icon,
   Minimize2Icon,
@@ -29,7 +31,7 @@ import { Cover } from '@/components/cover'
 import { CoverGradient } from '@/components/cover-gradient'
 import { Hint } from '@/components/hint'
 import { Marquee } from '@/components/marquee'
-import { Transport } from '@/components/player-bar'
+import { Transport, VolumeControl } from '@/components/player-bar'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -46,9 +48,11 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { reportError } from '@/lib/errors'
 import {
   FULLSCREEN_LYRICS_KEYS,
+  LYRICS_COVER_KEYS,
   LYRICS_KEYS,
   type LyricsView,
   setLyricsView,
+  toggleLyricsCover,
   togglePanel,
   useLayout,
 } from '@/lib/layout'
@@ -66,7 +70,7 @@ const lineText = { panel: 'text-2xl/snug', wide: 'text-4xl/tight', stage: 'text-
 type Size = keyof typeof lineText
 
 /** The centred band the stage lays its cover and lyrics in, as wide as both together. */
-const STAGE_BAND = 'mx-auto w-full max-w-6xl px-12'
+const STAGE_BAND = 'mx-auto w-full max-w-6xl px-6 lg:px-12'
 
 /** The playing song, whose lyrics are shown on the flowing colours of its cover. */
 const usePlayingTrack = () => usePlayer((state) => currentItem(state)?.track)
@@ -112,7 +116,7 @@ function StageButton({
 }) {
   return (
     <Hint label={label} {...(keys && { keys })}>
-      <Button variant="ghost" size="icon" className="hover:bg-foreground/10" onClick={onClick}>
+      <Button variant="ghost" size="icon" aria-label={label} className="hover:bg-foreground/10" onClick={onClick}>
         {children}
       </Button>
     </Hint>
@@ -121,6 +125,7 @@ function StageButton({
 
 /** Buttons that move the lyrics between their views and close them; each view offers the ones leading elsewhere. */
 function ViewButtons({ view }: { view: LyricsView }) {
+  const coverVisible = useLayout((state) => state.lyricsCoverVisible)
   return (
     <div className="flex items-center">
       {view === 'panel' && (
@@ -133,11 +138,19 @@ function ViewButtons({ view }: { view: LyricsView }) {
           <ArrowRightToLineIcon />
         </StageButton>
       )}
-      {view === 'fullscreen' ? (
+      {view === 'fullscreen' && (
         <StageButton label="Exit full screen" onClick={() => setLyricsView('panel')}>
           <Minimize2Icon />
         </StageButton>
-      ) : (
+      )}
+      <StageButton
+        label={coverVisible ? 'Hide cover' : 'Show cover'}
+        keys={LYRICS_COVER_KEYS}
+        onClick={toggleLyricsCover}
+      >
+        {coverVisible ? <ImageIcon /> : <ImageOffIcon />}
+      </StageButton>
+      {view !== 'fullscreen' && (
         <StageButton label="Full screen" keys={FULLSCREEN_LYRICS_KEYS} onClick={() => setLyricsView('fullscreen')}>
           <Maximize2Icon />
         </StageButton>
@@ -211,6 +224,13 @@ export function LyricsStage({ view }: { view: Exclude<LyricsView, 'panel'> }) {
 function FullscreenStage() {
   useWindowFullscreen()
   const { awake, wake } = useAwake()
+  useEffect(
+    () =>
+      usePlayer.subscribe((state, previous) => {
+        if (state.volume !== previous.volume || state.muted !== previous.muted) wake()
+      }),
+    [wake],
+  )
   return (
     <Stage
       view="fullscreen"
@@ -218,16 +238,19 @@ function FullscreenStage() {
       onMouseMove={wake}
       className={cn('fixed inset-0 z-50', !awake && 'cursor-none')}
     >
-      <div
+      <footer
         className={cn(
-          'absolute inset-x-0 bottom-0 z-10 flex justify-center pt-12 pb-6 transition-opacity duration-300',
-          !awake && 'pointer-events-none opacity-0',
+          'absolute inset-x-0 bottom-0 z-10 grid grid-cols-[minmax(9rem,1fr)_minmax(0,42rem)_minmax(9rem,1fr)] items-center gap-2 px-4 pt-12 pb-6 transition-opacity duration-300',
+          !awake && 'opacity-0 focus-within:opacity-100 [&:not(:focus-within)]:pointer-events-none',
         )}
       >
-        <div className="w-full max-w-2xl">
+        <div className="col-start-2 min-w-0">
           <Transport />
         </div>
-      </div>
+        <div className="justify-self-end">
+          <VolumeControl />
+        </div>
+      </footer>
     </Stage>
   )
 }
@@ -246,8 +269,8 @@ function Stage({
   children?: ReactNode
 }) {
   const track = usePlayingTrack()
-  // the cover and title stand beside the lyrics only on the full screen, as the player bar shows them otherwise
-  const size = view === 'fullscreen' ? 'stage' : 'wide'
+  const coverVisible = useLayout((state) => state.lyricsCoverVisible)
+  const size = coverVisible && track !== undefined ? 'stage' : 'wide'
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -264,7 +287,7 @@ function Stage({
       <div
         className={cn(
           'absolute top-3 right-3 z-10 flex items-center gap-2 transition-opacity duration-300',
-          !awake && 'pointer-events-none opacity-0',
+          !awake && 'opacity-0 focus-within:opacity-100 [&:not(:focus-within)]:pointer-events-none',
         )}
       >
         {track !== undefined && <LyricsActions track={track} />}
@@ -281,7 +304,7 @@ function Stage({
           {size === 'stage' && (
             <div className="pointer-events-none absolute inset-0 flex items-center">
               <div className={STAGE_BAND}>
-                <div className="pointer-events-auto flex w-2/5 flex-col gap-6">
+                <div className="pointer-events-auto flex w-2/5 max-w-[55vh] flex-col gap-6" data-lyrics-cover>
                   <Cover src={track.cover} kind="track" className="aspect-square size-auto w-full shadow-2xl" />
                   <div className="flex min-w-0 flex-col gap-1">
                     <Marquee play="always" className="text-3xl font-bold">
@@ -319,16 +342,11 @@ function LyricsArea({
   hideScrollbar?: boolean
 }) {
   const place = size === 'panel' ? 'relative min-h-0 flex-1' : 'absolute inset-0'
+  const width = { panel: 'w-full px-6', wide: 'mx-auto w-full max-w-4xl px-6 lg:px-12', stage: STAGE_BAND }[size]
   const column = (
-    <>
-      {size === 'panel' && <div className="w-full px-6">{children}</div>}
-      {size === 'wide' && <div className="mx-auto w-full max-w-4xl px-12">{children}</div>}
-      {size === 'stage' && (
-        <div className={STAGE_BAND}>
-          <div className="ml-[calc(40%+4rem)]">{children}</div>
-        </div>
-      )}
-    </>
+    <div className={width}>
+      <div className={size === 'stage' ? 'ml-[calc(40%+1.5rem)] lg:ml-[calc(40%+4rem)]' : undefined}>{children}</div>
+    </div>
   )
   // the scroll area sits inside its place, as Radix pins its root to `position: relative`, which would undo `absolute`
   return scrolls ? (
@@ -470,7 +488,7 @@ function SyncedLyrics({ lines, origin, size }: { lines: LyricLine[]; origin: Lyr
         container.scrollTop = top
       },
     })
-  }, [active])
+  }, [active, size])
 
   // the scroll bar shows only while the user steers, not while the lyrics follow the song
   const [steering, setSteering] = useState(false)
@@ -516,7 +534,7 @@ function SyncedLyrics({ lines, origin, size }: { lines: LyricLine[]; origin: Lyr
       onWheel={holdScroll}
       onTouchMove={holdScroll}
     >
-      <div className="flex flex-col gap-4 py-[50vh]">
+      <div className="flex flex-col py-[50vh]">
         {lines.map((line, index) => (
           <SungLine
             // the same line can be sung twice, so its place keys it
@@ -549,44 +567,49 @@ const SungLine = memo(function SungLine({
   const current = distance === 0
   const away = Math.abs(distance)
   return (
-    <motion.p
+    <button
+      type="button"
       data-index={index}
       data-current={current || undefined}
-      initial={false}
-      animate={{
-        // the lines already sung stay whiter than those still to come, as if the fill had left its trace on them
-        opacity: current ? 1 : distance < 0 ? 0.65 : 0.35,
-        // the sung line stands about a fifth larger than the rest
-        scale: current ? 1 : 0.83,
-        filter: `blur(${current ? 0 : away * 0.5}px)`,
-      }}
-      transition={{ type: 'spring', stiffness: 200, damping: 26 }}
       onClick={() => seekTo(line.startMs)}
-      className={cn(lineText[size], 'origin-left cursor-pointer font-bold hover:opacity-100!')}
+      className="group/line w-full cursor-pointer py-2 text-left"
     >
-      {line.text === '' ? (
-        <span className="tracking-[0.4em]">♪</span>
-      ) : line.words.length === 0 ? (
-        current ? (
-          <span data-fill className="inline-block" style={FILLING}>
-            {line.text}
-          </span>
+      <motion.span
+        initial={false}
+        animate={{
+          // the lines already sung stay whiter than those still to come, as if the fill had left its trace on them
+          opacity: current ? 1 : distance < 0 ? 0.65 : 0.35,
+          // the sung line stands about a fifth larger than the rest
+          scale: current ? 1 : 0.83,
+          filter: `blur(${current ? 0 : away * 0.5}px)`,
+        }}
+        transition={{ type: 'spring', stiffness: 200, damping: 26 }}
+        className={cn(lineText[size], 'block origin-left font-bold group-hover/line:opacity-100!')}
+      >
+        {line.text === '' ? (
+          <span className="tracking-[0.4em]">♪</span>
+        ) : line.words.length === 0 ? (
+          current ? (
+            <span data-fill className="inline-block" style={FILLING}>
+              {line.text}
+            </span>
+          ) : (
+            line.text
+          )
         ) : (
-          line.text
-        )
-      ) : (
-        line.words.map((word, at) => (
-          <span
-            // words repeat within a line, so their place keys them
-            key={at}
-            data-start={word.startMs}
-            className={cn(current && 'text-foreground/45 transition-colors duration-150 data-sung:text-foreground')}
-          >
-            {word.text}
-          </span>
-        ))
-      )}
-    </motion.p>
+          line.words.map((word, at) => (
+            <span
+              // words repeat within a line, so their place keys them
+              key={at}
+              data-start={word.startMs}
+              className={cn(current && 'text-foreground/45 transition-colors duration-150 data-sung:text-foreground')}
+            >
+              {word.text}
+            </span>
+          ))
+        )}
+      </motion.span>
+    </button>
   )
 })
 

@@ -1,17 +1,28 @@
 import { useSuspenseQuery } from '@tanstack/react-query'
-import { createFileRoute } from '@tanstack/react-router'
-import { CirclePlusIcon, HistoryIcon, type LucideIcon } from 'lucide-react'
-import type { HomeEntry, PlaybackContext } from '@/bindings'
+import { createFileRoute, Link } from '@tanstack/react-router'
+import { ArrowDownAZIcon, ArrowDownWideNarrowIcon, Music2Icon } from 'lucide-react'
+import { useState } from 'react'
+import type { Folder, HomeEntry, PlaybackContext } from '@/bindings'
+import { Count, Counts } from '@/components/count'
 import { EmptyLibrary } from '@/components/empty-state'
+import { GenreArtwork } from '@/components/genre-artwork'
 import { AlbumCard, ArtistCard, PlaylistCard, TrackCard } from '@/components/library-cards'
-import { CardRow } from '@/components/media-card'
+import { LibrarySearchField } from '@/components/library-search-field'
+import { CardRow, MediaCard, cardLinkClass } from '@/components/media-card'
+import { Button } from '@/components/ui/button'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { trackLocationContext } from '@/lib/locate'
 import { queries } from '@/lib/query'
+import { matcher, matchesFirst } from '@/lib/search'
+import { cn } from '@/lib/utils'
 
 export const Route = createFileRoute('/')({
   loader: ({ context }) =>
     Promise.all([
       context.queryClient.ensureQueryData(queries.tracks()),
       context.queryClient.ensureQueryData(queries.home()),
+      context.queryClient.ensureQueryData(queries.folders()),
+      context.queryClient.ensureQueryData(queries.genres()),
     ]),
   component: Home,
 })
@@ -23,6 +34,7 @@ const addedContext = { kind: 'added' } as const satisfies PlaybackContext
 /** The page the app opens on, gathering what is most likely wanted next. */
 function Home() {
   const { data: hasTracks } = useSuspenseQuery({ ...queries.tracks(), select: (tracks) => tracks.length > 0 })
+  const { data: folders } = useSuspenseQuery(queries.folders())
   const { data: home } = useSuspenseQuery({
     ...queries.home(),
     select: ({ recent, added }) => ({
@@ -40,72 +52,125 @@ function Home() {
   }
   return (
     <div className="flex flex-col gap-8 py-6">
-      <HomeSection
-        title="Recently played"
-        icon={HistoryIcon}
-        context={recentContext}
-        entries={home.recent}
-        empty="Songs you play for half a minute appear here, along with their albums, their artists and the playlists you play them from."
-      />
-      <HomeSection
-        title="Recently added"
-        icon={CirclePlusIcon}
-        context={addedContext}
-        entries={home.added}
-        empty="Songs you download or add to your folders appear here."
-      />
+      <HomeSection title="Recently played" context={recentContext} entries={home.recent} folders={folders} />
+      <HomeSection title="Recently added" context={addedContext} entries={home.added} folders={folders} />
+      <HomeGenres />
     </div>
+  )
+}
+
+const GENRE_ORDERS = [
+  { key: 'count', label: 'Most songs', icon: Music2Icon },
+  { key: 'name', label: 'Alphabetical', icon: ArrowDownAZIcon },
+] as const
+
+function HomeGenres() {
+  const { data: genres } = useSuspenseQuery(queries.genres())
+  const [order, setOrder] = useState<(typeof GENRE_ORDERS)[number]['key']>('count')
+  const [query, setQuery] = useState('')
+  const orderLabel = order === 'count' ? GENRE_ORDERS[0].label : GENRE_ORDERS[1].label
+  const sorted = genres.toSorted(
+    (a, b) => (order === 'count' ? b.trackCount - a.trackCount : 0) || a.name.localeCompare(b.name),
+  )
+  const matches = matcher(query)
+  const cards = matchesFirst(sorted, ({ name }) => matches(name))
+
+  if (sorted.length === 0) return null
+
+  return (
+    <section>
+      {!cards[0]?.match && (
+        <p role="status" className="sr-only">
+          No matching genres
+        </p>
+      )}
+      <CardRow
+        header={<h2 className="text-3xl font-bold">Genres</h2>}
+        scrollResetKey={`${order}:${query}`}
+        actions={
+          <div className="mr-3 flex min-w-0 items-center gap-3">
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button aria-label={`Sort genres: ${orderLabel}`} variant="secondary">
+                  <ArrowDownWideNarrowIcon />
+                  {orderLabel}
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                {GENRE_ORDERS.map(({ key, label, icon: Icon }) => (
+                  <DropdownMenuItem
+                    key={key}
+                    className={key === order ? 'bg-accent' : 'focus:bg-foreground/5'}
+                    onSelect={() => setOrder(key)}
+                  >
+                    <Icon className={cn(key === order && 'text-foreground')} />
+                    {label}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <LibrarySearchField label="Search genres" query={query} onQueryChange={setQuery} />
+          </div>
+        }
+      >
+        {cards.map(({ item: { name, trackCount, covers }, match }) => (
+          <MediaCard
+            key={name}
+            className={cn(!match && 'opacity-35')}
+            context={{ kind: 'genre', name }}
+            title={name}
+            cover={<GenreArtwork covers={covers} />}
+            subtitle={
+              <Counts>
+                <Count kind="songs" value={trackCount} />
+              </Counts>
+            }
+            link={
+              <Link to="/genres/$genreName" params={{ genreName: name }} aria-label={name} className={cardLinkClass} />
+            }
+          />
+        ))}
+      </CardRow>
+    </section>
   )
 }
 
 /** One section of the home page as one row of cards; its songs play from `context`, in the order of the section. */
 function HomeSection({
   title,
-  icon: Icon,
   context,
   entries,
-  empty,
+  folders,
 }: {
   title: string
-  icon: LucideIcon
   context: PlaybackContext
   entries: HomeEntry[]
-  empty: string
+  folders: readonly Folder[]
 }) {
-  const heading = (
-    <h2 className="flex items-center gap-3 text-2xl font-bold">
-      <Icon strokeWidth={1.5} className="size-6 shrink-0 text-muted-foreground" />
-      {title}
-    </h2>
-  )
+  if (entries.length === 0) return null
   return (
     <section>
-      {entries.length === 0 ? (
-        <>
-          <div className="px-6 pb-4">{heading}</div>
-          <p className="px-6 text-muted-foreground">{empty}</p>
-        </>
-      ) : (
-        <CardRow header={heading}>
-          {entries.map((entry) => (
-            <HomeCard key={entryKey(entry)} entry={entry} context={context} />
-          ))}
-        </CardRow>
-      )}
+      <CardRow header={<h2 className="text-3xl font-bold">{title}</h2>}>
+        {entries.map((entry) => (
+          <HomeCard key={entryKey(entry)} entry={entry} context={context} folders={folders} />
+        ))}
+      </CardRow>
     </section>
   )
 }
 
-function HomeCard({ entry, context }: { entry: HomeEntry; context: PlaybackContext }) {
+function HomeCard({ entry, context, folders }: { entry: HomeEntry; context: PlaybackContext; folders: readonly Folder[] }) {
   switch (entry.kind) {
     case 'track':
-      return <TrackCard track={entry.track} context={context} />
+      return (
+        <TrackCard track={entry.track} context={context} location={trackLocationContext(entry.track, folders)} showType />
+      )
     case 'album':
-      return <AlbumCard album={entry.album} />
+      return <AlbumCard album={entry.album} showType />
     case 'artist':
-      return <ArtistCard artist={entry.artist} />
+      return <ArtistCard artist={entry.artist} showType />
     case 'playlist':
-      return <PlaylistCard playlist={entry.playlist} />
+      return <PlaylistCard playlist={entry.playlist} showType />
     default:
       return entry satisfies never
   }

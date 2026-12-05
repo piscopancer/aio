@@ -64,7 +64,7 @@ export function DownloadSettings() {
           ))}
         </ul>
         <div className="flex items-center gap-3">
-          <Button variant="outline" size="sm" disabled={busy} onClick={() => update.mutate()}>
+          <Button variant="secondary" size="sm" disabled={busy} onClick={() => update.mutate()}>
             <RefreshCwIcon className={busy ? 'animate-spin' : undefined} />
             {installing !== null
               ? 'Installing'

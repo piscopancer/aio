@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
@@ -8,7 +9,7 @@ use super::playback::PlayerHandle;
 use super::ports::{
   LibraryQueries, LyricsFind, LyricsFinder, LyricsQuery, LyricsRecord, LyricsState, LyricsStore, SongFiles,
 };
-use super::views::{LyricLine, LyricWord, LyricsOrigin, LyricsView, Track};
+use super::views::{LyricLine, LyricWord, LyricsOrigin, LyricsView, SearchLyrics, Track};
 use crate::domain::ids::TrackId;
 use crate::domain::lyrics::{Lyrics, same_recording};
 
@@ -96,6 +97,33 @@ impl LyricsService {
       LyricsFind::Instrumental => LyricsView::Instrumental,
       LyricsFind::Missing => LyricsView::Missing,
     })
+  }
+
+  /// Lyrics available in the library, including finds still waiting to be written to a song file.
+  pub fn search_lyrics(&self) -> AppResult<Vec<SearchLyrics>> {
+    let tracks = self.queries.tracks()?;
+    let mut unwritten: HashMap<_, _> = self
+      .store
+      .unwritten_lyrics()?
+      .into_iter()
+      .map(|song| (song.track, song))
+      .collect();
+    Ok(tracks
+      .into_iter()
+      .filter_map(|track| {
+        let text = self.songs.lyrics(Path::new(&track.path)).ok().flatten().or_else(|| {
+          unwritten
+            .remove(&track.id)
+            .filter(|song| same_recording(song.length_ms, track.duration_ms))
+            .map(|song| song.text)
+        })?;
+        let text = match Lyrics::parse(&text)? {
+          Lyrics::Plain(text) => text,
+          Lyrics::Synced(lines) => lines.into_iter().map(|line| line.text).collect::<Vec<_>>().join("\n"),
+        };
+        Some(SearchLyrics { track_id: track.id, text })
+      })
+      .collect())
   }
 
   /// What LRCLIB has for a song whose file holds lyrics of its own, when its words or timing differ from the file's.

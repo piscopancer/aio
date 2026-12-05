@@ -4,6 +4,7 @@ import type { ReactNode } from 'react'
 import { CoverGradient } from '@/components/cover-gradient'
 import { Halftone } from '@/components/halftone'
 import { Hint } from '@/components/hint'
+import { Marquee } from '@/components/marquee'
 import { formatLength, plural } from '@/lib/format'
 import { neutralTint } from '@/lib/tint'
 
@@ -48,19 +49,23 @@ export function PageHeader({
         <div className="size-[clamp(7rem,13vw,10rem)] shrink-0 [&>*]:size-full [&>*]:shadow-2xl [&>*]:shadow-black/50">
           {cover}
         </div>
-        <div className="flex min-w-0 flex-col gap-1.5">
+        <div className="flex min-w-0 flex-1 flex-col gap-1.5">
           <span className="flex min-w-0 text-sm font-medium">{eyebrow}</span>
           <h1
             onClick={onTitleClick}
-            className="line-clamp-2 pb-1 text-[clamp(1.75rem,4vw,3.5rem)] leading-[1.05] font-black tracking-tight break-words data-[editable=true]:cursor-pointer"
+            className="text-[clamp(1.75rem,4vw,3.5rem)] leading-[1.05] font-black tracking-tight data-[editable=true]:cursor-pointer"
             data-editable={onTitleClick !== undefined}
           >
-            {title}
+            <Marquee play="always" className="pb-1">
+              {title}
+            </Marquee>
           </h1>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-foreground/80">{meta}</div>
         </div>
       </header>
-      {children !== undefined && <div className="flex items-center gap-6 bg-surface/30 px-6 py-4">{children}</div>}
+      {children !== undefined && (
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-3 bg-surface/30 px-6 py-4">{children}</div>
+      )}
     </div>
   )
 }

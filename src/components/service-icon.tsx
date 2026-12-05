@@ -34,6 +34,17 @@ export function linkService(text: string) {
   return services.find((service) => serviceHosts[service].some((known) => known === host)) ?? null
 }
 
+/** Recognizes explicit playlist links while keeping a shared video link with a playlist parameter as a song. */
+export function isPlaylistLink(text: string) {
+  const trimmed = text.trim()
+  const service = linkService(trimmed)
+  if (service === null) return false
+  if (trimmed.startsWith('spotify:playlist:')) return true
+  const url = URL.parse(trimmed.includes('://') ? trimmed : `https://${trimmed}`)
+  const [kind] = url?.pathname.split('/').filter((part) => part !== '' && !part.startsWith('intl-')) ?? []
+  return kind === 'playlist' && (service === 'spotify' || url?.searchParams.has('list') === true)
+}
+
 /** Simplified mark of a streaming service, or a plain link icon when the service is unknown. */
 export function ServiceIcon({ service, className }: { service: Service | null; className?: string }) {
   const classes = cn('size-5 shrink-0', className)

@@ -82,6 +82,7 @@ pub struct AudioFile {
 
 /// The stored index of tracks that scans keep in sync with the disk.
 pub trait TrackIndex: Send + Sync {
+  fn set_artist_cover(&self, artist: ArtistId, cover: Option<&str>) -> AppResult<()>;
   /// Path and modification time of every indexed file under a folder.
   fn indexed_files(&self, folder: &FolderPath) -> AppResult<Vec<AudioFile>>;
   fn index_tracks(&self, folder: &FolderPath, tracks: &[ScannedTrack]) -> AppResult<()>;
@@ -146,6 +147,7 @@ pub trait LibraryQueries: Send + Sync {
   fn artists(&self) -> AppResult<Vec<Artist>>;
   /// The genres the library's songs name, the most common first.
   fn genres(&self) -> AppResult<Vec<Genre>>;
+  fn genre_tracks(&self, name: &str) -> AppResult<Vec<Track>>;
   fn artist(&self, id: ArtistId) -> AppResult<ArtistDetail>;
   fn playlists(&self) -> AppResult<Vec<Playlist>>;
   fn playlist(&self, id: PlaylistId) -> AppResult<PlaylistDetail>;
@@ -157,20 +159,21 @@ pub trait LibraryQueries: Send + Sync {
   fn newest_tracks(&self, limit: u32) -> AppResult<Vec<Track>>;
 
   /// Tracks of a playback context in the order its view shows them.
-  fn context_tracks(&self, context: PlaybackContext) -> AppResult<Vec<Track>> {
+  fn context_tracks(&self, context: &PlaybackContext) -> AppResult<Vec<Track>> {
     match context {
       PlaybackContext::Songs => self.tracks(),
-      PlaybackContext::Album { id } => Ok(self.album(id)?.tracks),
-      PlaybackContext::Artist { id } => Ok(self.artist(id)?.tracks),
+      PlaybackContext::Album { id } => Ok(self.album(*id)?.tracks),
+      PlaybackContext::Artist { id } => Ok(self.artist(*id)?.tracks),
+      PlaybackContext::Genre { name } => self.genre_tracks(name),
       PlaybackContext::Playlist { id } => Ok(
         self
-          .playlist(id)?
+          .playlist(*id)?
           .tracks
           .into_iter()
           .filter(|t| t.presence == Presence::Present)
           .collect(),
       ),
-      PlaybackContext::Folder { id } => Ok(self.folder(id)?.tracks),
+      PlaybackContext::Folder { id } => Ok(self.folder(*id)?.tracks),
       PlaybackContext::Recent => super::home::recent_songs(self),
       PlaybackContext::Added => super::home::added_songs(self),
     }
@@ -330,6 +333,7 @@ pub trait DownloadStore: DownloadSettingsStore {
   fn saved_downloads(&self) -> AppResult<Vec<SavedDownload>>;
   /// Keeps a new running download and gives it its id.
   fn add_download(&self, request: &DownloadRequest, folder: &Path) -> AppResult<DownloadId>;
+  fn add_downloads(&self, requests: &[DownloadRequest], folder: &Path) -> AppResult<Vec<DownloadId>>;
   fn set_download_file(&self, id: DownloadId, file_name: &str) -> AppResult<()>;
   fn end_download(&self, id: DownloadId, outcome: &DownloadOutcome) -> AppResult<()>;
   fn remove_download(&self, id: DownloadId) -> AppResult<()>;
@@ -348,6 +352,8 @@ pub enum FetchProgress {
 /// The streaming sites and the tools that read them.
 pub trait MediaSource: Send + Sync {
   fn video(&self, url: &str) -> AppResult<VideoInfo>;
+  fn youtube_playlist(&self, id: &str) -> AppResult<PlaylistPreview>;
+  fn spotify_playlist(&self, id: &str) -> AppResult<PlaylistPreview>;
   /// Songs on YouTube Music matching the query, best first.
   fn search_songs(&self, query: &str) -> AppResult<Vec<Candidate>>;
   fn spotify_track(&self, id: &str) -> AppResult<SpotifyTrack>;
@@ -440,6 +446,7 @@ pub struct UnwrittenLyrics {
   pub track: TrackId,
   pub path: String,
   pub text: String,
+  pub length_ms: u32,
 }
 
 pub trait LyricsStore: Send + Sync {

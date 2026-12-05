@@ -9,7 +9,7 @@ use std::sync::Mutex;
 
 use crate::application::error::{AppError, AppResult};
 use crate::application::ports::DownloadTools;
-use crate::application::views::{Tool, ToolInstall, ToolVersions};
+use crate::application::views::{Tool, ToolInstall, ToolInstallPhase, ToolVersions};
 use crate::domain::download::DownloadError;
 
 /// Where a tool comes from and which files of its archive are kept.
@@ -97,7 +97,12 @@ impl ToolKit {
     ToolVersions {
       yt_dlp: first_line(Tool::YtDlp, "--version"),
       // "ffmpeg version N-12345-g1234 Copyright ..." becomes "N-12345-g1234"
-      ffmpeg: first_line(Tool::Ffmpeg, "-version")
+      ffmpeg: self
+        .dir
+        .join(exe("ffprobe"))
+        .is_file()
+        .then(|| first_line(Tool::Ffmpeg, "-version"))
+        .flatten()
         .map(|line| line.split_whitespace().nth(2).unwrap_or(&line).to_owned()),
       // "deno 2.5.0 (stable, release, x86_64-pc-windows-msvc)" becomes "2.5.0"
       deno: first_line(Tool::Deno, "--version").map(|line| line.split_whitespace().nth(1).unwrap_or(&line).to_owned()),
@@ -110,6 +115,12 @@ impl ToolKit {
 
   fn install(&self, release: &Release, progress: &mut dyn FnMut(ToolInstall)) -> AppResult<()> {
     fs::create_dir_all(&self.dir).map_err(fetch_error)?;
+    progress(ToolInstall {
+      tool: release.tool,
+      phase: ToolInstallPhase::Downloading,
+      done_bytes: 0,
+      total_bytes: None,
+    });
     let response = ureq::get(release.url).call().map_err(fetch_error)?;
     let total_bytes = response
       .headers()
@@ -124,6 +135,7 @@ impl ToolKit {
       let (mut done_bytes, mut reported) = (0u32, 0u32);
       progress(ToolInstall {
         tool: release.tool,
+        phase: ToolInstallPhase::Downloading,
         done_bytes,
         total_bytes,
       });
@@ -138,12 +150,19 @@ impl ToolKit {
           reported = done_bytes;
           progress(ToolInstall {
             tool: release.tool,
+            phase: ToolInstallPhase::Downloading,
             done_bytes,
             total_bytes,
           });
         }
       }
       writer.flush().map_err(fetch_error)?;
+      progress(ToolInstall {
+        tool: release.tool,
+        phase: ToolInstallPhase::Installing,
+        done_bytes,
+        total_bytes,
+      });
     }
     let result = if release.zipped {
       self.unzip(&download, release.files)
@@ -194,8 +213,9 @@ impl DownloadTools for ToolKit {
       return Err(DownloadError::UnsupportedPlatform.into());
     }
     for release in RELEASES {
-      if !self.path(release.tool).exists() {
+      if release.files.iter().any(|file| !self.dir.join(file).is_file()) {
         self.install(release, progress)?;
+        self.forget_versions();
       }
     }
     self.forget_versions();

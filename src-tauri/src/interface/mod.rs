@@ -9,6 +9,8 @@ mod icons;
 #[cfg(windows)]
 pub mod media_session;
 #[cfg(windows)]
+mod recycle_bin;
+#[cfg(windows)]
 pub mod taskbar;
 #[cfg(windows)]
 pub mod tray;

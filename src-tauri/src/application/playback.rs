@@ -38,6 +38,7 @@ pub enum PlayerCommand {
   Seek(u32),
   /// Sets the level and lets the sound back in when it was muted.
   SetVolume(Volume),
+  AdjustVolume(i8),
   /// Silences the player or lets it play at its level again, which stays as it was.
   SetMuted(bool),
   SetShuffle(bool),
@@ -142,7 +143,7 @@ impl PlayerHandle {
     start: Option<TrackId>,
     order: Option<&[TrackId]>,
   ) -> AppResult<()> {
-    let mut tracks = queries.context_tracks(context)?;
+    let mut tracks = queries.context_tracks(&context)?;
     if let Some(order) = order {
       arrange(&mut tracks, order);
     }
@@ -314,11 +315,13 @@ impl<O: AudioOutput> PlaybackService<O> {
         }
         self.seek(Duration::from_millis(position_ms.into()))
       }
-      PlayerCommand::SetVolume(volume) => {
-        self.volume = volume;
-        self.muted = false;
-        self.output.set_volume(self.audible());
-        self.save_settings()
+      PlayerCommand::SetVolume(volume) => self.set_volume(volume),
+      PlayerCommand::AdjustVolume(step) => {
+        let volume = self.volume.adjust(step);
+        if volume == self.volume && !self.muted {
+          return Ok(());
+        }
+        self.set_volume(volume)
       }
       PlayerCommand::SetMuted(muted) => {
         self.muted = muted;
@@ -551,6 +554,13 @@ impl<O: AudioOutput> PlaybackService<O> {
     self.loaded = false;
     self.playing = false;
     self.end_listen();
+  }
+
+  fn set_volume(&mut self, volume: Volume) -> AppResult<()> {
+    self.volume = volume;
+    self.muted = false;
+    self.output.set_volume(self.audible());
+    self.save_settings()
   }
 
   /// The level the output plays at: silence while muted, the set level otherwise.

@@ -32,10 +32,9 @@ export function MediaCard({
   const playingHere = useIsPlayingFrom(context, trackId)
   const isPlaying = usePlayer((state) => playingHere && state.isPlaying)
   return (
-    // off-screen cards skip layout and paint; the browser keeps their last size so the scrollbar stays steady
     <div
       className={cn(
-        'group relative flex flex-col gap-2 rounded-md p-3 transition-colors [contain-intrinsic-size:auto_15rem] [content-visibility:auto] hover:bg-surface-hover',
+        'group relative flex flex-col gap-2 rounded-md p-3 transition-colors hover:bg-surface-hover',
         className,
       )}
       {...props}
@@ -59,20 +58,97 @@ export function MediaCard({
   )
 }
 
-/** Responsive card grid of the main view. */
+/** Responsive grid. Off-screen cards defer layout here; in a horizontal row their estimated height would size the whole row. */
 export function MediaGrid({ children }: { children: ReactNode }) {
-  return <div className="grid grid-cols-[repeat(auto-fill,minmax(10.5rem,1fr))] gap-1 px-3">{children}</div>
+  return (
+    <div className="grid grid-cols-[repeat(auto-fill,minmax(10.5rem,1fr))] gap-1 px-3 *:[contain-intrinsic-size:auto_15rem] *:[content-visibility:auto]">
+      {children}
+    </div>
+  )
 }
 
 /** How many cards one arrow of a `CardRow` moves it by. */
 const CARDS_PER_CLICK = 3
 
+const MIDDLE_MOUSE_BUTTON = 1
+const MIDDLE_MOUSE_MASK = 4
+const AUTOSCROLL_DEAD_ZONE_PX = 8
+const AUTOSCROLL_SPEED_PER_PX = 0.008
+const AUTOSCROLL_MAX_SPEED = 1.6
+
+/** Scrolls each frame at a speed based on how far the mouse has moved from the middle-button press. */
+function enableMiddleMouseScroll(row: HTMLDivElement) {
+  let stop = () => {}
+
+  const onMouseDown = (event: MouseEvent) => {
+    if (event.button !== MIDDLE_MOUSE_BUTTON || row.scrollWidth <= row.clientWidth) return
+    event.preventDefault()
+    stop()
+
+    const origin = event.clientX
+    let offset = 0
+    let remainder = 0
+    let lastTime = performance.now()
+    const listeners = new AbortController()
+    const options = { signal: listeners.signal, capture: true }
+
+    const scroll = (time: number) => {
+      const distance = Math.max(0, Math.abs(offset) - AUTOSCROLL_DEAD_ZONE_PX)
+      const speed = Math.sign(offset) * Math.min(distance * AUTOSCROLL_SPEED_PER_PX, AUTOSCROLL_MAX_SPEED)
+      const movement = speed * Math.min(Math.max(0, time - lastTime), 32) + remainder
+      const pixels = Math.trunc(movement)
+      remainder = movement - pixels
+      if (pixels !== 0) row.scrollLeft += pixels
+      lastTime = time
+      frame = requestAnimationFrame(scroll)
+    }
+
+    let frame = requestAnimationFrame(scroll)
+    stop = () => {
+      cancelAnimationFrame(frame)
+      listeners.abort()
+    }
+
+    window.addEventListener(
+      'mousemove',
+      (move) => {
+        if (!(move.buttons & MIDDLE_MOUSE_MASK)) return stop()
+        const nextOffset = move.clientX - origin
+        if (Math.sign(nextOffset) !== Math.sign(offset)) remainder = 0
+        offset = nextOffset
+      },
+      options,
+    )
+    window.addEventListener(
+      'mouseup',
+      (up) => {
+        if (up.button === MIDDLE_MOUSE_BUTTON) stop()
+      },
+      options,
+    )
+    window.addEventListener('blur', stop, options)
+    document.documentElement.addEventListener('mouseleave', stop, { signal: listeners.signal })
+  }
+
+  const onAuxClick = (event: MouseEvent) => {
+    if (event.button === MIDDLE_MOUSE_BUTTON && row.scrollWidth > row.clientWidth) event.preventDefault()
+  }
+
+  row.addEventListener('mousedown', onMouseDown, true)
+  row.addEventListener('auxclick', onAuxClick, true)
+  return () => {
+    stop()
+    row.removeEventListener('mousedown', onMouseDown, true)
+    row.removeEventListener('auxclick', onAuxClick, true)
+  }
+}
+
 /** Ways a `CardRow` scrolls, with the arrow of each. */
 const PAGES = [
   // the two arrows join into one pill, only slightly rounded where they meet; the outer ends are rounded to half the
   // height rather than fully, as an endless radius would scale the inner one down to nothing
-  { direction: -1, label: 'Scroll left', icon: ChevronLeftIcon, rounding: 'rounded-l-2xl rounded-r-md' },
-  { direction: 1, label: 'Scroll right', icon: ChevronRightIcon, rounding: 'rounded-l-md rounded-r-2xl' },
+  { direction: -1, label: 'Scroll left', icon: ChevronLeftIcon, rounding: 'rounded-l-[1.25rem] rounded-r-md' },
+  { direction: 1, label: 'Scroll right', icon: ChevronRightIcon, rounding: 'rounded-l-md rounded-r-[1.25rem]' },
 ] as const
 
 /** How far the ends of a `CardRow` fade out at most, in pixels. */
@@ -105,7 +181,17 @@ const fadeLength = (distance: number) => ROW_FADE_PX * smoothstep(Math.min(dista
 
 /** One row of cards that scrolls sideways under its `header`, each card as wide as the narrowest of a `MediaGrid`; its
  * ends fade out while there is more that way, and two arrows at the far end of the header move it by `CARDS_PER_CLICK` cards. */
-export function CardRow({ header, children }: { header: ReactNode; children: ReactNode }) {
+export function CardRow({
+  header,
+  actions,
+  scrollResetKey,
+  children,
+}: {
+  header: ReactNode
+  actions?: ReactNode
+  scrollResetKey?: string
+  children: ReactNode
+}) {
   const viewport = useRef<HTMLDivElement>(null)
   const track = useRef<HTMLDivElement>(null)
   // whether there is more to see before and after what is shown
@@ -129,17 +215,24 @@ export function CardRow({ header, children }: { header: ReactNode; children: Rea
     observer.observe(row)
     observer.observe(track.current)
     row.addEventListener('scroll', measure, { passive: true })
+    const disableMiddleMouseScroll = enableMiddleMouseScroll(row)
     return () => {
+      disableMiddleMouseScroll()
       observer.disconnect()
       row.removeEventListener('scroll', measure)
     }
   }, [])
 
+  useEffect(() => {
+    if (scrollResetKey !== undefined && viewport.current !== null) viewport.current.scrollLeft = 0
+  }, [scrollResetKey])
+
   return (
     <div>
-      <div className="flex items-center justify-between gap-4 px-6 pb-4">
+      <header className="flex flex-wrap items-center justify-between gap-4 px-6 pb-4">
         {header}
-        <div className="flex shrink-0 gap-0.5">
+        <div className="ml-auto flex max-w-full items-center gap-0.5">
+          {actions}
           {PAGES.map(({ direction, label, icon: Icon, rounding }) => (
             <Button
               key={direction}
@@ -147,7 +240,7 @@ export function CardRow({ header, children }: { header: ReactNode; children: Rea
               size="icon"
               aria-label={label}
               disabled={!more[direction]}
-              className={cn('w-12 bg-foreground/10 text-foreground hover:bg-foreground/15', rounding)}
+              className={cn('h-10 w-12 bg-foreground/10 text-foreground hover:bg-foreground/15', rounding)}
               onClick={() => {
                 const [first, second] = track.current?.children ?? []
                 if (!(first instanceof HTMLElement)) return
@@ -160,14 +253,10 @@ export function CardRow({ header, children }: { header: ReactNode; children: Rea
             </Button>
           ))}
         </div>
-      </div>
+      </header>
       {/* scrolled by the arrows, the wheel and the touchpad, with no bar */}
-      <div
-        ref={viewport}
-        style={{ maskImage: rowFadeMask }}
-        className="snap-x snap-mandatory scroll-px-3 scrollbar-none overflow-x-auto"
-      >
-        <div ref={track} className="grid w-max auto-cols-42 grid-flow-col gap-1 px-3 *:snap-start">
+      <div ref={viewport} style={{ maskImage: rowFadeMask }} className="scrollbar-none overflow-x-auto">
+        <div ref={track} className="grid w-max auto-cols-42 grid-flow-col gap-1 px-3">
           {children}
         </div>
       </div>
@@ -176,4 +265,4 @@ export function CardRow({ header, children }: { header: ReactNode; children: Rea
 }
 
 /** Full-card link layer of a `MediaCard`. */
-export const cardLinkClass = 'absolute inset-0 rounded-md'
+export const cardLinkClass = 'absolute inset-0 cursor-pointer rounded-md'

@@ -2,6 +2,7 @@ import { useSuspenseQuery } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { DownloadIcon, EllipsisIcon, PencilIcon, Trash2Icon } from 'lucide-react'
 import { useState } from 'react'
+import { AddPlaylistSongsDialog } from '@/components/add-playlist-songs-dialog'
 import { Cover } from '@/components/cover'
 import { DownloadDialog } from '@/components/download-dialog'
 import { EmptyState } from '@/components/empty-state'
@@ -9,6 +10,7 @@ import { MetaStat, MetaStats, PageHeader } from '@/components/page-header'
 import { PinButton } from '@/components/pin-controls'
 import { PlayButton } from '@/components/play-button'
 import { type PlaylistDialog, PlaylistDialogs } from '@/components/playlist-dialogs'
+import { TrackSearchActions, useTrackSearch } from '@/components/track-search-field'
 import { TrackTable } from '@/components/track-table'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -28,6 +30,7 @@ function PlaylistPage() {
   } = useSuspenseQuery(queries.playlist(playlistId))
   const [dialog, setDialog] = useState<PlaylistDialog>(null)
   const context = { kind: 'playlist', id: playlist.id } as const
+  const [query, setQuery] = useTrackSearch(context)
 
   return (
     <>
@@ -65,20 +68,20 @@ function PlaylistPage() {
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
-        <DownloadDialog origin={{ playlistId: playlist.id }}>
-          <Button variant="outline" className="ml-auto">
-            <DownloadIcon />
-            Download
-          </Button>
-        </DownloadDialog>
+        <AddPlaylistSongsDialog key={playlist.id} playlist={playlist} tracks={tracks} />
+        <TrackSearchActions query={query} onQueryChange={setQuery}>
+          <DownloadDialog key={`download-${playlist.id}`} origin={{ playlistId: playlist.id }}>
+            <Button variant="secondary">
+              <DownloadIcon />
+              Download more
+            </Button>
+          </DownloadDialog>
+        </TrackSearchActions>
       </PageHeader>
       {tracks.length === 0 ? (
-        <EmptyState title="This playlist is empty">
-          Drag songs onto the playlist in the sidebar, right-click a song and choose Add to playlist, or press Download
-          to get one from YouTube or Spotify.
-        </EmptyState>
+        <EmptyState title="This playlist is empty">Add songs from your library or download a new song.</EmptyState>
       ) : (
-        <TrackTable tracks={tracks} context={context} />
+        <TrackTable tracks={tracks} context={context} query={query} />
       )}
       <PlaylistDialogs playlist={playlist} open={dialog} onClose={() => setDialog(null)} />
     </>

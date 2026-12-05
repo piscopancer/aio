@@ -47,7 +47,7 @@ impl RepeatMode {
 }
 
 /// Where the queue was started from, so a view can tell whether the playing track belongs to it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum PlaybackContext {
   Songs,
@@ -56,6 +56,9 @@ pub enum PlaybackContext {
   },
   Artist {
     id: ArtistId,
+  },
+  Genre {
+    name: String,
   },
   Playlist {
     id: PlaylistId,
@@ -89,6 +92,10 @@ impl Volume {
 
   pub fn percent(self) -> u8 {
     self.0
+  }
+
+  pub fn adjust(self, step: i8) -> Self {
+    Self((i16::from(self.0) + i16::from(step)).clamp(0, i16::from(Self::MAX)) as u8)
   }
 
   /// Amplitude factor; squaring makes the lower half of the slider audible instead of almost silent.
@@ -139,6 +146,8 @@ mod tests {
     assert_eq!(Volume::new(101).unwrap_err(), PlaybackError::VolumeOutOfRange);
     assert_eq!(Volume::new(50).unwrap().gain(), 0.25);
     assert_eq!(Volume::new(0).unwrap().gain(), 0.0);
+    assert_eq!(Volume::new(2).unwrap().adjust(-5).percent(), 0);
+    assert_eq!(Volume::new(98).unwrap().adjust(5).percent(), Volume::MAX);
   }
 
   #[test]

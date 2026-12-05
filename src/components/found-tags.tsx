@@ -1,5 +1,5 @@
 import { useMutation } from '@tanstack/react-query'
-import { LoaderCircleIcon } from 'lucide-react'
+import { LoaderCircleIcon, XIcon } from 'lucide-react'
 import { useState } from 'react'
 import type { FoundCover, TagMatch, TagSearch, TagSource } from '@/bindings'
 import { ChipLabel } from '@/components/chip-label'
@@ -114,19 +114,26 @@ export function FoundPanel({
   pending,
   onApply,
   onCover,
+  onClose,
 }: {
   search: TagSearch | undefined
   pending: boolean
   onApply: (match: TagMatch) => void
   onCover: (path: string) => void
+  onClose: () => void
 }) {
   const { pick, picking } = useCoverPick(onCover)
   return (
     <aside data-found className="flex w-80 shrink-0 flex-col border-l">
-      <h3 className="flex items-center gap-2 px-4 pt-4 pb-2 text-sm font-semibold">
-        {pending ? 'Searching…' : `Found ${search?.matches.length ?? 0}`}
-        {pending && <LoaderCircleIcon className="size-4 animate-spin" />}
-      </h3>
+      <div className="flex items-center justify-between px-4 pt-4 pb-2">
+        <h3 className="flex items-center gap-2 text-sm font-semibold">
+          {pending ? 'Searching…' : `Found ${search?.matches.length ?? 0}`}
+          {pending && <LoaderCircleIcon className="size-4 animate-spin" />}
+        </h3>
+        <Button type="button" variant="ghost" size="icon-sm" aria-label="Close online tag results" onClick={onClose}>
+          <XIcon />
+        </Button>
+      </div>
       <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto px-2 pb-4">
         {search?.matches.map((match, index) => (
           <div

@@ -5,7 +5,7 @@ use tauri::State;
 use super::cli::Scenario;
 use crate::application::covers::CoverService;
 use crate::application::downloads::{DownloadRequest, DownloadService};
-use crate::application::error::{AppError, AppResult};
+use crate::application::error::{AppError, AppResult, Missing};
 use crate::application::home;
 use crate::application::library::LibraryService;
 use crate::application::lyrics::LyricsService;
@@ -38,6 +38,13 @@ pub struct AppState {
 }
 
 type Ctx<'a> = State<'a, AppState>;
+
+#[tauri::command]
+#[specta::specta]
+pub async fn set_artist_cover(state: Ctx<'_>, id: ArtistId, cover: Option<String>) -> AppResult<()> {
+  let library = state.library.clone();
+  blocking(move || library.set_artist_cover(id, cover.as_deref())).await
+}
 
 /// Runs a blocking use case off the async runtime, so storage and disk work never stall the webview.
 async fn blocking<T: Send + 'static>(job: impl FnOnce() -> AppResult<T> + Send + 'static) -> AppResult<T> {
@@ -153,6 +160,13 @@ pub async fn list_genres(state: Ctx<'_>) -> AppResult<Vec<Genre>> {
 
 #[tauri::command]
 #[specta::specta]
+pub async fn get_genre_tracks(state: Ctx<'_>, name: String) -> AppResult<Vec<Track>> {
+  let q = queries(&state);
+  blocking(move || q.genre_tracks(&name)).await
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn get_artist(state: Ctx<'_>, id: ArtistId) -> AppResult<ArtistDetail> {
   let q = queries(&state);
   blocking(move || q.artist(id)).await
@@ -252,6 +266,14 @@ pub async fn track_lyrics(state: Ctx<'_>, id: TrackId) -> AppResult<LyricsView> 
   blocking(move || lyrics.lyrics(id)).await
 }
 
+/// The texts available locally for the library's songs.
+#[tauri::command]
+#[specta::specta]
+pub async fn search_lyrics(state: Ctx<'_>) -> AppResult<Vec<SearchLyrics>> {
+  let lyrics = state.lyrics.clone();
+  blocking(move || lyrics.search_lyrics()).await
+}
+
 /// What LRCLIB has for a song whose file holds other lyrics, if anything.
 #[tauri::command]
 #[specta::specta]
@@ -282,6 +304,65 @@ pub async fn track_tags(state: Ctx<'_>, id: TrackId) -> AppResult<TrackTags> {
 pub async fn edit_track(state: Ctx<'_>, id: TrackId, edit: TrackEdit) -> AppResult<()> {
   let tags = state.tags.clone();
   blocking(move || tags.edit(id, edit)).await
+}
+
+/// Puts the song on the clipboard as a file that a file manager can paste.
+#[tauri::command]
+#[specta::specta]
+pub async fn copy_track_file(state: Ctx<'_>, id: TrackId) -> AppResult<()> {
+  let q = queries(&state);
+  blocking(move || {
+    let track = q
+      .tracks_by_ids(&[id])?
+      .into_iter()
+      .next()
+      .ok_or(AppError::NotFound(Missing::Track(id)))?;
+    let path = std::path::Path::new(&track.path);
+    if !path.is_file() {
+      return Err(AppError::Clipboard("The song file is no longer available".into()));
+    }
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    return arboard::Clipboard::new()
+      .and_then(|mut clipboard| clipboard.set().file_list(&[path]))
+      .map_err(|error| AppError::Clipboard(error.to_string()));
+
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    Err(AppError::Clipboard("Copying files is unavailable on this operating system".into()))
+  })
+  .await
+}
+
+/// Moves a library song's file to the Recycle Bin and removes it from the playable library.
+#[tauri::command]
+#[specta::specta]
+pub async fn recycle_track_file(state: Ctx<'_>, id: TrackId) -> AppResult<()> {
+  #[cfg(windows)]
+  {
+    let (q, library, player) = (queries(&state), state.library.clone(), state.player.clone());
+    blocking(move || {
+      let track = q
+        .tracks_by_ids(&[id])?
+        .into_iter()
+        .next()
+        .ok_or(AppError::NotFound(Missing::Track(id)))?;
+      let path = std::path::Path::new(&track.path);
+      if !std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file()) {
+        return Err(AppError::SongFile("The song file is no longer available".into()));
+      }
+      super::recycle_bin::move_file(path)?;
+      library.mark_file_missing(track.path)?;
+      player.send(PlayerCommand::Prune);
+      Ok(())
+    })
+    .await
+  }
+
+  #[cfg(not(windows))]
+  {
+    let _ = (state, id);
+    Err(AppError::SongFile("Moving songs to the Recycle Bin is available on Windows".into()))
+  }
 }
 
 /// Pins a playlist, album or artist first among the pinned of its list.
@@ -353,11 +434,12 @@ pub async fn play(
 ) -> AppResult<()> {
   let (player, q, playlists) = (state.player.clone(), queries(&state), state.playlists.clone());
   blocking(move || {
+    let playlist_id = match &context {
+      PlaybackContext::Playlist { id } => Some(*id),
+      _ => None,
+    };
     player.play(q.as_ref(), context, start_track_id, order.as_deref())?;
-    match context {
-      PlaybackContext::Playlist { id } => playlists.played(id),
-      _ => Ok(()),
-    }
+    playlist_id.map_or(Ok(()), |id| playlists.played(id))
   })
   .await
 }
@@ -410,6 +492,12 @@ pub fn seek(state: Ctx<'_>, position_ms: u32) {
 pub fn set_volume(state: Ctx<'_>, volume: u8) -> AppResult<()> {
   state.player.send(PlayerCommand::SetVolume(Volume::new(volume)?));
   Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn adjust_volume(state: Ctx<'_>, step: i8) {
+  state.player.send(PlayerCommand::AdjustVolume(step));
 }
 
 #[tauri::command]
@@ -531,6 +619,25 @@ pub async fn preview_download(state: Ctx<'_>, link: String) -> AppResult<Downloa
   blocking(move || downloads.preview(&link)).await
 }
 
+#[tauri::command]
+#[specta::specta]
+pub async fn preview_playlist_download(state: Ctx<'_>, link: String) -> AppResult<PlaylistPreview> {
+  let downloads = state.downloads.clone();
+  blocking(move || downloads.preview_playlist(&link)).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn start_playlist_download(
+  state: Ctx<'_>,
+  preview: PlaylistPreview,
+  folder: Option<String>,
+  destination: Option<PlaylistId>,
+) -> AppResult<u32> {
+  let downloads = state.downloads.clone();
+  blocking(move || downloads.start_playlist(preview, folder, destination)).await
+}
+
 /// Songs and videos on YouTube Music matching a typed name.
 #[tauri::command]
 #[specta::specta]
@@ -564,6 +671,17 @@ pub fn list_downloads(state: Ctx<'_>) -> Vec<DownloadView> {
 #[specta::specta]
 pub fn dismiss_download(state: Ctx<'_>, id: DownloadId) {
   state.downloads.dismiss(id);
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn clear_finished_downloads(state: Ctx<'_>) -> AppResult<()> {
+  let downloads = state.downloads.clone();
+  blocking(move || {
+    downloads.clear_finished();
+    Ok(())
+  })
+  .await
 }
 
 #[tauri::command]

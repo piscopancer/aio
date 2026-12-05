@@ -139,6 +139,7 @@ function TagsForm({ track, tags }: { track: Track; tags: TrackTags }) {
   const [cover, setCover] = useState<CoverChange>({ kind: 'keep' })
   const save = useMutation(mutations.editTrack())
   const search = useMutation(mutations.searchTags())
+  const [showFound, setShowFound] = useState(false)
   const matches = search.data?.matches ?? NO_MATCHES
   const searched = search.data !== undefined || search.isPending
   const setFoundCover = (path: string) => setCover({ kind: 'set', path })
@@ -401,9 +402,12 @@ function TagsForm({ track, tags }: { track: Track; tags: TrackTags }) {
           </SongCard>
           <Button
             type="button"
-            variant="outline"
+            variant="secondary"
             disabled={search.isPending}
-            onClick={() => search.mutate({ id: track.id, query: { title, artists } })}
+            onClick={() => {
+              setShowFound(true)
+              search.mutate({ id: track.id, query: { title, artists } })
+            }}
           >
             {search.isPending ? <LoaderCircleIcon className="animate-spin" /> : <GlobeIcon />}
             {search.data === undefined ? 'Find online' : 'Search again'}
@@ -414,8 +418,14 @@ function TagsForm({ track, tags }: { track: Track; tags: TrackTags }) {
             </Note>
           )}
         </DialogBody>
-        {searched && (
-          <FoundPanel search={search.data} pending={search.isPending} onApply={apply} onCover={setFoundCover} />
+        {showFound && searched && (
+          <FoundPanel
+            search={search.data}
+            pending={search.isPending}
+            onApply={apply}
+            onCover={setFoundCover}
+            onClose={() => setShowFound(false)}
+          />
         )}
       </div>
       <DialogFooter>

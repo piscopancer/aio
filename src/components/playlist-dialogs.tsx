@@ -126,6 +126,7 @@ function DetailsForm({
       >
         <DialogBody className="flex-row items-start">
           <CoverPicker
+            animated
             removable={ownCover !== null}
             onPick={setOwnCover}
             onRemove={() => setOwnCover(null)}

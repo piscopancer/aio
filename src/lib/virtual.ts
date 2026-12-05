@@ -10,8 +10,13 @@ export const ROW_GAP = 4
 /** Virtualizes a list that sits somewhere inside `scrollElement`, below content of any height. It hands out the rows
  * and sizes as plain values rather than the virtualizer itself: the virtualizer is one object that changes inside, so
  * React Compiler, which memoizes on identity, would keep the rows a component first read from it forever. */
-export function useListVirtualizer(scrollElement: HTMLElement | null, count: number, rowHeight: number) {
-  const listRef = useRef<HTMLDivElement>(null)
+export function useListVirtualizer<T extends HTMLElement = HTMLDivElement>(
+  scrollElement: HTMLElement | null,
+  count: number,
+  rowHeight: number,
+  overscan = 10,
+) {
+  const listRef = useRef<T>(null)
   const [scrollMargin, setScrollMargin] = useState(0)
 
   useLayoutEffect(() => {
@@ -33,7 +38,7 @@ export function useListVirtualizer(scrollElement: HTMLElement | null, count: num
     getScrollElement: () => scrollElement,
     estimateSize: () => rowHeight,
     gap: ROW_GAP,
-    overscan: 10,
+    overscan,
     // a scroll frame may render a moment later instead of forcing a synchronous React render inside the scroll event
     useFlushSync: false,
     scrollMargin,

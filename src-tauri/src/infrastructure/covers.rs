@@ -368,7 +368,15 @@ fn harmonize(base: &[Oklch]) -> Vec<[u8; 3]> {
 
 impl CoverImages for CoverStore {
   fn import(&self, file: &Path) -> AppResult<String> {
-    self.keep(&image::open(file).map_err(unusable)?)
+    let data = fs::read(file).map_err(|error| unusable(image::ImageError::IoError(error)))?;
+    let image = image::load_from_memory(&data).map_err(unusable)?;
+    if image::guess_format(&data).ok() == Some(ImageFormat::Gif) {
+      return self
+        .store(&data, "gif")
+        .map(|path| path.to_string_lossy().into_owned())
+        .map_err(|e| AppError::Storage(format!("cannot store a cover in {}: {e}", self.dir.display())));
+    }
+    self.keep(&image)
   }
 
   fn import_bytes(&self, data: &[u8]) -> AppResult<String> {
@@ -424,6 +432,29 @@ mod tests {
   use image::{Rgb, RgbImage};
 
   use super::*;
+
+  #[test]
+  fn an_imported_gif_keeps_its_animation() {
+    let mut gif = Vec::new();
+    image::codecs::gif::GifEncoder::new(&mut gif)
+      .encode_frames([
+        image::Frame::new(image::RgbaImage::new(1, 1)),
+        image::Frame::new(image::RgbaImage::from_pixel(1, 1, image::Rgba([255, 0, 0, 255]))),
+      ])
+      .unwrap();
+    let directory = std::env::temp_dir().join(format!("aio-gif-{:x}", rand::random::<u64>()));
+    fs::create_dir(&directory).unwrap();
+    let source = directory.join("source.gif");
+    fs::write(&source, &gif).unwrap();
+    let store = CoverStore::new(directory.clone());
+    let stored = PathBuf::from(store.import(&source).unwrap());
+    assert_eq!(stored.extension().and_then(|ext| ext.to_str()), Some("gif"));
+    assert_eq!(fs::read(&stored).unwrap(), gif);
+    assert!(!store.palette(stored.as_path()).unwrap().is_empty());
+    fs::remove_file(stored).unwrap();
+    fs::remove_file(source).unwrap();
+    fs::remove_dir(directory).unwrap();
+  }
 
   #[test]
   fn the_colour_beats_a_larger_black_background() {

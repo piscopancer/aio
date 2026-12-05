@@ -1,6 +1,6 @@
 [package]
 name = "aio"
-version = "0.5.0"
+version = "0.6.0"
 description = "Local music player"
 authors = ["piscopancer <piscopancer@gmail.com>"]
 edition = "2024"
@@ -36,7 +36,7 @@ ureq = "3"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 serde_json = "1"
 url = "2"
-image = { version = "0.25", default-features = false, features = ["jpeg", "webp", "png"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "webp", "png", "gif"] }
 tauri-plugin-clipboard-manager = "2"
 tauri-plugin-process = "2"
 tauri-plugin-opener = "2"
@@ -48,6 +48,8 @@ opus-pure = "0.2.3"
 discord-rich-presence = "1.1"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+# The clipboard plugin writes text and images. Arboard also handles native file lists.
+arboard = { version = "3.7", default-features = false }
 tauri-plugin-autostart = "2"
 tauri-plugin-single-instance = "2"
 tauri-plugin-updater = "2"

@@ -7,10 +7,12 @@ function ScrollArea({
   className,
   children,
   viewportRef,
+  viewportClassName,
   hideScrollbar = false,
   ...props
 }: Omit<ComponentProps<typeof ScrollAreaPrimitive.Root>, 'type'> & {
   viewportRef?: Ref<HTMLDivElement> | undefined
+  viewportClassName?: string | undefined
   /** Leaves the bar out even while the area scrolls, for scrolling the app does by itself, which then does not render the bar on every frame. */
   hideScrollbar?: boolean | undefined
 }) {
@@ -22,7 +24,10 @@ function ScrollArea({
       {...props}
     >
       {/* the content wrapper is a table by default, which lets wide content stretch the area instead of being held to its width */}
-      <ScrollAreaPrimitive.Viewport ref={viewportRef} className="size-full rounded-[inherit] [&>div]:block!">
+      <ScrollAreaPrimitive.Viewport
+        ref={viewportRef}
+        className={cn('size-full rounded-[inherit] [&>div]:block!', viewportClassName)}
+      >
         {children}
       </ScrollAreaPrimitive.Viewport>
       {!hideScrollbar && (

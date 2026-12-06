@@ -124,7 +124,7 @@ function RenameGenreDialog({ name, onClose }: { name: string; onClose: () => voi
           </DialogBody>
           <DialogFooter>
             <DialogClose asChild>
-              <Button type="button" variant="outline" disabled={rename.isPending}>
+              <Button type="button" variant="ghost" disabled={rename.isPending}>
                 Cancel
               </Button>
             </DialogClose>

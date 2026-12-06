@@ -10,15 +10,17 @@ export const toolNames = {
   qwenAligner: 'Qwen ForcedAligner',
 } as const satisfies Record<Tool, string>
 
-type TransferBytes = Pick<ToolInstall, 'doneBytes' | 'totalBytes'>
+export type TransferBytes = Pick<ToolInstall, 'doneBytes' | 'totalBytes'>
 
 export function transferPercent(bytes: TransferBytes | undefined) {
-  return bytes?.totalBytes ? Math.min((bytes.doneBytes / bytes.totalBytes) * 100, 100) : undefined
+  return bytes?.doneBytes != null && bytes.totalBytes
+    ? Math.min((bytes.doneBytes / bytes.totalBytes) * 100, 100)
+    : undefined
 }
 
 /** How much of a tool has arrived, with the total when the server says it. */
 export function installAmount(install: ToolInstall) {
-  const done = formatBytes(install.doneBytes)
+  const done = formatBytes(install.doneBytes ?? 0)
   return install.totalBytes == null ? done : `${done} of ${formatBytes(install.totalBytes)}`
 }
 

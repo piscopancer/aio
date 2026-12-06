@@ -13,7 +13,7 @@ import {
 import { Hint } from '@/components/hint'
 import { Marquee } from '@/components/marquee'
 import { PlayButton } from '@/components/play-button'
-import { toolNames, transferPercent } from '@/components/tool-install'
+import { type TransferBytes, toolNames, transferPercent } from '@/components/tool-install'
 import { TrackMenu } from '@/components/track-menu'
 import { type TrackRowStatus, trackArtistText, trackTitleColor } from '@/components/track-text'
 import { Button } from '@/components/ui/button'
@@ -448,13 +448,14 @@ function SystemDownloadRow({
   title: string
   subtitle: string
   icon: LucideIcon
-  bytes?: Pick<Extract<UpdateStatus, { kind: 'downloading' }>, 'doneBytes' | 'totalBytes'>
+  bytes?: TransferBytes
   onDismiss?: () => void
   onCancel?: () => void
   canceling?: boolean
 }) {
   const total = bytes?.totalBytes
-  const percent = bytes && total ? Math.min(Math.floor((bytes.doneBytes / total) * 100), 100) : undefined
+  const progress = transferPercent(bytes)
+  const percent = progress === undefined ? undefined : Math.floor(progress)
   const progressLabel =
     canceling ? 'Cancelling…' : percent !== undefined && total ? `${percent}% / ${formatBytes(total)}` : subtitle
   return (

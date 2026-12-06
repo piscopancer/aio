@@ -1120,6 +1120,24 @@ impl TrackIndex for SqliteStore {
     })
   }
 
+  fn retag_genres(&self, tracks: &[(TrackId, Vec<String>)]) -> AppResult<()> {
+    self.write(|conn| {
+      for (id, genres) in tracks {
+        let id = column(id.0)?;
+        if tracks::table
+          .find(id)
+          .select(tracks::id)
+          .first::<i32>(conn)
+          .optional()?
+          .is_some()
+        {
+          set_genres(conn, id, genres)?;
+        }
+      }
+      Ok(())
+    })
+  }
+
   fn drop_files(&self, paths: &[String]) -> AppResult<()> {
     self.write(|conn| {
       // the tracks go missing, and only those no playlist holds are deleted
@@ -1254,6 +1272,16 @@ impl LibraryQueries for SqliteStore {
       .select(TrackRow::as_select())
       .load(conn)?;
     tracks_from(conn, rows)
+  }
+
+  fn genre_files(&self, name: &str) -> AppResult<Vec<(TrackId, String)>> {
+    let rows = track_genres::table
+      .inner_join(tracks::table)
+      .filter(track_genres::name.eq(name))
+      .filter(tracks::folder_id.is_not_null())
+      .select((tracks::id, tracks::path))
+      .load::<(i32, String)>(&mut *self.conn())?;
+    rows.into_iter().map(|(id, path)| Ok((TrackId(stored(id)?), path))).collect()
   }
 
   fn artist(&self, id: ArtistId) -> AppResult<ArtistDetail> {

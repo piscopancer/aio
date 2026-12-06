@@ -24,6 +24,8 @@ use crate::application::playlists::PlaylistService;
 use crate::application::ports::{SettingsStore, WindowSettingsStore};
 use crate::application::tag_search::TagSearchService;
 use crate::application::tags::TagService;
+#[cfg(feature = "transcription")]
+use crate::application::transcription::TranscriptionService;
 use crate::domain::library::FolderPath;
 use crate::domain::playback::Volume;
 use crate::domain::playlist::PlaylistName;
@@ -80,6 +82,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
       commands::import_found_cover,
       commands::track_tags,
       commands::edit_track,
+      commands::rename_genre,
       commands::copy_track_file,
       commands::recycle_track_file,
       commands::delete_playlist,
@@ -115,6 +118,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
       commands::get_download_tools,
       commands::prepare_downloads,
       commands::update_download_tools,
+      commands::cancel_download_tools,
       commands::preview_download,
       commands::preview_playlist_download,
       commands::start_playlist_download,
@@ -128,6 +132,13 @@ fn specta_builder() -> Builder<tauri::Wry> {
       commands::search_lyrics,
       commands::lrclib_lyrics,
       commands::save_lyrics,
+      commands::start_transcription,
+      commands::transcription_stage,
+      commands::list_transcriptions,
+      commands::dismiss_transcription,
+      commands::cancel_transcription,
+      commands::cancel_transcription_download,
+      commands::download_qwen,
       commands::cancel_download,
     ])
     .events(collect_events![
@@ -185,6 +196,14 @@ fn open_devtools_port() {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+  #[cfg(feature = "transcription")]
+  if let Some(result) = infrastructure::transcription::run_worker_if_requested() {
+    if let Err(error) = result {
+      eprintln!("{error}");
+      std::process::exit(1);
+    }
+    return;
+  }
   #[cfg(debug_assertions)]
   open_devtools_port();
   let cli = Cli::parse();
@@ -255,13 +274,17 @@ pub fn run() {
       let downloads = Arc::new(DownloadService::new(
         Arc::new(YtDlpMedia::new(tools.clone())),
         Arc::new(YoutubeMusic::new()),
-        tools,
+        tools.clone(),
         store.clone(),
         library.clone(),
         playlists.clone(),
         notifier.clone(),
         music_dir,
       ));
+      #[cfg(feature = "transcription")]
+      let transcription = Some(Arc::new(TranscriptionService::new(store.clone(), tools, downloads.clone())));
+      #[cfg(not(feature = "transcription"))]
+      let transcription = None;
       // the downloads quitting cut short carry on where they stopped
       downloads.resume();
 
@@ -342,6 +365,7 @@ pub fn run() {
         tags,
         tag_search,
         lyrics,
+        transcription,
         downloads,
         queries: store.clone(),
         player,

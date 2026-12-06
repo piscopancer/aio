@@ -2,11 +2,17 @@ import type { Tool, ToolInstall } from '@/bindings'
 import { formatBytes } from '@/lib/format'
 
 /** Names of the download tools as the app shows them. */
-export const toolNames = { ytDlp: 'yt-dlp', ffmpeg: 'FFmpeg', deno: 'Deno' } as const satisfies Record<Tool, string>
+export const toolNames = {
+  ytDlp: 'yt-dlp',
+  ffmpeg: 'FFmpeg',
+  deno: 'Deno',
+  qwen: 'Qwen',
+  qwenAligner: 'Qwen ForcedAligner',
+} as const satisfies Record<Tool, string>
 
 type TransferBytes = Pick<ToolInstall, 'doneBytes' | 'totalBytes'>
 
-function transferPercent(bytes: TransferBytes | undefined) {
+export function transferPercent(bytes: TransferBytes | undefined) {
   return bytes?.totalBytes ? Math.min((bytes.doneBytes / bytes.totalBytes) * 100, 100) : undefined
 }
 

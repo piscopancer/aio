@@ -529,7 +529,7 @@ mod tests {
   fn live_download() {
     let dir = std::path::PathBuf::from(std::env::var("AIO_DATA_DIR").expect("set AIO_DATA_DIR"));
     let tools = Arc::new(ToolKit::new(dir.join("tools")));
-    tools.install_missing(&mut |_| {}).unwrap();
+    tools.install_missing(&std::sync::atomic::AtomicBool::new(false), &mut |_| {}).unwrap();
     assert!(tools.versions().complete(), "{:?}", tools.versions());
     let media = YtDlpMedia::new(tools);
 

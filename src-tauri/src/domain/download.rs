@@ -16,6 +16,8 @@ pub enum DownloadError {
   NoMatch,
   #[error("downloading is not available on this operating system")]
   UnsupportedPlatform,
+  #[error("Tool installation cancelled")]
+  ToolInstallationCancelled,
 }
 
 /// Where a song link points to.

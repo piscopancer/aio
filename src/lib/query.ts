@@ -16,8 +16,11 @@ import {
   type PlaylistPreview,
   type SearchLyrics,
   type TagSearchQuery,
+  type Tool,
   type TrackEdit,
   type TrackId,
+  type TranscriptionMode,
+  type TranscriptionStage,
   type WindowSettings,
 } from '@/bindings'
 import { toast } from 'sonner'
@@ -55,9 +58,24 @@ const roots = {
   library: ['library'],
   playlists: ['library', 'playlists'],
   downloads: ['downloads'],
+  transcriptions: ['transcriptions'],
 } as const
 
 const searchLyricsKey = [...roots.library, 'search-lyrics'] as const
+const TRANSCRIPTION_POLL_MS = 300
+
+export function isTranscriptionRunning(stage: Pick<TranscriptionStage, 'kind'> | null | undefined) {
+  return (
+    stage?.kind === 'installing' ||
+    stage?.kind === 'preparing' ||
+    stage?.kind === 'recognizing' ||
+    stage?.kind === 'cancelling'
+  )
+}
+
+function refreshTranscriptions() {
+  return queryClient.invalidateQueries({ queryKey: roots.transcriptions })
+}
 
 export const queries = {
   appVersion: () => queryOptions({ queryKey: ['appVersion'], queryFn: () => getVersion() }),
@@ -93,6 +111,22 @@ export const queries = {
     }),
   /** Every download of the session; `DownloadsChanged` events replace it. */
   downloads: () => queryOptions({ queryKey: [...roots.downloads, 'list'], queryFn: () => commands.listDownloads() }),
+  transcriptions: () =>
+    queryOptions({
+      queryKey: [...roots.transcriptions, 'list'],
+      queryFn: () => commands.listTranscriptions(),
+      refetchInterval: ({ state }) =>
+        state.data?.some(({ stage }) => isTranscriptionRunning(stage)) ? TRANSCRIPTION_POLL_MS : false,
+      refetchIntervalInBackground: true,
+    }),
+  transcription: (trackId: TrackId) =>
+    queryOptions({
+      queryKey: [...roots.transcriptions, 'track', trackId],
+      queryFn: () => commands.transcriptionStage(trackId),
+      staleTime: 0,
+      refetchInterval: ({ state }) => isTranscriptionRunning(state.data?.stage) ? TRANSCRIPTION_POLL_MS : false,
+      meta: { inline: true },
+    }),
   /** Versions of the download tools; `ToolsChanged` events replace it. */
   downloadTools: () =>
     queryOptions({ queryKey: [...roots.downloads, 'tools'], queryFn: () => unwrap(commands.getDownloadTools()) }),
@@ -247,6 +281,18 @@ export const mutations = {
       },
     }),
   updateDownloadTools: () => mutationOptions({ mutationFn: () => unwrap(commands.updateDownloadTools()) }),
+  cancelDownloadTools: () =>
+    mutationOptions({ mutationFn: () => unwrap(commands.cancelDownloadTools()) }),
+  downloadQwen: () =>
+    mutationOptions({
+      mutationKey: [...roots.downloads, 'qwen', 'start'],
+      mutationFn: (tool: Tool) => unwrap(commands.downloadQwen(tool)),
+    }),
+  cancelTranscriptionDownload: () =>
+    mutationOptions({
+      mutationKey: [...roots.downloads, 'qwen', 'cancel'],
+      mutationFn: (tool: Tool) => unwrap(commands.cancelTranscriptionDownload(tool)),
+    }),
   startDownload: (videoUrl: string, { resolveMissingArtists = false } = {}) =>
     mutationOptions({
       mutationKey: [...roots.downloads, 'start', videoUrl],
@@ -276,6 +322,27 @@ export const mutations = {
   dismissDownload: () => mutationOptions({ mutationFn: (id: DownloadId) => commands.dismissDownload(id) }),
   clearFinishedDownloads: () => mutationOptions({ mutationFn: () => unwrap(commands.clearFinishedDownloads()) }),
   cancelDownload: () => mutationOptions({ mutationFn: (id: DownloadId) => commands.cancelDownload(id) }),
+  startTranscription: () =>
+    mutationOptions({
+      mutationFn: ({ trackId, mode }: { trackId: TrackId; mode: TranscriptionMode }) =>
+        commands.startTranscription(trackId, mode),
+      onSuccess: refreshTranscriptions,
+    }),
+  cancelTranscription: (trackId: TrackId) =>
+    mutationOptions({
+      mutationFn: () => commands.cancelTranscription(trackId),
+      onSuccess: refreshTranscriptions,
+    }),
+  dismissTranscription: () =>
+    mutationOptions({
+      mutationFn: (trackId: TrackId) => commands.dismissTranscription(trackId),
+      onSuccess: () => queryClient.invalidateQueries(queries.transcriptions()),
+    }),
+  clearFinishedTranscriptions: () =>
+    mutationOptions({
+      mutationFn: (trackIds: TrackId[]) => Promise.all(trackIds.map(commands.dismissTranscription)),
+      onSettled: () => queryClient.invalidateQueries(queries.transcriptions()),
+    }),
   createPlaylist: () =>
     mutationOptions({
       mutationFn: ({ name, ownCover }: Pick<Playlist, 'name' | 'ownCover'>) =>
@@ -308,6 +375,11 @@ export const mutations = {
       // the lyrics live outside the library queries, and an edit may have changed them
       onSettled: (_, __, { id }) =>
         Promise.all([invalidateLibrary(), queryClient.invalidateQueries({ queryKey: queries.lyrics(id).queryKey })]),
+    }),
+  renameGenre: () =>
+    mutationOptions({
+      mutationFn: ({ name, newName }: { name: string; newName: string }) => unwrap(commands.renameGenre(name, newName)),
+      onSettled: invalidateLibrary,
     }),
   /** Writes lyrics into the song's file over those it holds. */
   saveLyrics: () =>

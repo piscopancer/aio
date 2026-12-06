@@ -9,7 +9,7 @@ export function Hint({
   keys,
   children,
 }: {
-  label: string
+  label?: string | undefined
   side?: ComponentProps<typeof TooltipContent>['side']
   keys?: readonly string[]
   children: ReactNode
@@ -17,10 +17,12 @@ export function Hint({
   return (
     <Tooltip>
       <TooltipTrigger asChild>{children}</TooltipTrigger>
-      <TooltipContent {...(side && { side })} className={keys && 'flex items-center gap-2'}>
-        {label}
-        {keys && <Shortcut keys={keys} />}
-      </TooltipContent>
+      {label !== undefined && (
+        <TooltipContent {...(side && { side })} className={keys && 'flex items-center gap-2'}>
+          {label}
+          {keys && <Shortcut keys={keys} />}
+        </TooltipContent>
+      )}
     </Tooltip>
   )
 }

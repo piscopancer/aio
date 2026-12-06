@@ -35,6 +35,8 @@ pub enum TagError {
   TitleEmpty,
   #[error("the song needs an artist")]
   ArtistEmpty,
+  #[error("enter one valid genre name without semicolons")]
+  GenreNameInvalid,
   #[error("a year has four digits")]
   YearInvalid,
   #[error("track and disc numbers go from 1 to {max}")]

@@ -15,6 +15,7 @@ use crate::application::playlists::PlaylistService;
 use crate::application::ports::{LibraryQueries, WindowSettingsStore};
 use crate::application::tag_search::{TagSearchQuery, TagSearchService};
 use crate::application::tags::{TagService, TrackEdit};
+use crate::application::transcription::TranscriptionService;
 use crate::application::views::*;
 use crate::domain::ids::{AlbumId, ArtistId, DownloadId, FolderId, PlaylistId, TrackId};
 use crate::domain::pins::PinTarget;
@@ -30,6 +31,7 @@ pub struct AppState {
   pub tags: Arc<TagService>,
   pub tag_search: Arc<TagSearchService>,
   pub lyrics: Arc<LyricsService>,
+  pub transcription: Option<Arc<TranscriptionService>>,
   pub downloads: Arc<DownloadService>,
   pub queries: Arc<dyn LibraryQueries>,
   pub player: Arc<PlayerHandle>,
@@ -38,6 +40,64 @@ pub struct AppState {
 }
 
 type Ctx<'a> = State<'a, AppState>;
+
+#[tauri::command]
+#[specta::specta]
+pub fn start_transcription(state: Ctx<'_>, id: TrackId, mode: TranscriptionMode) {
+  if let Some(service) = &state.transcription {
+    service.start(id, mode);
+  }
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn transcription_stage(state: Ctx<'_>, id: TrackId) -> Option<TranscriptionView> {
+  state.transcription.as_ref()?.view(id)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn list_transcriptions(state: Ctx<'_>) -> Vec<TranscriptionTask> {
+  state.transcription.as_ref().map_or_else(Vec::new, |service| service.tasks())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn dismiss_transcription(state: Ctx<'_>, id: TrackId) {
+  if let Some(service) = &state.transcription {
+    service.dismiss(id);
+  }
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn cancel_transcription(state: Ctx<'_>, id: TrackId) {
+  if let Some(service) = &state.transcription {
+    service.cancel(id);
+  }
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn cancel_transcription_download(state: Ctx<'_>, tool: Tool) -> AppResult<()> {
+  let Some(transcription) = state.transcription.clone() else {
+    return Ok(());
+  };
+  blocking(move || {
+    transcription.cancel_transcription_download(tool);
+    Ok(())
+  })
+  .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn download_qwen(state: Ctx<'_>, tool: Tool) -> AppResult<()> {
+  let Some(transcription) = state.transcription.clone() else {
+    return Ok(());
+  };
+  blocking(move || transcription.download_qwen(tool)).await
+}
 
 #[tauri::command]
 #[specta::specta]
@@ -304,6 +364,14 @@ pub async fn track_tags(state: Ctx<'_>, id: TrackId) -> AppResult<TrackTags> {
 pub async fn edit_track(state: Ctx<'_>, id: TrackId, edit: TrackEdit) -> AppResult<()> {
   let tags = state.tags.clone();
   blocking(move || tags.edit(id, edit)).await
+}
+
+/// Renames a genre in each library audio file that contains it.
+#[tauri::command]
+#[specta::specta]
+pub async fn rename_genre(state: Ctx<'_>, name: String, new_name: String) -> AppResult<()> {
+  let tags = state.tags.clone();
+  blocking(move || tags.rename_genre(&name, &new_name)).await
 }
 
 /// Puts the song on the clipboard as a file that a file manager can paste.
@@ -609,6 +677,17 @@ pub async fn prepare_downloads(state: Ctx<'_>) -> AppResult<ToolsView> {
 pub async fn update_download_tools(state: Ctx<'_>) -> AppResult<ToolsView> {
   let downloads = state.downloads.clone();
   blocking(move || downloads.update_tools()).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn cancel_download_tools(state: Ctx<'_>) -> AppResult<()> {
+  let downloads = state.downloads.clone();
+  blocking(move || {
+    downloads.cancel_download_tools();
+    Ok(())
+  })
+  .await
 }
 
 /// Resolves a pasted song link to what would be downloaded.

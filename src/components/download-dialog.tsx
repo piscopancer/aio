@@ -91,6 +91,8 @@ const originPlaylists = (origin: Origin) => ('playlistId' in origin ? [origin.pl
 type DownloadDraft = Omit<DownloadRequest, 'album' | 'year'> & { album: string; year: string }
 type DownloadInput = { text: string; target: string | null; picked: FoundSong | null; draft: DownloadDraft | null }
 
+export type DownloadOpening = { query: string; song?: FoundSong } | { link: string }
+
 /** Dialog that downloads one song, found by its name or from a pasted link, opened by the given trigger. */
 export function DownloadDialog({
   origin,
@@ -98,7 +100,7 @@ export function DownloadDialog({
   open,
   onOpenChange,
   initialSearch,
-}: { origin: Origin; initialSearch?: { query: string; song?: FoundSong } | undefined } & (
+}: { origin: Origin; initialSearch?: DownloadOpening | undefined } & (
   | { children: ReactNode; open?: never; onOpenChange?: never }
   | {
       children?: never
@@ -108,11 +110,11 @@ export function DownloadDialog({
 )) {
   const [localOpen, setLocalOpen] = useState(false)
   const setOpen = onOpenChange ?? setLocalOpen
-  const [input, setInput] = useState<DownloadInput>({
-    text: initialSearch?.query ?? '',
-    target: null,
-    picked: initialSearch?.song ?? null,
-    draft: null,
+  const [input, setInput] = useState<DownloadInput>(() => {
+    if (initialSearch !== undefined && 'link' in initialSearch) {
+      return { text: initialSearch.link, target: initialSearch.link, picked: null, draft: null }
+    }
+    return { text: initialSearch?.query ?? '', target: null, picked: initialSearch?.song ?? null, draft: null }
   })
   return (
     <Dialog open={open ?? localOpen} onOpenChange={setOpen}>

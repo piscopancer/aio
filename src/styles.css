@@ -120,6 +120,28 @@
   pointer-events: none;
 }
 
+.lyric-letter {
+  --lyric-letter-elapsed: calc(var(--lyric-time, -1) - var(--lyric-letter-start));
+  --lyric-letter-brightness: clamp(0, calc(var(--lyric-letter-elapsed) / 50), 1);
+  color: color-mix(in oklab, var(--foreground) calc(45% + 55% * var(--lyric-letter-brightness)), transparent);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .lyric-letter {
+    /* Slower lyrics extend the return so more letters can move together. */
+    --lyric-wave-rise: clamp(160, calc(var(--lyric-letter-step) * 2), 400);
+    --lyric-wave-return: clamp(320, calc(var(--lyric-letter-step) * 5), 1200);
+    --lyric-rise-phase: calc(var(--lyric-letter-elapsed) / var(--lyric-wave-rise));
+    --lyric-return-phase: calc(1 - (var(--lyric-letter-elapsed) - var(--lyric-wave-rise)) / var(--lyric-wave-return));
+    --lyric-wave-phase: clamp(0, min(var(--lyric-rise-phase), var(--lyric-return-phase)), 1);
+    --lyric-wave-arc: sin(calc(var(--lyric-wave-phase) * 90deg));
+    --lyric-letter-lift: calc(var(--lyric-wave-arc) * var(--lyric-wave-arc));
+    position: relative;
+    top: calc(-0.06em * var(--lyric-letter-lift));
+    text-shadow: 0 0 0.15em color-mix(in oklab, var(--foreground) calc(45% * var(--lyric-letter-lift)), transparent);
+  }
+}
+
 /* Windows minimize, maximize and close buttons from tauri-plugin-decorum, laid over the right end of the toolbar in its height and colours */
 [data-tauri-decorum-tb] {
   position: fixed;

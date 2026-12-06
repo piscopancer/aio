@@ -1,4 +1,4 @@
-//! The download tools (yt-dlp, ffmpeg, deno), fetched on first use into the app data folder and run as child
+//! The tools used for downloads and transcription, fetched on first use into the app data folder and run as child
 //! processes without a console window.
 
 use std::fs::{self, File};
@@ -6,6 +6,8 @@ use std::io::{self, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use crate::application::error::{AppError, AppResult};
 use crate::application::ports::DownloadTools;
@@ -19,6 +21,7 @@ struct Release {
   /// Names of the executables to keep; a direct download is saved under the first one.
   files: &'static [&'static str],
   zipped: bool,
+  expected_bytes: Option<u64>,
 }
 
 #[cfg(windows)]
@@ -28,26 +31,63 @@ const RELEASES: &[Release] = &[
     url: "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe",
     files: &["yt-dlp.exe"],
     zipped: false,
+    expected_bytes: None,
   },
   Release {
     tool: Tool::Ffmpeg,
     url: "https://github.com/yt-dlp/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip",
     files: &["ffmpeg.exe", "ffprobe.exe"],
     zipped: true,
+    expected_bytes: None,
   },
   Release {
     tool: Tool::Deno,
     url: "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip",
     files: &["deno.exe"],
     zipped: true,
+    expected_bytes: None,
   },
 ];
 
 #[cfg(not(windows))]
 const RELEASES: &[Release] = &[];
 
+const QWEN_VERSION: &str = "1.7B";
+const QWEN_ALIGNER_VERSION: &str = "0.6B";
+pub const QWEN_ASR_DIR: &str = "asr";
+pub const QWEN_ALIGNER_DIR: &str = "aligner";
+
+macro_rules! model_releases {
+  ($tool:ident, $base:literal, $(($file:literal, $size:literal)),+ $(,)?) => {
+    &[$(Release {
+      tool: Tool::$tool,
+      url: concat!($base, $file),
+      files: &[$file],
+      zipped: false,
+      expected_bytes: Some($size),
+    }),+]
+  };
+}
+
+const QWEN_ASR_RELEASES: &[Release] = model_releases!(
+  Qwen,
+  "https://huggingface.co/Qwen/Qwen3-ASR-1.7B-hf/resolve/bcd2b5b7f32b480ab5790554cfa8347f246a14f3/",
+  ("config.json", 2_399),
+  ("tokenizer.json", 11_429_653),
+  ("tokenizer_config.json", 998),
+  ("chat_template.jinja", 1_434),
+  ("model.safetensors", 4_076_193_080),
+);
+const QWEN_ALIGNER_RELEASES: &[Release] = model_releases!(
+  QwenAligner,
+  "https://huggingface.co/Qwen/Qwen3-ForcedAligner-0.6B-hf/resolve/c07281df297b9905d24a508279258cccf987a064/",
+  ("config.json", 248_029),
+  ("tokenizer.json", 11_429_842),
+  ("tokenizer_config.json", 998),
+  ("model.safetensors", 1_835_545_960),
+);
 /// Bytes between two progress reports while a tool downloads.
-const REPORT_EVERY: u32 = 512 * 1024;
+const REPORT_EVERY: u64 = 512 * 1024;
 
 /// The tools folder and the versions found there, cached until a tool changes.
 pub struct ToolKit {
@@ -71,6 +111,14 @@ impl ToolKit {
     self.dir.join(exe("deno"))
   }
 
+  pub fn ffmpeg(&self) -> PathBuf {
+    self.dir.join(exe("ffmpeg"))
+  }
+
+  pub fn qwen_dir(&self) -> PathBuf {
+    self.dir.join("qwen")
+  }
+
   /// ffmpeg and ffprobe live side by side in the tools folder, which is what yt-dlp is pointed at.
   pub fn dir(&self) -> &Path {
     &self.dir
@@ -79,8 +127,10 @@ impl ToolKit {
   fn path(&self, tool: Tool) -> PathBuf {
     match tool {
       Tool::YtDlp => self.yt_dlp(),
-      Tool::Ffmpeg => self.dir.join(exe("ffmpeg")),
+      Tool::Ffmpeg => self.ffmpeg(),
       Tool::Deno => self.deno(),
+      Tool::Qwen => self.qwen_dir(),
+      Tool::QwenAligner => self.qwen_dir(),
     }
   }
 
@@ -106,6 +156,12 @@ impl ToolKit {
         .map(|line| line.split_whitespace().nth(2).unwrap_or(&line).to_owned()),
       // "deno 2.5.0 (stable, release, x86_64-pc-windows-msvc)" becomes "2.5.0"
       deno: first_line(Tool::Deno, "--version").map(|line| line.split_whitespace().nth(1).unwrap_or(&line).to_owned()),
+      qwen: (cfg!(feature = "transcription")
+        && QWEN_ASR_RELEASES.iter().all(|release| installed(&self.qwen_dir().join(QWEN_ASR_DIR), release)))
+      .then(|| QWEN_VERSION.to_owned()),
+      qwen_aligner: (cfg!(feature = "transcription")
+        && QWEN_ALIGNER_RELEASES.iter().all(|release| installed(&self.qwen_dir().join(QWEN_ALIGNER_DIR), release)))
+      .then(|| QWEN_ALIGNER_VERSION.to_owned()),
     }
   }
 
@@ -113,26 +169,83 @@ impl ToolKit {
     *self.versions.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
   }
 
-  fn install(&self, release: &Release, progress: &mut dyn FnMut(ToolInstall)) -> AppResult<()> {
-    fs::create_dir_all(&self.dir).map_err(fetch_error)?;
+  fn install_model(
+    &self,
+    dir: &Path,
+    releases: &[Release],
+    cancelled: &AtomicBool,
+    progress: &mut dyn FnMut(ToolInstall),
+  ) -> AppResult<()> {
+    let total_bytes = releases.iter().filter_map(|release| release.expected_bytes).sum::<u64>();
+    let mut done_bytes = 0;
+    for release in releases {
+      check_cancelled(cancelled)?;
+      let size = release.expected_bytes.unwrap_or_default();
+      if !installed(dir, release) {
+        self.install(dir, release, cancelled, &mut |install| {
+          let current_bytes = done_bytes + install.done_bytes.min(size);
+          progress(ToolInstall {
+            tool: install.tool,
+            phase: if current_bytes == total_bytes { install.phase } else { ToolInstallPhase::Downloading },
+            done_bytes: current_bytes,
+            total_bytes: Some(total_bytes),
+          });
+        })?;
+        self.forget_versions();
+      }
+      done_bytes += size;
+    }
+    Ok(())
+  }
+
+  fn install(
+    &self,
+    dir: &Path,
+    release: &Release,
+    cancelled: &AtomicBool,
+    progress: &mut dyn FnMut(ToolInstall),
+  ) -> AppResult<()> {
+    fs::create_dir_all(dir).map_err(fetch_error)?;
+    let download = dir.join(format!("{}.download", release.files[0]));
+    let result = self.fetch_and_install(dir, &download, release, cancelled, progress);
+    let _ = fs::remove_file(&download);
+    result
+  }
+
+  fn fetch_and_install(
+    &self,
+    dir: &Path,
+    download: &Path,
+    release: &Release,
+    cancelled: &AtomicBool,
+    progress: &mut dyn FnMut(ToolInstall),
+  ) -> AppResult<()> {
+    check_cancelled(cancelled)?;
     progress(ToolInstall {
       tool: release.tool,
       phase: ToolInstallPhase::Downloading,
       done_bytes: 0,
       total_bytes: None,
     });
-    let response = ureq::get(release.url).call().map_err(fetch_error)?;
+    let timeout = Some(Duration::from_secs(30));
+    let http: ureq::Agent = ureq::Agent::config_builder()
+      .timeout_resolve(timeout)
+      .timeout_connect(timeout)
+      .timeout_recv_response(timeout)
+      .timeout_per_read(timeout)
+      .build()
+      .into();
+    let response = http.get(release.url).call().map_err(fetch_error)?;
     let total_bytes = response
       .headers()
       .get("content-length")
       .and_then(|v| v.to_str().ok())
-      .and_then(|v| v.parse::<u32>().ok());
-    let download = self.dir.join(format!("{}.download", release.files[0]));
+      .and_then(|v| v.parse::<u64>().ok());
     {
       let mut reader = response.into_body().into_reader();
-      let mut writer = BufWriter::new(File::create(&download).map_err(fetch_error)?);
+      let mut writer = BufWriter::new(File::create(download).map_err(fetch_error)?);
       let mut buffer = vec![0u8; 64 * 1024];
-      let (mut done_bytes, mut reported) = (0u32, 0u32);
+      let (mut done_bytes, mut reported) = (0u64, 0u64);
       progress(ToolInstall {
         tool: release.tool,
         phase: ToolInstallPhase::Downloading,
@@ -140,12 +253,13 @@ impl ToolKit {
         total_bytes,
       });
       loop {
+        check_cancelled(cancelled)?;
         let read = reader.read(&mut buffer).map_err(fetch_error)?;
         if read == 0 {
           break;
         }
         writer.write_all(&buffer[..read]).map_err(fetch_error)?;
-        done_bytes = done_bytes.saturating_add(u32::try_from(read).unwrap_or(u32::MAX));
+        done_bytes += read as u64;
         if done_bytes - reported >= REPORT_EVERY {
           reported = done_bytes;
           progress(ToolInstall {
@@ -157,6 +271,10 @@ impl ToolKit {
         }
       }
       writer.flush().map_err(fetch_error)?;
+      check_cancelled(cancelled)?;
+      if release.expected_bytes.is_some_and(|expected| done_bytes != expected) {
+        return Err(AppError::Fetch("The Qwen model download is incomplete".into()));
+      }
       progress(ToolInstall {
         tool: release.tool,
         phase: ToolInstallPhase::Installing,
@@ -164,20 +282,19 @@ impl ToolKit {
         total_bytes,
       });
     }
-    let result = if release.zipped {
-      self.unzip(&download, release.files)
+    if release.zipped {
+      self.unzip(dir, download, release.files, cancelled)
     } else {
-      fs::rename(&download, self.dir.join(release.files[0])).map_err(fetch_error)
-    };
-    let _ = fs::remove_file(&download);
-    result
+      fs::rename(download, dir.join(release.files[0])).map_err(fetch_error)
+    }
   }
 
   /// Takes the wanted executables out of an archive, wherever they sit inside it.
-  fn unzip(&self, archive: &Path, wanted: &[&str]) -> AppResult<()> {
+  fn unzip(&self, dir: &Path, archive: &Path, wanted: &[&str], cancelled: &AtomicBool) -> AppResult<()> {
     let mut zip = zip::ZipArchive::new(File::open(archive).map_err(fetch_error)?).map_err(fetch_error)?;
-    let mut found = 0;
+    let mut found = Vec::new();
     for index in 0..zip.len() {
+      check_cancelled(cancelled)?;
       let mut entry = zip.by_index(index).map_err(fetch_error)?;
       let Some(name) = entry
         .enclosed_name()
@@ -185,13 +302,23 @@ impl ToolKit {
       else {
         continue;
       };
-      if entry.is_file() && wanted.contains(&name.as_str()) {
-        let mut out = File::create(self.dir.join(&name)).map_err(fetch_error)?;
-        io::copy(&mut entry, &mut out).map_err(fetch_error)?;
-        found += 1;
+      if entry.is_file() && wanted.contains(&name.as_str()) && !found.contains(&name) {
+        let target = dir.join(&name);
+        let temporary = dir.join(format!("{name}.unpack"));
+        let result = (|| {
+          let mut out = File::create(&temporary)?;
+          io::copy(&mut entry, &mut out)?;
+          drop(out);
+          fs::rename(&temporary, target)
+        })();
+        if let Err(error) = result {
+          let _ = fs::remove_file(temporary);
+          return Err(fetch_error(error));
+        }
+        found.push(name);
       }
     }
-    if found < wanted.len() {
+    if found.len() < wanted.len() {
       return Err(AppError::Fetch(format!(
         "{} lacks {}",
         archive.display(),
@@ -208,18 +335,34 @@ impl DownloadTools for ToolKit {
     cached.get_or_insert_with(|| self.read_versions()).clone()
   }
 
-  fn install_missing(&self, progress: &mut dyn FnMut(ToolInstall)) -> AppResult<()> {
+  fn install_missing(&self, cancelled: &AtomicBool, progress: &mut dyn FnMut(ToolInstall)) -> AppResult<()> {
     if RELEASES.is_empty() {
       return Err(DownloadError::UnsupportedPlatform.into());
     }
     for release in RELEASES {
-      if release.files.iter().any(|file| !self.dir.join(file).is_file()) {
-        self.install(release, progress)?;
+      check_cancelled(cancelled)?;
+      if !installed(&self.dir, release) {
+        self.install(&self.dir, release, cancelled, progress)?;
         self.forget_versions();
       }
     }
     self.forget_versions();
     Ok(())
+  }
+
+  fn install_transcription(
+    &self,
+    tool: Tool,
+    cancelled: &AtomicBool,
+    progress: &mut dyn FnMut(ToolInstall),
+  ) -> AppResult<()> {
+    let (model_dir, releases) = match tool {
+      Tool::Qwen => (QWEN_ASR_DIR, QWEN_ASR_RELEASES),
+      Tool::QwenAligner => (QWEN_ALIGNER_DIR, QWEN_ALIGNER_RELEASES),
+      Tool::Ffmpeg => return self.install_transcription_ffmpeg(cancelled, progress),
+      _ => return Err(DownloadError::UnsupportedPlatform.into()),
+    };
+    self.install_model(&self.qwen_dir().join(model_dir), releases, cancelled, progress)
   }
 
   fn update(&self) -> AppResult<()> {
@@ -231,6 +374,43 @@ impl DownloadTools for ToolKit {
       Err(AppError::Fetch(last_error(&output.stderr)))
     }
   }
+}
+
+impl ToolKit {
+  fn install_transcription_ffmpeg(
+    &self,
+    cancelled: &AtomicBool,
+    progress: &mut dyn FnMut(ToolInstall),
+  ) -> AppResult<()> {
+    let ffmpeg = RELEASES.iter().find(|release| release.tool == Tool::Ffmpeg);
+    if ffmpeg.is_none() && !self.ffmpeg().is_file() {
+      return Err(DownloadError::UnsupportedPlatform.into());
+    }
+    if let Some(release) = ffmpeg
+      && !installed(self.dir(), release)
+    {
+      self.install(self.dir(), release, cancelled, progress)?;
+      self.forget_versions();
+    }
+
+    Ok(())
+  }
+}
+
+fn check_cancelled(cancelled: &AtomicBool) -> AppResult<()> {
+  if cancelled.load(Ordering::Relaxed) {
+    return Err(DownloadError::ToolInstallationCancelled.into());
+  }
+  Ok(())
+}
+
+fn installed(dir: &Path, release: &Release) -> bool {
+  release.files.iter().all(|file| {
+    let Ok(meta) = fs::metadata(dir.join(file)) else {
+      return false;
+    };
+    meta.is_file() && release.expected_bytes.map_or_else(|| meta.len() > 0, |bytes| meta.len() == bytes)
+  })
 }
 
 /// A child process that opens no console window on Windows.

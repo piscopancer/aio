@@ -16,9 +16,11 @@ import { queries } from '@/lib/query'
 export function Toolbar({
   onDownloadMore,
   onOnlineSong,
+  onSongLink,
 }: {
   onDownloadMore: () => void
   onOnlineSong: (query: string, song: FoundSong) => void
+  onSongLink: (link: string) => void
 }) {
   const { history } = useRouter()
   const canGoBack = useCanGoBack()
@@ -50,7 +52,7 @@ export function Toolbar({
         <ToolButton icon={ChevronRightIcon} label="Forward" keys={FORWARD_KEYS} onClick={() => history.forward()} />
       </div>
       <div data-tauri-drag-region className="flex flex-1 justify-center self-stretch px-4">
-        <Search onOnlineSong={onOnlineSong} />
+        <Search onOnlineSong={onOnlineSong} onSongLink={onSongLink} />
       </div>
       <DownloadsButton onDownloadMore={onDownloadMore} />
       <SettingsDialog>

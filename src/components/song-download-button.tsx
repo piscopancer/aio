@@ -1,10 +1,9 @@
 import { useIsMutating, useMutation } from '@tanstack/react-query'
-import { CheckIcon, CircleAlertIcon, DownloadIcon, LoaderCircleIcon } from 'lucide-react'
+import { CheckIcon, CircleAlertIcon, LoaderCircleIcon } from 'lucide-react'
 import type { DownloadRequest, DownloadView, FoundSong } from '@/bindings'
-import { DownloadProgressButton, downloadButtonSize } from '@/components/download-progress-button'
+import { DownloadButton, DownloadProgressButton, downloadButtonSize } from '@/components/download-progress-button'
 import { downloadButtonPercent, isActive, stageLabel } from '@/components/downloads-button'
 import { Hint } from '@/components/hint'
-import { Button } from '@/components/ui/button'
 import { foundDownloadRequest } from '@/lib/downloads'
 import { errorMessage } from '@/lib/ipc'
 import { mutations } from '@/lib/query'
@@ -55,16 +54,12 @@ export function SongDownloadButton({
 
   return (
     <Hint label={label}>
-      <Button
-        type="button"
-        size="sm"
+      <DownloadButton
         data-song-download
         aria-label={done ? `${song.title} downloaded` : `Download ${song.title}`}
         aria-disabled={starting || done}
         className={cn(
-          'group/download px-0 text-black tabular-nums',
-          downloadButtonSize,
-          starting ? 'hover:bg-primary' : 'bg-foreground/10 hover:bg-foreground/15',
+          starting && 'bg-primary hover:bg-primary',
           done && 'cursor-default hover:bg-foreground/10',
           className,
         )}
@@ -81,10 +76,8 @@ export function SongDownloadButton({
           <CheckIcon className="text-primary" />
         ) : failed ? (
           <CircleAlertIcon className="text-destructive" />
-        ) : (
-          <DownloadIcon className="text-white" />
-        )}
-      </Button>
+        ) : null}
+      </DownloadButton>
     </Hint>
   )
 }

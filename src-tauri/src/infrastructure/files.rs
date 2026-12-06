@@ -150,6 +150,44 @@ impl SongFiles for LocalAudioFiles {
     })
   }
 
+  fn rename_genre(&self, path: &Path, name: &str, new_name: &str) -> AppResult<Vec<String>> {
+    let mut file = lofty::read_from_path(path).map_err(|e| unchangeable(path, e))?;
+    let Some(tag) = file.primary_tag().or_else(|| file.first_tag()) else {
+      return Ok(Vec::new());
+    };
+    let genres = names_of(tag, ItemKey::Genre);
+    if !genres.iter().any(|genre| genre == name) {
+      return Ok(genres);
+    }
+
+    let new_key = new_name.to_lowercase();
+    let renamed = distinct(genres.iter().map(|genre| {
+      if genre == name || genre.to_lowercase() == new_key {
+        new_name
+      } else {
+        genre.as_str()
+      }
+    }));
+    let kind = tag.tag_type();
+    // ID3v1 can store only a genre code. Carry its tags into the primary format for a free-text name.
+    let kind = if kind == TagType::Id3v1 {
+      let mut primary = tag.clone();
+      let primary_kind = file.primary_tag_type();
+      primary.re_map(primary_kind);
+      file.insert_tag(primary);
+      primary_kind
+    } else {
+      kind
+    };
+    let tag = file
+      .tag_mut(kind)
+      .ok_or_else(|| unchangeable(path, "the genre tag could not be opened"))?;
+    set_values(tag, ItemKey::Genre, &renamed);
+    mend_languages(tag);
+    save_tags(path, &file)?;
+    Ok(renamed)
+  }
+
   fn lyrics(&self, path: &Path) -> AppResult<Option<String>> {
     let tagged = lofty::read_from_path(path).map_err(|e| unchangeable(path, e))?;
     let embedded = tagged
@@ -289,6 +327,10 @@ fn rewrite(path: &Path, change: impl FnOnce(&mut Tag) -> AppResult<()>) -> AppRe
   let tag = main_tag(&mut file).ok_or_else(|| unchangeable(path, "the format cannot hold tags"))?;
   change(tag)?;
   mend_languages(tag);
+  save_tags(path, &file)
+}
+
+fn save_tags(path: &Path, file: &TaggedFile) -> AppResult<()> {
   file
     .save_to_path(path, WriteOptions::default())
     .map_err(|e| unchangeable(path, explained(&e)))

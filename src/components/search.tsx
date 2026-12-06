@@ -7,6 +7,7 @@ import { Cover, SourceCover } from '@/components/cover'
 import { isActive } from '@/components/downloads-button'
 import { GenreArtwork } from '@/components/genre-artwork'
 import { Hint } from '@/components/hint'
+import { isSongLink } from '@/components/service-icon'
 import { SongDownloadButton } from '@/components/song-download-button'
 import { SongResultSkeletons, songResultLayout } from '@/components/song-result-skeletons'
 import { TrackMenu } from '@/components/track-menu'
@@ -67,7 +68,13 @@ const kindLabels = {
 } as const satisfies Record<RecentEntry['kind'], string>
 
 /** Library search in the toolbar; as you type, the best matches of each kind open in a popover under the field, and an empty field shows the results picked recently. */
-export function Search({ onOnlineSong }: { onOnlineSong: (query: string, song: FoundSong) => void }) {
+export function Search({
+  onOnlineSong,
+  onSongLink,
+}: {
+  onOnlineSong: (query: string, song: FoundSong) => void
+  onSongLink: (link: string) => void
+}) {
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState(false)
   const [active, setActive] = useState(0)
@@ -162,6 +169,13 @@ export function Search({ onOnlineSong }: { onOnlineSong: (query: string, song: F
               setOpen(true)
             }}
             onKeyDown={onKeyDown}
+            onPaste={(event) => {
+              const link = event.clipboardData.getData('text').trim()
+              if (!isSongLink(link)) return
+              event.preventDefault()
+              finish()
+              onSongLink(link)
+            }}
             onBlur={(event) => {
               // Keep results open while a result button or a song's right-click menu has focus.
               const next = event.relatedTarget

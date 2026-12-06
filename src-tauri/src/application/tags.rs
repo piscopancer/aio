@@ -1,5 +1,5 @@
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::Deserialize;
 use specta::Type;
@@ -10,7 +10,7 @@ use super::ports::{AlbumShare, AudioFiles, CoverChange, LibraryQueries, LyricsSt
 use super::views::{Album, Track, TrackTags};
 use crate::domain::artists::Artists;
 use crate::domain::ids::TrackId;
-use crate::domain::tags::{AlbumMove, ReleaseType, SongTags, album_move, own_album_artists};
+use crate::domain::tags::{AlbumMove, ReleaseType, SongTags, TagError, album_move, is_placeholder, own_album_artists};
 
 /// The tags the edit dialog sends for one song; blank text, empty lists and missing numbers clear those tags.
 #[derive(Debug, Clone, Deserialize, Type)]
@@ -46,6 +46,7 @@ pub struct TagService {
   lyrics: Arc<dyn LyricsStore>,
   player: Arc<PlayerHandle>,
   notifier: Arc<dyn Notifier>,
+  writing: Mutex<()>,
 }
 
 /// The files one edit rewrites: the song with all its tags, and the other songs of its album with the album's part.
@@ -75,6 +76,7 @@ impl TagService {
       lyrics,
       player,
       notifier,
+      writing: Mutex::new(()),
     }
   }
 
@@ -96,6 +98,7 @@ impl TagService {
   /// Writes the edited tags into the song's file, along with the album's artists, cover, year and release type:
   /// taken from the album the song joins, or written into every song of its album when it stays and they change.
   pub fn edit(&self, id: TrackId, edit: TrackEdit) -> AppResult<()> {
+    let _writing = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
     let track = self.track(id)?;
     let before = self.songs.tags(Path::new(&track.path))?;
     let tags = SongTags::edited(
@@ -135,6 +138,47 @@ impl TagService {
       // whatever was found online before no longer stands, nor may it be written over the new words
       self.lyrics.forget_lyrics(id)?;
     }
+    self.notifier.library_changed();
+    result
+  }
+
+  pub fn rename_genre(&self, name: &str, new_name: &str) -> AppResult<()> {
+    let new_name = new_name.trim();
+    if new_name.is_empty() || new_name.contains([';', '\0']) || is_placeholder(new_name) {
+      return Err(TagError::GenreNameInvalid.into());
+    }
+    if name == new_name {
+      return Ok(());
+    }
+
+    let _writing = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
+    let files = self.queries.genre_files(name)?;
+    if files.is_empty() {
+      return Ok(());
+    }
+    let paths = files.iter().map(|(_, path)| path.clone()).collect();
+    let result = self.player.while_released(paths, || {
+      let mut changed = Vec::new();
+      let mut failures = 0;
+      let mut first_error = None;
+      for (id, path) in files {
+        match self.songs.rename_genre(Path::new(&path), name, new_name) {
+          Ok(genres) => changed.push((id, genres)),
+          Err(error) => {
+            failures += 1;
+            first_error.get_or_insert(error);
+          }
+        }
+      }
+      let indexed = self.index.retag_genres(&changed);
+      let result = indexed.and_then(|()| match first_error {
+        Some(error) => Err(AppError::SongFile(format!(
+          "Could not rename the genre in {failures} audio file(s). {error}"
+        ))),
+        None => Ok(()),
+      });
+      (result, Vec::new())
+    });
     self.notifier.library_changed();
     result
   }

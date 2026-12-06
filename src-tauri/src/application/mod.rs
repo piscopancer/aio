@@ -12,4 +12,5 @@ pub mod playlists;
 pub mod ports;
 pub mod tag_search;
 pub mod tags;
+pub mod transcription;
 pub mod views;

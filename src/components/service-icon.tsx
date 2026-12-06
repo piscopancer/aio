@@ -34,6 +34,31 @@ export function linkService(text: string) {
   return services.find((service) => serviceHosts[service].some((known) => known === host)) ?? null
 }
 
+/** Recognizes the single-song link forms accepted by the downloader. */
+export function isSongLink(text: string) {
+  const link = text.trim()
+  if (link === '' || /\s/.test(link)) return false
+  const spotifyId = /^[a-z\d]{22}$/i
+  if (link.startsWith('spotify:track:')) return spotifyId.test(link.slice('spotify:track:'.length))
+
+  const service = linkService(link)
+  if (service === null) return false
+  const url = URL.parse(link.includes('://') ? link : `https://${link}`)
+  if (url === null || (url.protocol !== 'https:' && url.protocol !== 'http:')) return false
+  const segments = url.pathname.split('/').filter(Boolean)
+
+  if (service === 'spotify') {
+    const track = segments.findIndex((part) => !part.startsWith('intl-'))
+    return segments[track] === 'track' && spotifyId.test(segments[track + 1] ?? '')
+  }
+
+  const [kind, pathId] = segments
+  const youtubeId = /^[a-z\d_-]{11}$/i
+  if (url.hostname.replace(/^www\./, '') === 'youtu.be') return youtubeId.test(kind ?? '')
+  if (kind === 'watch') return youtubeId.test(url.searchParams.get('v') ?? '')
+  return (kind === 'shorts' || kind === 'embed' || kind === 'live') && youtubeId.test(pathId ?? '')
+}
+
 /** Recognizes explicit playlist links while keeping a shared video link with a playlist parameter as a song. */
 export function isPlaylistLink(text: string) {
   const trimmed = text.trim()

@@ -12,3 +12,5 @@ mod schema;
 pub mod sqlite;
 pub mod tag_sources;
 pub mod tools;
+#[cfg(feature = "transcription")]
+pub mod transcription;

@@ -1,8 +1,11 @@
 import { XIcon } from 'lucide-react'
 import { Dialog as DialogPrimitive } from 'radix-ui'
-import type { ComponentProps } from 'react'
+import type { ComponentProps, ComponentType } from 'react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
+
+export const dialogSurfaceClass = 'overflow-hidden rounded-xl border bg-card'
+export const dialogTitleClass = 'text-2xl leading-tight font-bold'
 
 function Dialog(props: ComponentProps<typeof DialogPrimitive.Root>) {
   return <DialogPrimitive.Root data-slot="dialog" {...props} />
@@ -24,7 +27,8 @@ function DialogContent({ className, children, ...props }: ComponentProps<typeof 
       <DialogPrimitive.Content
         data-slot="dialog-content"
         className={cn(
-          'fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100dvh-4rem)] w-full max-w-md -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border bg-card shadow-2xl outline-none data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95',
+          'fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100dvh-4rem)] w-full max-w-md -translate-x-1/2 -translate-y-1/2 flex-col shadow-2xl outline-none data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95',
+          dialogSurfaceClass,
           className,
         )}
         {...props}
@@ -36,7 +40,12 @@ function DialogContent({ className, children, ...props }: ComponentProps<typeof 
 }
 
 /** Top band of title and description, divided from the body, with the close cross level with the first line of the title. */
-function DialogHeader({ className, children, ...props }: ComponentProps<'div'>) {
+function DialogHeader({
+  className,
+  children,
+  closeComponent: Close = DialogPrimitive.Close,
+  ...props
+}: ComponentProps<'div'> & { closeComponent?: ComponentType<ComponentProps<typeof DialogPrimitive.Close>> }) {
   return (
     <div
       data-slot="dialog-header"
@@ -46,10 +55,10 @@ function DialogHeader({ className, children, ...props }: ComponentProps<'div'>) 
       <div className="flex min-w-0 flex-1 flex-col gap-1">{children}</div>
       <div className="-mr-2 flex h-lh items-center text-2xl leading-tight">
         <Button asChild variant="ghost" size="icon" className="hover:bg-accent">
-          <DialogPrimitive.Close>
+          <Close>
             <XIcon />
             <span className="sr-only">Close</span>
-          </DialogPrimitive.Close>
+          </Close>
         </Button>
       </div>
     </div>
@@ -85,7 +94,7 @@ function DialogTitle({ className, ...props }: ComponentProps<typeof DialogPrimit
   return (
     <DialogPrimitive.Title
       data-slot="dialog-title"
-      className={cn('text-2xl leading-tight font-bold', className)}
+      className={cn(dialogTitleClass, className)}
       {...props}
     />
   )

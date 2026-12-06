@@ -1,9 +1,9 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::thread;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::error::{AppError, AppResult};
 use super::library::LibraryService;
@@ -15,7 +15,7 @@ use super::ports::{
 use super::views::*;
 use crate::domain::artists::Artists;
 use crate::domain::download::{
-  AudioQuality, Candidate, PlaylistLink, SongLink, closest_match, guess_tags, unique_file_name,
+  AudioQuality, Candidate, DownloadError, PlaylistLink, SongLink, closest_match, guess_tags, unique_file_name,
 };
 use crate::domain::ids::{DownloadId, PlaylistId, TrackId};
 use crate::domain::playlist::PlaylistName;
@@ -42,6 +42,12 @@ pub struct DownloadRequest {
   pub playlist_ids: Vec<PlaylistId>,
 }
 
+#[derive(Default)]
+struct DownloadToolSetup {
+  cancelled: AtomicBool,
+  result: OnceLock<AppResult<()>>,
+}
+
 /// Fetching songs from streaming sites into the library: the tools, previews and the running downloads.
 pub struct DownloadService {
   media: Arc<dyn MediaSource>,
@@ -60,6 +66,8 @@ pub struct DownloadService {
   /// Target names held by jobs that have not yet written their output file.
   reserved_targets: Mutex<HashSet<PathBuf>>,
   tools_view: Mutex<ToolsView>,
+  download_tool_setup: Mutex<Option<Arc<DownloadToolSetup>>>,
+  transcription_setups: Mutex<HashMap<Tool, Arc<DownloadToolSetup>>>,
   /// Held while tools are installed or updated, so two dialogs never fetch the same tool at once.
   tools_busy: Mutex<()>,
 }
@@ -88,6 +96,8 @@ impl DownloadService {
       cancels: Mutex::new(HashMap::new()),
       reserved_targets: Mutex::new(HashSet::new()),
       tools_view: Mutex::new(ToolsView::default()),
+      download_tool_setup: Mutex::new(None),
+      transcription_setups: Mutex::new(HashMap::new()),
       tools_busy: Mutex::new(()),
     }
   }
@@ -123,7 +133,12 @@ impl DownloadService {
   }
 
   pub fn tools(&self) -> ToolsView {
-    let mut view = lock(&self.tools_view).clone();
+    self.tools_snapshot(&lock(&self.tools_view))
+  }
+
+  fn tools_snapshot(&self, view: &ToolsView) -> ToolsView {
+    let mut view = view.clone();
+    view.transcription_enabled = cfg!(feature = "transcription");
     view.versions = self.tools.versions();
     view.checked_at = self
       .store
@@ -134,8 +149,9 @@ impl DownloadService {
   }
 
   fn set_tools(&self, change: impl FnOnce(&mut ToolsView)) {
-    change(&mut lock(&self.tools_view));
-    self.notifier.tools_changed(&self.tools());
+    let mut view = lock(&self.tools_view);
+    change(&mut view);
+    self.notifier.tools_changed(&self.tools_snapshot(&view));
   }
 
   /// Installs missing tools, then checks for a newer extractor in the background once a day.
@@ -157,12 +173,114 @@ impl DownloadService {
     if self.tools.versions().complete() {
       return Ok(());
     }
-    let _busy = lock(&self.tools_busy);
-    let result = self.tools.install_missing(&mut |install| {
-      self.set_tools(|view| view.installing = Some(install));
-    });
-    self.set_tools(|view| view.installing = None);
-    result
+    let setup = lock(&self.download_tool_setup).get_or_insert_with(Default::default).clone();
+    setup
+      .result
+      .get_or_init(|| {
+        let _busy = lock(&self.tools_busy);
+        let result = self.tools.install_missing(&setup.cancelled, &mut |install| {
+          self.set_tools(|view| view.installing = Some(install));
+        });
+        self.set_tools(|view| {
+          view.installing = None;
+          view.cancelling_download_tools = false;
+        });
+        *lock(&self.download_tool_setup) = None;
+        if setup.cancelled.load(Ordering::Acquire) {
+          return Err(DownloadError::ToolInstallationCancelled.into());
+        }
+        result
+      })
+      .clone()
+  }
+
+  pub fn cancel_download_tools(&self) {
+    let mut view = lock(&self.tools_view);
+    if view.cancelling_download_tools || view.installing.is_none() {
+      return;
+    }
+    let setup = lock(&self.download_tool_setup);
+    let Some(setup) = setup.as_ref() else {
+      return;
+    };
+    setup.cancelled.store(true, Ordering::Release);
+    view.cancelling_download_tools = true;
+    self.notifier.tools_changed(&self.tools_snapshot(&view));
+  }
+
+  pub fn prepare_transcription_tool(self: &Arc<Self>, tool: Tool, cancelled: &AtomicBool) -> AppResult<()> {
+    let setup = {
+      let mut setups = lock(&self.transcription_setups);
+      let versions = self.tools.versions();
+      let ready = match tool {
+        Tool::Qwen => versions.qwen.is_some(),
+        Tool::QwenAligner => versions.qwen_aligner.is_some(),
+        Tool::Ffmpeg => versions.ffmpeg.is_some(),
+        _ => return Err(DownloadError::UnsupportedPlatform.into()),
+      };
+      if cancelled.load(Ordering::Acquire) || ready {
+        return Ok(());
+      }
+      if let Some(setup) = setups.get(&tool) {
+        setup.clone()
+      } else {
+        let setup = Arc::new(DownloadToolSetup::default());
+        let service = self.clone();
+        let worker_setup = setup.clone();
+        thread::Builder::new()
+          .spawn(move || {
+            // FFmpeg is also installed by song downloads. Model files have independent destinations.
+            let _busy = (tool == Tool::Ffmpeg).then(|| lock(&service.tools_busy));
+            let result = service.tools.install_transcription(tool, &worker_setup.cancelled, &mut |install| {
+              service.set_tools(|view| {
+                if let Some(current) = view.transcription_installs.iter_mut().find(|current| current.tool == tool) {
+                  *current = install;
+                } else {
+                  view.transcription_installs.push(install);
+                }
+              });
+            });
+            let mut setups = lock(&service.transcription_setups);
+            service.set_tools(|view| {
+              view.transcription_installs.retain(|install| install.tool != tool);
+              view.cancelling_transcription_tools.retain(|&entry| entry != tool);
+            });
+            let result = if worker_setup.cancelled.load(Ordering::Acquire) {
+              Err(DownloadError::ToolInstallationCancelled.into())
+            } else {
+              result
+            };
+            let _ = worker_setup.result.set(result);
+            setups.remove(&tool);
+          })
+          .map_err(|error| AppError::Fetch(error.to_string()))?;
+        setups.insert(tool, setup.clone());
+        setup
+      }
+    };
+    loop {
+      if cancelled.load(Ordering::Acquire) {
+        return Ok(());
+      }
+      if let Some(result) = setup.result.get() {
+        return result.clone();
+      }
+      thread::sleep(Duration::from_millis(75));
+    }
+  }
+
+  pub fn transcription_install(&self, tool: Tool) -> Option<ToolInstall> {
+    lock(&self.tools_view).transcription_installs.iter().find(|install| install.tool == tool).cloned()
+  }
+
+  pub fn cancel_transcription_install(&self, tool: Tool, cancel_waiting_jobs: impl FnOnce()) {
+    let setups = lock(&self.transcription_setups);
+    if let Some(setup) = setups.get(&tool)
+      && !setup.cancelled.swap(true, Ordering::AcqRel)
+    {
+      cancel_waiting_jobs();
+      self.set_tools(|view| view.cancelling_transcription_tools.push(tool));
+    }
   }
 
   pub fn update_tools(&self) -> AppResult<ToolsView> {
@@ -422,16 +540,22 @@ impl DownloadService {
     });
     let service = self.clone();
     thread::spawn(move || {
+      let mut tools_cancelled = false;
       for (job, cancelled) in jobs {
-        service.run_kept(job, &cancelled);
+        service.run_kept(job, &cancelled, &mut tools_cancelled);
       }
     });
   }
 
-  fn run_kept(&self, job: Job, cancelled: &AtomicBool) {
+  fn run_kept(&self, job: Job, cancelled: &AtomicBool, tools_cancelled: &mut bool) {
     let id = job.id;
     if !cancelled.load(Ordering::Relaxed) {
-      let result = self.run(job, cancelled);
+      let result = if *tools_cancelled {
+        Err(DownloadError::ToolInstallationCancelled.into())
+      } else {
+        self.run(job, cancelled)
+      };
+      *tools_cancelled = matches!(&result, Err(AppError::Download(DownloadError::ToolInstallationCancelled)));
       // a cancelled download has already left the list
       if !cancelled.load(Ordering::Relaxed) {
         let outcome = match &result {

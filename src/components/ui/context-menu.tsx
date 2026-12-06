@@ -4,6 +4,8 @@ import type { ComponentProps } from 'react'
 import { menuClasses } from '@/components/ui/menu'
 import { cn } from '@/lib/utils'
 
+const viewportPadding = 8
+
 function ContextMenu(props: ComponentProps<typeof ContextMenuPrimitive.Root>) {
   return <ContextMenuPrimitive.Root data-slot="context-menu" {...props} />
 }
@@ -21,6 +23,7 @@ function ContextMenuContent({ className, ...props }: ComponentProps<typeof Conte
     <ContextMenuPrimitive.Portal>
       <ContextMenuPrimitive.Content
         data-slot="context-menu-content"
+        collisionPadding={viewportPadding}
         className={cn(menuClasses.content, className)}
         {...props}
       />
@@ -33,6 +36,7 @@ function ContextMenuSubContent({ className, ...props }: ComponentProps<typeof Co
     <ContextMenuPrimitive.Portal>
       <ContextMenuPrimitive.SubContent
         data-slot="context-menu-sub-content"
+        collisionPadding={viewportPadding}
         className={cn(menuClasses.content, className)}
         {...props}
       />

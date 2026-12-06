@@ -390,13 +390,15 @@ pub struct DownloadView {
   pub stage: DownloadStage,
 }
 
-/// The command line programs downloads need, by name.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+/// The command line tools installed by Aio, by name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, serde::Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum Tool {
   YtDlp,
   Ffmpeg,
   Deno,
+  Qwen,
+  QwenAligner,
 }
 
 /// Installed version of each tool, missing ones as null.
@@ -406,6 +408,8 @@ pub struct ToolVersions {
   pub yt_dlp: Option<String>,
   pub ffmpeg: Option<String>,
   pub deno: Option<String>,
+  pub qwen: Option<String>,
+  pub qwen_aligner: Option<String>,
 }
 
 impl ToolVersions {
@@ -428,15 +432,65 @@ pub enum ToolInstallPhase {
 pub struct ToolInstall {
   pub tool: Tool,
   pub phase: ToolInstallPhase,
-  pub done_bytes: u32,
-  pub total_bytes: Option<u32>,
+  #[specta(type = f64)]
+  pub done_bytes: u64,
+  #[specta(type = Option<f64>)]
+  pub total_bytes: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum TranscriptionMode {
+  Plain,
+  Lines,
+  Words,
+}
+
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum TranscriptionStage {
+  Installing { install: Option<ToolInstall> },
+  Preparing,
+  Recognizing { percent: u8 },
+  Cancelling,
+  Cancelled,
+  Done { text: String },
+  Failed { message: String },
+}
+
+#[derive(Debug, Serialize, Type)]
+pub struct TranscriptionView {
+  pub mode: TranscriptionMode,
+  pub stage: TranscriptionStage,
+}
+
+#[derive(Debug, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TranscriptionTask {
+  pub track_id: TrackId,
+  pub stage: TranscriptionTaskStage,
+}
+
+#[derive(Debug, Serialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum TranscriptionTaskStage {
+  Installing,
+  Preparing,
+  Recognizing { percent: u8 },
+  Cancelling,
+  Done,
+  Failed { message: String },
 }
 
 #[derive(Debug, Clone, Default, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolsView {
   pub versions: ToolVersions,
+  pub transcription_enabled: bool,
   pub installing: Option<ToolInstall>,
+  pub transcription_installs: Vec<ToolInstall>,
+  pub cancelling_download_tools: bool,
+  pub cancelling_transcription_tools: Vec<Tool>,
   pub updating: bool,
   /// Unix seconds of the last update check.
   pub checked_at: Option<u32>,

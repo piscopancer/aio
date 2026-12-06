@@ -407,6 +407,7 @@ const LOOK_DISTANCE = 4
 
 /** Index of the line being sung at `ms`, or -1 before the first one. */
 const lineAt = (lines: readonly LyricLine[], ms: number) => lines.findLastIndex((line) => line.startMs <= ms)
+const lyricGraphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
 
 /** The sung line without word stamps fills white from the top down to `--fill`, from 0 to 1, over the dimmed rest as the unsung words of a stamped line are, glowing the more it fills. */
 const FILLING = {
@@ -443,18 +444,27 @@ function SyncedLyrics({ lines, origin, size }: { lines: LyricLine[]; origin: Lyr
   const userScrolledAt = useRef(-Infinity)
   const clock = usePlaybackClock()
   const [active, setActive] = useState(() => lineAt(lines, clock()))
+  const view = useLayout((state) => state.lyricsView)
+  const animateLetters = size === 'panel' || view === 'fullscreen'
+  const activeEnd = lines[active + 1]?.startMs ?? currentItem(usePlayer.getState())?.track.durationMs
 
-  // one frame loop finds the sung line and lights the sung words of it, or fills it when it has none, without rendering for either
+  // Update the current line's highlight directly from playback without rendering on each frame.
   useEffect(() => {
     let frame = 0
     const tick = () => {
       const ms = clock()
       const index = lineAt(lines, ms)
       setActive(index)
-      for (const word of scrollRef.current?.querySelectorAll<HTMLElement>('[data-current] [data-start]') ?? [])
-        word.toggleAttribute('data-sung', Number(word.dataset['start']) <= ms)
-      const filling = scrollRef.current?.querySelector<HTMLElement>('[data-current] [data-fill]')
+      const current = scrollRef.current?.querySelector<HTMLElement>(`[data-current][data-index="${index}"]`)
       const line = lines[index]
+      const wave = current?.querySelector<HTMLElement>('[data-letter-wave]')
+      if (wave != null && line !== undefined) {
+        wave.style.setProperty('--lyric-time', String(ms - line.startMs))
+      } else {
+        for (const word of current?.querySelectorAll<HTMLElement>('[data-start]') ?? [])
+          word.toggleAttribute('data-sung', Number(word.dataset['start']) <= ms)
+      }
+      const filling = current?.querySelector<HTMLElement>('[data-fill]')
       if (filling != null && line !== undefined) {
         // the line is sung until the next one starts, the last one until the song ends
         const end = lines[index + 1]?.startMs ?? currentItem(usePlayer.getState())?.track.durationMs ?? line.startMs
@@ -496,7 +506,6 @@ function SyncedLyrics({ lines, origin, size }: { lines: LyricLine[]; origin: Lyr
   useEffect(() => () => clearTimeout(steeringTimer.current), [])
 
   // the arrow keys jump to the line before or after the sung one; only the lyrics in front listen, as the panel stays mounted behind the stage
-  const view = useLayout((state) => state.lyricsView)
   const inFront = (size === 'panel') === (view === 'panel')
   useEffect(() => {
     if (!inFront) return
@@ -543,6 +552,7 @@ function SyncedLyrics({ lines, origin, size }: { lines: LyricLine[]; origin: Lyr
             index={index}
             distance={Math.min(Math.max(index - active, -LOOK_DISTANCE), LOOK_DISTANCE)}
             size={size}
+            waveEnd={animateLetters && index === active ? activeEnd : undefined}
           />
         ))}
         <Credit origin={origin} />
@@ -557,20 +567,24 @@ const SungLine = memo(function SungLine({
   index,
   distance,
   size,
+  waveEnd,
 }: {
   line: LyricLine
   index: number
   /** Lines from the sung one, cut at `LOOK_DISTANCE` either way, beyond which every line looks the same. */
   distance: number
   size: Size
+  waveEnd: number | undefined
 }) {
   const current = distance === 0
   const away = Math.abs(distance)
+  const letterWave = waveEnd !== undefined && line.words.length > 0
   return (
     <button
       type="button"
       data-index={index}
       data-current={current || undefined}
+      aria-label={letterWave ? line.text : undefined}
       onClick={() => seekTo(line.startMs)}
       className="group/line w-full cursor-pointer py-2 text-left"
     >
@@ -596,6 +610,8 @@ const SungLine = memo(function SungLine({
           ) : (
             line.text
           )
+        ) : letterWave ? (
+          <SungLetters line={line} endMs={waveEnd} />
         ) : (
           line.words.map((word, at) => (
             <span
@@ -612,6 +628,42 @@ const SungLine = memo(function SungLine({
     </button>
   )
 })
+
+function SungLetters({ line, endMs }: { line: LyricLine; endMs: number }) {
+  const groups: LyricLine['words'] = []
+  for (const word of line.words) {
+    const previous = groups.at(-1)
+    if (previous?.startMs === word.startMs) previous.text += word.text
+    else groups.push({ ...word })
+  }
+
+  return (
+    <span data-letter-wave>
+      {groups.map(({ startMs, text }, group) => {
+        const letters = Array.from(lyricGraphemes.segment(text))
+        const count = letters.filter(({ segment }) => segment.trim() !== '').length
+        const end = groups[group + 1]?.startMs ?? endMs
+        const step = Math.max(end - startMs, 0) / Math.max(count, 1)
+        let letter = 0
+
+        return (
+          <span key={group} style={{ '--lyric-letter-step': step } as CSSProperties}>
+            {letters.map(({ segment, index }) => {
+              if (segment.trim() === '') return segment
+              const start = startMs - line.startMs + letter * step
+              letter += 1
+              return (
+                <span key={index} className="lyric-letter" style={{ '--lyric-letter-start': start } as CSSProperties}>
+                  {segment}
+                </span>
+              )
+            })}
+          </span>
+        )
+      })}
+    </span>
+  )
+}
 
 /** Switches between the file's lyrics and the different ones LRCLIB has, saves LRCLIB's into the file, and copies the lyrics shown. */
 function LyricsActions({ track }: { track: Track }) {

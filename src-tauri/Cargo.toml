@@ -1,6 +1,6 @@
 [package]
 name = "aio"
-version = "0.6.0"
+version = "0.7.0"
 description = "Local music player"
 authors = ["piscopancer <piscopancer@gmail.com>"]
 edition = "2024"
@@ -12,6 +12,10 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
+
+[features]
+# Transcription stays opt-in while its accuracy and memory usage are evaluated.
+transcription = ["dep:hound", "dep:qwen3-asr-wgpu", "dep:qwen3-aligner-wgpu"]
 
 [dependencies]
 tauri = { version = "2", features = ["protocol-asset", "tray-icon"] }
@@ -44,6 +48,9 @@ tauri-plugin-opener = "2"
 rusty-chromaprint = "0.3"
 base64 = "0.22"
 opus-pure = "0.2.3"
+hound = { version = "3", optional = true }
+qwen3-asr-wgpu = { git = "https://github.com/eclipse005/qwen3-asr-wgpu.git", rev = "f09b844bf04c51cd94ad9044f22ea1d7e0aa18b3", optional = true }
+qwen3-aligner-wgpu = { git = "https://github.com/eclipse005/qwen3-aligner-wgpu.git", rev = "cc7260a72823e7f1c41afc5dddbb092a0ac811cc", optional = true }
 # the playing song as the user's status in Discord, sent over its local connection
 discord-rich-presence = "1.1"
 

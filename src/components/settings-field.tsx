@@ -12,11 +12,24 @@ function SettingName({ hint, className, ...props }: { hint: string } & Component
   )
 }
 
-/** One setting of a settings tab: its name, explained on hover, and its controls below. */
-export function Field({ title, hint, children }: { title: string; hint: string; children: ReactNode }) {
+/** One setting with optional actions next to its name and its main controls below. */
+export function Field({
+  title,
+  hint,
+  actions,
+  children,
+}: {
+  title: string
+  hint: string
+  actions?: ReactNode
+  children: ReactNode
+}) {
   return (
     <section className="grid gap-3">
-      <SettingName hint={hint}>{title}</SettingName>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <SettingName hint={hint}>{title}</SettingName>
+        {actions}
+      </div>
       {children}
     </section>
   )

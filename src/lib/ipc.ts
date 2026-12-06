@@ -144,6 +144,8 @@ function downloadMessage(reason: DownloadError) {
       return 'No matching song was found on YouTube Music'
     case 'unsupportedPlatform':
       return 'Downloading is not available on this operating system'
+    case 'toolInstallationCancelled':
+      return 'Tool installation cancelled'
     default:
       return reason satisfies never
   }
@@ -155,6 +157,8 @@ function tagMessage(reason: TagError) {
       return 'The song needs a title'
     case 'artistEmpty':
       return 'The song needs an artist'
+    case 'genreNameInvalid':
+      return 'Enter one valid genre name without semicolons'
     case 'yearInvalid':
       return 'A year has four digits'
     case 'numberInvalid':

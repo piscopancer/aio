@@ -1,8 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query'
 import { Link, createRootRouteWithContext } from '@tanstack/react-router'
 import { useState } from 'react'
-import type { FoundSong } from '@/bindings'
-import { DownloadDialog } from '@/components/download-dialog'
+import { DownloadDialog, type DownloadOpening } from '@/components/download-dialog'
 import { LibraryTabs } from '@/components/library-tabs'
 import { PlayerBar } from '@/components/player-bar'
 import { ErrorDialog } from '@/components/error-dialog'
@@ -29,20 +28,23 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
 function Shell() {
   const [scrollElement, setScrollElement] = useState<HTMLElement | null>(null)
   const [downloadOpen, setDownloadOpen] = useState(false)
-  const [onlineSong, setOnlineSong] = useState<{ query: string; song: FoundSong; version: number }>()
+  const [downloadOpening, setDownloadOpening] = useState<{ input: DownloadOpening; version: number }>()
   const panel = useLayout((state) => state.panel)
   const lyricsView = useLayout((state) => (state.panel === 'lyrics' ? state.lyricsView : null))
   useAppShortcuts()
+
+  const openDownload = (input: DownloadOpening) => {
+    setDownloadOpening((previous) => ({ input, version: (previous?.version ?? 0) + 1 }))
+    setDownloadOpen(true)
+  }
 
   return (
     <TooltipProvider>
       <div className="flex h-full flex-col">
         <Toolbar
           onDownloadMore={() => setDownloadOpen(true)}
-          onOnlineSong={(query, song) => {
-            setOnlineSong((previous) => ({ query, song, version: (previous?.version ?? 0) + 1 }))
-            setDownloadOpen(true)
-          }}
+          onOnlineSong={(query, song) => openDownload({ query, song })}
+          onSongLink={(link) => openDownload({ link })}
         />
         <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)_auto] gap-2 px-2">
           <div className="flex min-h-0 min-w-0 gap-2">
@@ -68,11 +70,11 @@ function Shell() {
       </div>
       {lyricsView === 'fullscreen' && <LyricsStage view="fullscreen" />}
       <DownloadDialog
-        key={onlineSong?.version}
+        key={downloadOpening?.version}
         origin={{ defaultFolder: true }}
         open={downloadOpen}
         onOpenChange={setDownloadOpen}
-        initialSearch={onlineSong}
+        initialSearch={downloadOpening?.input}
       />
       <TrackEditDialog />
       <ErrorDialog />

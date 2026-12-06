@@ -1,30 +1,48 @@
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useIsMutating, useMutation, useQuery } from '@tanstack/react-query'
 import { open } from '@tauri-apps/plugin-dialog'
 import { formatDistanceToNow, fromUnixTime } from 'date-fns'
 import { FolderIcon, LoaderCircleIcon, RefreshCwIcon } from 'lucide-react'
 import type { ToolVersions, ToolsView } from '@/bindings'
+import { DownloadButton, DownloadProgressButton } from '@/components/download-progress-button'
 import { Hint } from '@/components/hint'
 import { Field } from '@/components/settings-field'
-import { InstallBar, installAmount, toolNames } from '@/components/tool-install'
+import { InstallBar, installAmount, toolNames, transferPercent } from '@/components/tool-install'
 import { Button } from '@/components/ui/button'
 import { mutations, queries } from '@/lib/query'
 
-/** Cards of the tools, in the order downloads use them. */
+/** Cards of the tools managed by Aio. */
 const tools = [
   { key: 'ytDlp', role: 'reads YouTube and YouTube Music' },
   { key: 'ffmpeg', role: 'converts and repairs audio' },
   { key: 'deno', role: 'runs the scripts YouTube requires' },
+  { key: 'qwen', role: 'transcribes lyrics' },
+  { key: 'qwenAligner', role: 'syncs lyrics' },
 ] as const satisfies readonly { key: keyof ToolVersions; role: string }[]
 
 /** Downloads tab of the settings: the default folder and the tools downloads run on. */
 export function DownloadSettings() {
   const { data: settings } = useQuery(queries.downloadSettings())
   const { data: toolsView } = useQuery(queries.downloadTools())
+  const transcriptionEnabled = toolsView?.transcriptionEnabled === true
   const setFolder = useMutation(mutations.setDownloadFolder())
   const update = useMutation(mutations.updateDownloadTools())
-  const installing = toolsView?.installing ?? null
+  const installing = toolsView?.installing ?? toolsView?.transcriptionInstalls[0] ?? null
   const busy = update.isPending || toolsView?.updating === true || installing !== null
-  const complete = toolsView !== undefined && tools.every((tool) => toolsView.versions[tool.key] != null)
+  const versions = toolsView?.versions
+  const complete = versions?.ytDlp != null && versions.ffmpeg != null && versions.deno != null
+  const checkedAt = toolsView?.checkedAt == null ? null : fromUnixTime(toolsView.checkedAt)
+  const updateToolsButton = (
+    <Button variant="secondary" size="sm" disabled={busy} onClick={() => update.mutate()}>
+      <RefreshCwIcon className={busy ? 'animate-spin' : undefined} />
+      {installing !== null
+        ? 'Installing'
+        : busy
+          ? 'Updating'
+          : complete
+            ? 'Update tools'
+            : 'Install missing tools'}
+    </Button>
+  )
 
   return (
     <div className="grid gap-6">
@@ -56,32 +74,30 @@ export function DownloadSettings() {
       </Field>
       <Field
         title="Tools"
-        hint="Fetched the first time you download and checked for updates once a day, since YouTube changes often."
+        hint={
+          transcriptionEnabled
+            ? 'Download tools are fetched on first use. You can also download Qwen and ForcedAligner ahead of your first transcription.'
+            : 'Download tools are fetched on first use.'
+        }
+        actions={
+          <div className="ml-auto">
+            {checkedAt === null ? (
+              updateToolsButton
+            ) : (
+              <Hint label={`Last checked ${formatDistanceToNow(checkedAt, { addSuffix: true })}`}>
+                <span className="inline-flex">{updateToolsButton}</span>
+              </Hint>
+            )}
+          </div>
+        }
       >
         <ul className="grid gap-2">
-          {tools.map((tool) => (
-            <ToolCard key={tool.key} tool={tool} view={toolsView} />
-          ))}
+          {tools
+            .filter(({ key }) => transcriptionEnabled || (key !== 'qwen' && key !== 'qwenAligner'))
+            .map((tool) => (
+              <ToolCard key={tool.key} tool={tool} view={toolsView} />
+            ))}
         </ul>
-        <div className="flex items-center gap-3">
-          <Button variant="secondary" size="sm" disabled={busy} onClick={() => update.mutate()}>
-            <RefreshCwIcon className={busy ? 'animate-spin' : undefined} />
-            {installing !== null
-              ? 'Installing'
-              : busy
-                ? 'Updating'
-                : complete
-                  ? 'Update tools'
-                  : 'Install missing tools'}
-          </Button>
-          {toolsView?.checkedAt != null && (
-            <Hint label={fromUnixTime(toolsView.checkedAt).toLocaleString()}>
-              <span className="cursor-default text-xs text-muted-foreground">
-                Last checked {formatDistanceToNow(fromUnixTime(toolsView.checkedAt), { addSuffix: true })}
-              </span>
-            </Hint>
-          )}
-        </div>
       </Field>
     </div>
   )
@@ -89,29 +105,83 @@ export function DownloadSettings() {
 
 /** One tool with its role and version, or the progress of fetching or updating it. */
 function ToolCard({ tool, view }: { tool: (typeof tools)[number]; view: ToolsView | undefined }) {
-  const install = view?.installing?.tool === tool.key ? view.installing : null
+  const { key } = tool
+  const install =
+    view?.installing?.tool === key
+      ? view.installing
+      : (view?.transcriptionInstalls.find((install) => install.tool === key) ?? null)
+  const isQwen = key === 'qwen' || key === 'qwenAligner'
   // only yt-dlp updates itself; the other tools are fetched once
   const updating = tool.key === 'ytDlp' && view?.updating === true && install === null
   const version = view?.versions[tool.key] ?? null
   return (
-    <li className="flex flex-col gap-3 rounded-lg border bg-card px-4 py-3 text-sm">
+    <li className="flex flex-col gap-3 rounded-lg bg-card px-4 py-3 text-sm">
       <div className="flex items-center gap-4">
         <div className="flex min-w-0 flex-1 flex-col">
           <span className="font-semibold">{toolNames[tool.key]}</span>
           <span className="text-muted-foreground">{tool.role}</span>
         </div>
-        <span className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground tabular-nums">
-          {(install !== null || updating) && <LoaderCircleIcon className="size-3.5 shrink-0 animate-spin" />}
-          <span className="truncate select-text">
-            {install !== null
-              ? installAmount(install)
-              : updating
-                ? 'Checking for updates'
-                : (version ?? 'Not installed')}
+        {isQwen ? (
+          <QwenDownloadControl tool={key} view={view} />
+        ) : (
+          <span className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground tabular-nums">
+            {(install !== null || updating) && <LoaderCircleIcon className="size-3.5 shrink-0 animate-spin" />}
+            <span className="truncate select-text">
+              {install !== null
+                ? installAmount(install)
+                : updating
+                  ? 'Checking for updates'
+                  : (version ?? 'Not installed')}
+            </span>
           </span>
-        </span>
+        )}
       </div>
-      {install !== null && <InstallBar install={install} />}
+      {install !== null && !isQwen && <InstallBar install={install} />}
     </li>
+  )
+}
+
+function QwenDownloadControl({ tool, view }: { tool: 'qwen' | 'qwenAligner'; view: ToolsView | undefined }) {
+  const downloadOptions = mutations.downloadQwen()
+  const cancelOptions = mutations.cancelTranscriptionDownload()
+  const download = useMutation(downloadOptions)
+  const cancel = useMutation(cancelOptions)
+  const starting =
+    useIsMutating({
+      mutationKey: downloadOptions.mutationKey,
+      predicate: (mutation) => mutation.state.variables === tool,
+    }) > 0
+  const cancelling = view?.cancellingTranscriptionTools.includes(tool) === true || cancel.isPending
+  const install = view?.transcriptionInstalls.find((install) => install.tool === tool)
+  const percent = install?.phase === 'downloading' ? transferPercent(install) : undefined
+  const version = view?.versions[tool]
+  const name = toolNames[tool]
+  if (install !== undefined || starting) {
+    const label =
+      install === undefined
+        ? 'Waiting for the tool installer…'
+        : install.phase === 'installing'
+          ? `Installing ${toolNames[install.tool]}`
+          : installAmount(install)
+    return (
+      <DownloadProgressButton
+        title={name}
+        label={cancelling ? `Cancelling ${name} download…` : label}
+        percent={percent === undefined ? undefined : Math.floor(percent)}
+        onCancel={() => cancel.mutate(tool)}
+        canceling={cancelling}
+      />
+    )
+  }
+  if (view === undefined || version != null) {
+    return <span className="truncate text-xs text-muted-foreground tabular-nums select-text">{version ?? '…'}</span>
+  }
+  return (
+    <Hint label={`Download ${name}`}>
+      <DownloadButton
+        aria-label={`Download ${name}`}
+        onClick={() => download.mutate(tool)}
+      />
+    </Hint>
   )
 }

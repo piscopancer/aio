@@ -92,6 +92,7 @@ pub trait TrackIndex: Send + Sync {
   /// Re-indexes files already in the library after their tags were rewritten; their albums take the cover and year
   /// the files now carry, even over ones they had.
   fn retag_tracks(&self, tracks: &[ScannedTrack]) -> AppResult<()>;
+  fn retag_genres(&self, tracks: &[(TrackId, Vec<String>)]) -> AppResult<()>;
 }
 
 /// What happens to the front cover of a song file.
@@ -123,6 +124,7 @@ pub trait SongFiles: Send + Sync {
   fn write_song(&self, path: &Path, tags: &SongTags, cover: &CoverChange) -> AppResult<()>;
   /// Writes only what belongs to the album, leaving the song's own tags alone.
   fn write_album_art(&self, path: &Path, share: &AlbumShare) -> AppResult<()>;
+  fn rename_genre(&self, path: &Path, name: &str, new_name: &str) -> AppResult<Vec<String>>;
   /// The lyrics the file holds in its tags, or else in a `.lrc` file beside it; blank text counts as none.
   fn lyrics(&self, path: &Path) -> AppResult<Option<String>>;
   /// Writes LRC or plain text into the file's lyrics tag.
@@ -148,6 +150,8 @@ pub trait LibraryQueries: Send + Sync {
   /// The genres the library's songs name, the most common first.
   fn genres(&self) -> AppResult<Vec<Genre>>;
   fn genre_tracks(&self, name: &str) -> AppResult<Vec<Track>>;
+  /// Indexed files with this genre, including tracks in hidden library folders.
+  fn genre_files(&self, name: &str) -> AppResult<Vec<(TrackId, String)>>;
   fn artist(&self, id: ArtistId) -> AppResult<ArtistDetail>;
   fn playlists(&self) -> AppResult<Vec<Playlist>>;
   fn playlist(&self, id: PlaylistId) -> AppResult<PlaylistDetail>;
@@ -373,9 +377,25 @@ pub trait SongFinder: Send + Sync {
 pub trait DownloadTools: Send + Sync {
   fn versions(&self) -> ToolVersions;
   /// Downloads every tool that is not there yet, reporting each one's progress.
-  fn install_missing(&self, progress: &mut dyn FnMut(ToolInstall)) -> AppResult<()>;
+  fn install_missing(&self, cancelled: &AtomicBool, progress: &mut dyn FnMut(ToolInstall)) -> AppResult<()>;
+  fn install_transcription(
+    &self,
+    tool: Tool,
+    cancelled: &AtomicBool,
+    progress: &mut dyn FnMut(ToolInstall),
+  ) -> AppResult<()>;
   /// Brings the site extractor up to date; sites change often enough to break older versions.
   fn update(&self) -> AppResult<()>;
+}
+
+pub trait LyricsTranscriber: Send + Sync {
+  fn transcribe(
+    &self,
+    path: &Path,
+    mode: TranscriptionMode,
+    cancelled: &AtomicBool,
+    report: &mut dyn FnMut(TranscriptionStage),
+  ) -> AppResult<String>;
 }
 
 /// What a song is looked up by on a lyrics site.

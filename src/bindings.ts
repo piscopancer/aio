@@ -51,6 +51,8 @@ export const commands = {
   trackTags: (id: TrackId) => typedError<TrackTags, AppError>(__TAURI_INVOKE("track_tags", { id })),
   /**  Rewrites a song's tags; a playing song resumes where it was once its file is written. */
   editTrack: (id: TrackId, edit: TrackEdit) => typedError<null, AppError>(__TAURI_INVOKE("edit_track", { id, edit })),
+  /**  Renames a genre in each library audio file that contains it. */
+  renameGenre: (name: string, newName: string) => typedError<null, AppError>(__TAURI_INVOKE("rename_genre", { name, newName })),
   /**  Puts the song on the clipboard as a file that a file manager can paste. */
   copyTrackFile: (id: TrackId) => typedError<null, AppError>(__TAURI_INVOKE("copy_track_file", { id })),
   /**  Moves a library song's file to the Recycle Bin and removes it from the playable library. */
@@ -100,6 +102,7 @@ export const commands = {
   /**  Installs missing download tools and checks for updates once a day; progress arrives as events. */
   prepareDownloads: () => typedError<ToolsView, AppError>(__TAURI_INVOKE("prepare_downloads")),
   updateDownloadTools: () => typedError<ToolsView, AppError>(__TAURI_INVOKE("update_download_tools")),
+  cancelDownloadTools: () => typedError<null, AppError>(__TAURI_INVOKE("cancel_download_tools")),
   /**  Resolves a pasted song link to what would be downloaded. */
   previewDownload: (link: string) => typedError<DownloadPreview, AppError>(__TAURI_INVOKE("preview_download", { link })),
   previewPlaylistDownload: (link: string) => typedError<PlaylistPreview, AppError>(__TAURI_INVOKE("preview_playlist_download", { link })),
@@ -120,6 +123,13 @@ export const commands = {
   lrclibLyrics: (id: TrackId) => typedError<LyricsView | null, AppError>(__TAURI_INVOKE("lrclib_lyrics", { id })),
   /**  Writes lyrics into the song's file over those it holds. */
   saveLyrics: (id: TrackId, text: string, origin: LyricsOrigin) => typedError<null, AppError>(__TAURI_INVOKE("save_lyrics", { id, text, origin })),
+  startTranscription: (id: TrackId, mode: TranscriptionMode) => __TAURI_INVOKE<void>("start_transcription", { id, mode }),
+  transcriptionStage: (id: TrackId) => __TAURI_INVOKE<TranscriptionView | null>("transcription_stage", { id }),
+  listTranscriptions: () => __TAURI_INVOKE<TranscriptionTask[]>("list_transcriptions"),
+  dismissTranscription: (id: TrackId) => __TAURI_INVOKE<void>("dismiss_transcription", { id }),
+  cancelTranscription: (id: TrackId) => __TAURI_INVOKE<void>("cancel_transcription", { id }),
+  cancelTranscriptionDownload: (tool: Tool) => typedError<null, AppError>(__TAURI_INVOKE("cancel_transcription_download", { tool })),
+  downloadQwen: (tool: Tool) => typedError<null, AppError>(__TAURI_INVOKE("download_qwen", { tool })),
   cancelDownload: (id: DownloadId) => __TAURI_INVOKE<void>("cancel_download", { id }),
 };
 
@@ -224,7 +234,7 @@ export type CoverSource = { kind: "web"; url: string } |
 /**  A square copy the user picked, stored by `import_cover`. */
 { kind: "file"; path: string };
 
-export type DownloadError = { type: "unsupportedLink" } | { type: "collectionLink" } | { type: "noMatch" } | { type: "unsupportedPlatform" };
+export type DownloadError = { type: "unsupportedLink" } | { type: "collectionLink" } | { type: "noMatch" } | { type: "unsupportedPlatform" } | { type: "toolInstallationCancelled" };
 
 /**  One download of the list, kept across launches until it is dismissed. */
 export type DownloadId = number;
@@ -525,7 +535,7 @@ export type SongFinds = {
   videos: FoundSong[],
 };
 
-export type TagError = { type: "titleEmpty" } | { type: "artistEmpty" } | { type: "yearInvalid" } | { type: "numberInvalid"; max: number };
+export type TagError = { type: "titleEmpty" } | { type: "artistEmpty" } | { type: "genreNameInvalid" } | { type: "yearInvalid" } | { type: "numberInvalid"; max: number };
 
 /**  The tags one database gives a song; whatever it does not know is missing. */
 export type TagMatch = {
@@ -571,14 +581,14 @@ export type TagSource =
 /**  YouTube Music, whose songs are releases and whose videos are uploads. */
 "youtubeMusic";
 
-/**  The command line programs downloads need, by name. */
-export type Tool = "ytDlp" | "ffmpeg" | "deno";
+/**  The command line tools installed by Aio, by name. */
+export type Tool = "ytDlp" | "ffmpeg" | "deno" | "qwen" | "qwenAligner";
 
 /**  A tool being prepared; `total_bytes` is null when the server does not say. */
 export type ToolInstall = {
   tool: Tool,
   phase: ToolInstallPhase,
-  doneBytes: number,
+  doneBytes: number | null,
   totalBytes: number | null,
 };
 
@@ -590,6 +600,8 @@ export type ToolVersions = {
   ytDlp: string | null,
   ffmpeg: string | null,
   deno: string | null,
+  qwen: string | null,
+  qwenAligner: string | null,
 };
 
 /**  The download tools were installed, updated or are being fetched. */
@@ -597,7 +609,11 @@ export type ToolsChanged = ToolsView;
 
 export type ToolsView = {
   versions: ToolVersions,
+  transcriptionEnabled: boolean,
   installing: ToolInstall | null,
+  transcriptionInstalls: ToolInstall[],
+  cancellingDownloadTools: boolean,
+  cancellingTranscriptionTools: Tool[],
   updating: boolean,
   /**  Unix seconds of the last update check. */
   checkedAt: number | null,
@@ -670,6 +686,22 @@ export type TrackTags = {
   format: string,
   bitrateKbps: number | null,
   durationMs: number,
+};
+
+export type TranscriptionMode = "plain" | "lines" | "words";
+
+export type TranscriptionStage = { kind: "installing"; install: ToolInstall | null } | { kind: "preparing" } | { kind: "recognizing"; percent: number } | { kind: "cancelling" } | { kind: "cancelled" } | { kind: "done"; text: string } | { kind: "failed"; message: string };
+
+export type TranscriptionTask = {
+  trackId: TrackId,
+  stage: TranscriptionTaskStage,
+};
+
+export type TranscriptionTaskStage = { kind: "installing" } | { kind: "preparing" } | { kind: "recognizing"; percent: number } | { kind: "cancelling" } | { kind: "done" } | { kind: "failed"; message: string };
+
+export type TranscriptionView = {
+  mode: TranscriptionMode,
+  stage: TranscriptionStage,
 };
 
 /**

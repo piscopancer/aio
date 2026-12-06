@@ -120,6 +120,7 @@ const holds = (names: readonly string[], name: string) =>
 const NO_MATCHES: readonly TagMatch[] = []
 
 function TagsForm({ track, tags }: { track: Track; tags: TrackTags }) {
+  const openTranscription = useTrackEditor((state) => state.openTranscription)
   const [title, setTitle] = useState(tags.title)
   const [artists, setArtists] = useState(tags.artists)
   // a file without album artists belongs to its main artist, so the field shows who that is
@@ -140,6 +141,7 @@ function TagsForm({ track, tags }: { track: Track; tags: TrackTags }) {
   const save = useMutation(mutations.editTrack())
   const search = useMutation(mutations.searchTags())
   const [showFound, setShowFound] = useState(false)
+  const [popoverBoundary, setPopoverBoundary] = useState<HTMLDivElement | null>(null)
   const matches = search.data?.matches ?? NO_MATCHES
   const searched = search.data !== undefined || search.isPending
   const setFoundCover = (path: string) => setCover({ kind: 'set', path })
@@ -213,7 +215,7 @@ function TagsForm({ track, tags }: { track: Track; tags: TrackTags }) {
         )
       }}
     >
-      <div className="flex min-h-0 flex-1">
+      <div ref={setPopoverBoundary} className="flex min-h-0 flex-1">
         <DialogBody className="min-w-0 flex-1">
           <SongCard
             facts={
@@ -275,6 +277,9 @@ function TagsForm({ track, tags }: { track: Track; tags: TrackTags }) {
                     />
                   </div>
                   <LrcField
+                    trackId={track.id}
+                    popoverBoundary={popoverBoundary}
+                    openTranscription={openTranscription}
                     label="Lyrics"
                     icon={ScrollTextIcon}
                     hint={HINTS.lyrics}

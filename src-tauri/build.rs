@@ -1,6 +1,8 @@
 fn main() {
   // Regenerate the embedded app and tray icon when the bundled icon files change.
   println!("cargo:rerun-if-changed=icons");
+  // Rebuild the embedded migration list when a migration is added or removed.
+  println!("cargo:rerun-if-changed=migrations");
   // the manifest goes in through the linker instead of a resource, so test binaries get Common Controls v6 too
   // and do not fail to start with STATUS_ENTRYPOINT_NOT_FOUND on Windows
   let mut attributes = tauri_build::Attributes::new();

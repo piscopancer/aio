@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use serde::Serialize;
 use specta::Type;
 
@@ -107,10 +109,12 @@ impl Playlist {
   }
 
   pub fn remove(&mut self, tracks: &[TrackId]) -> Result<(), PlaylistError> {
-    if tracks.iter().any(|track| !self.tracks.contains(track)) {
+    let removing: HashSet<_> = tracks.iter().copied().collect();
+    let found = self.tracks.iter().filter(|track| removing.contains(*track)).count();
+    if found != removing.len() {
       return Err(PlaylistError::TrackNotInPlaylist);
     }
-    self.tracks.retain(|track| !tracks.contains(track));
+    self.tracks.retain(|track| !removing.contains(track));
     Ok(())
   }
 

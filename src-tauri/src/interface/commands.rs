@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use tauri::State;
@@ -14,7 +15,7 @@ use crate::application::playback::{PlayerCommand, PlayerHandle};
 use crate::application::playlists::PlaylistService;
 use crate::application::ports::{LibraryQueries, WindowSettingsStore};
 use crate::application::tag_search::{TagSearchQuery, TagSearchService};
-use crate::application::tags::{TagService, TrackEdit};
+use crate::application::tags::{AlbumEdit, AlbumEditOutcome, TagService, TrackEdit};
 use crate::application::transcription::TranscriptionService;
 use crate::application::views::*;
 use crate::domain::ids::{AlbumId, ArtistId, DownloadId, FolderId, PlaylistId, TrackId};
@@ -366,6 +367,15 @@ pub async fn edit_track(state: Ctx<'_>, id: TrackId, edit: TrackEdit) -> AppResu
   blocking(move || tags.edit(id, edit)).await
 }
 
+/// Rewrites an album's tags after any merge has been confirmed.
+#[tauri::command]
+#[specta::specta]
+pub async fn edit_album(state: Ctx<'_>, id: AlbumId, edit: AlbumEdit) -> AppResult<AlbumEditOutcome> {
+  let tags = state.tags.clone();
+  let library = state.library.clone();
+  blocking(move || library.while_not_scanning(|| tags.edit_album(id, edit))).await
+}
+
 /// Renames a genre in each library audio file that contains it.
 #[tauri::command]
 #[specta::specta]
@@ -374,25 +384,25 @@ pub async fn rename_genre(state: Ctx<'_>, name: String, new_name: String) -> App
   blocking(move || tags.rename_genre(&name, &new_name)).await
 }
 
-/// Puts the song on the clipboard as a file that a file manager can paste.
+/// Puts the available song files on the clipboard in one file list.
 #[tauri::command]
 #[specta::specta]
-pub async fn copy_track_file(state: Ctx<'_>, id: TrackId) -> AppResult<()> {
+pub async fn copy_track_files(state: Ctx<'_>, ids: Vec<TrackId>) -> AppResult<()> {
   let q = queries(&state);
   blocking(move || {
-    let track = q
-      .tracks_by_ids(&[id])?
-      .into_iter()
-      .next()
-      .ok_or(AppError::NotFound(Missing::Track(id)))?;
-    let path = std::path::Path::new(&track.path);
-    if !path.is_file() {
+    let tracks = q.tracks_by_ids(&ids)?;
+    let paths: Vec<_> = tracks
+      .iter()
+      .map(|track| std::path::Path::new(&track.path))
+      .filter(|path| path.is_file())
+      .collect();
+    if paths.is_empty() {
       return Err(AppError::Clipboard("The song file is no longer available".into()));
     }
 
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     return arboard::Clipboard::new()
-      .and_then(|mut clipboard| clipboard.set().file_list(&[path]))
+      .and_then(|mut clipboard| clipboard.set().file_list(&paths))
       .map_err(|error| AppError::Clipboard(error.to_string()));
 
     #[cfg(any(target_os = "android", target_os = "ios"))]
@@ -401,34 +411,50 @@ pub async fn copy_track_file(state: Ctx<'_>, id: TrackId) -> AppResult<()> {
   .await
 }
 
-/// Moves a library song's file to the Recycle Bin and removes it from the playable library.
+/// Moves available song files to the Recycle Bin and updates the playable library.
 #[tauri::command]
 #[specta::specta]
-pub async fn recycle_track_file(state: Ctx<'_>, id: TrackId) -> AppResult<()> {
+pub async fn recycle_track_files(state: Ctx<'_>, ids: Vec<TrackId>) -> AppResult<()> {
   #[cfg(windows)]
   {
     let (q, library, player) = (queries(&state), state.library.clone(), state.player.clone());
     blocking(move || {
-      let track = q
-        .tracks_by_ids(&[id])?
-        .into_iter()
-        .next()
-        .ok_or(AppError::NotFound(Missing::Track(id)))?;
-      let path = std::path::Path::new(&track.path);
-      if !std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file()) {
-        return Err(AppError::SongFile("The song file is no longer available".into()));
-      }
-      super::recycle_bin::move_file(path)?;
-      library.mark_file_missing(track.path)?;
-      player.send(PlayerCommand::Prune);
-      Ok(())
+      library.while_not_scanning(|| {
+        let mut removed = Vec::new();
+        let mut failure = None;
+        for track in q.tracks_by_ids(&ids)? {
+          let path = std::path::Path::new(&track.path);
+          match path.symlink_metadata() {
+            Ok(metadata) if metadata.is_file() => match super::recycle_bin::move_file(path) {
+              Ok(()) => removed.push(track.path),
+              Err(error) => {
+                failure.get_or_insert(error);
+              }
+            },
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => removed.push(track.path),
+            Err(error) => {
+              failure.get_or_insert_with(|| AppError::SongFile(error.to_string()));
+            }
+            Ok(_) => {}
+          }
+        }
+        if !removed.is_empty() {
+          library.mark_files_missing(&removed)?;
+          player.send(PlayerCommand::Prune);
+        }
+        match failure {
+          Some(error) => Err(error),
+          None if removed.is_empty() => Err(AppError::SongFile("The song file is no longer available".into())),
+          None => Ok(()),
+        }
+      })
     })
     .await
   }
 
   #[cfg(not(windows))]
   {
-    let _ = (state, id);
+    let _ = (state, ids);
     Err(AppError::SongFile("Moving songs to the Recycle Bin is available on Windows".into()))
   }
 }
@@ -712,9 +738,10 @@ pub async fn start_playlist_download(
   preview: PlaylistPreview,
   folder: Option<String>,
   destination: Option<PlaylistId>,
+  save_playlist: Option<bool>,
 ) -> AppResult<u32> {
   let downloads = state.downloads.clone();
-  blocking(move || downloads.start_playlist(preview, folder, destination)).await
+  blocking(move || downloads.start_playlist(preview, folder, destination, save_playlist)).await
 }
 
 /// Songs and videos on YouTube Music matching a typed name.
@@ -723,6 +750,31 @@ pub async fn start_playlist_download(
 pub async fn search_downloads(state: Ctx<'_>, query: String) -> AppResult<SongFinds> {
   let downloads = state.downloads.clone();
   blocking(move || downloads.search(&query)).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn search_download_song_page(
+  state: Ctx<'_>,
+  query: String,
+  cursor: Option<SongSearchCursor>,
+) -> AppResult<SongSearchPage> {
+  let downloads = state.downloads.clone();
+  blocking(move || downloads.search_song_page(&query, cursor)).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn search_download_playlists(state: Ctx<'_>, query: String) -> AppResult<Vec<FoundPlaylist>> {
+  let downloads = state.downloads.clone();
+  blocking(move || downloads.search_playlists(&query)).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn download_playlist_track_counts(state: Ctx<'_>, links: Vec<String>) -> AppResult<HashMap<String, u32>> {
+  let downloads = state.downloads.clone();
+  blocking(move || downloads.playlist_track_counts(&links)).await
 }
 
 /// A direct address of a found song's audio, to listen to it before downloading.

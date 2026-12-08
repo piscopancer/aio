@@ -1,4 +1,5 @@
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
@@ -7,15 +8,16 @@ use lofty::file::{AudioFile as _, TaggedFile, TaggedFileExt as _};
 use lofty::picture::{Picture, PictureType};
 use lofty::tag::items::{Timestamp, UNKNOWN_LANGUAGE};
 use lofty::tag::{Accessor as _, ItemKey, ItemValue, Tag, TagItem, TagType};
+use tempfile::NamedTempFile;
 use walkdir::WalkDir;
 
 use super::covers::CoverStore;
-use crate::application::error::{AppError, AppResult};
+use crate::application::error::{AppError, AppResult, Missing};
 use crate::application::ports::{AlbumShare, AudioFile, AudioFiles, CoverChange, ScannedTrack, SongFiles};
 use crate::application::views::TrackTags;
 use crate::domain::artists::{Artists, distinct};
 use crate::domain::library::FolderPath;
-use crate::domain::tags::{ReleaseType, SongTags, is_placeholder};
+use crate::domain::tags::{AlbumTrackTags, ReleaseType, SongTags, is_placeholder};
 
 const AUDIO_EXTENSIONS: &[&str] = &[
   "mp3", "flac", "ogg", "oga", "opus", "m4a", "mp4", "aac", "wav", "aif", "aiff", "wv", "ape",
@@ -35,14 +37,61 @@ impl LocalAudioFiles {
 
   /// Writes the front cover (or else any picture) under its content hash, so albums sharing art share the file.
   fn save_cover(&self, tag: &Tag) -> Option<String> {
-    let pictures = tag.pictures();
-    let picture = pictures
-      .iter()
-      .find(|p| p.pic_type() == PictureType::CoverFront)
-      .or_else(|| pictures.first())?;
+    let (_, picture) = displayed_picture(tag)?;
     let ext = picture.mime_type().and_then(|mime| mime.ext()).unwrap_or("jpg");
     let path = self.covers.store(picture.data(), ext).ok()?;
     Some(path.to_string_lossy().into_owned())
+  }
+
+  fn rewrite_album_files(
+    &self,
+    paths: &[String],
+    mut edit: impl FnMut(usize, &Path) -> AppResult<()>,
+    index: &mut dyn FnMut(&[AudioFile]) -> AppResult<()>,
+  ) -> AppResult<()> {
+    let mut backups = Vec::with_capacity(paths.len());
+    let result = (|| {
+      let mut files = Vec::with_capacity(paths.len());
+      for (position, path) in paths.iter().enumerate() {
+        let file = Path::new(path);
+        let mut original = fs::File::options()
+          .read(true)
+          .write(true)
+          .open(file)
+          .map_err(|e| unchangeable(file, e))?;
+        let modified = original
+          .metadata()
+          .and_then(|meta| meta.modified())
+          .map_err(|e| unchangeable(file, e))?;
+        let mut backup = NamedTempFile::new().map_err(|e| unchangeable(file, e))?;
+        io::copy(&mut original, &mut backup).map_err(|e| unchangeable(file, e))?;
+        drop(original);
+        backups.push((file, backup, modified));
+        edit(position, file)?;
+        files.push(
+          self.file(file)
+            .ok_or_else(|| AppError::NotFound(Missing::TrackFile(path.clone())))?,
+        );
+      }
+      index(&files)
+    })();
+
+    if result.is_err() {
+      for (path, backup, modified) in backups.into_iter().rev() {
+        let restored = (|| {
+          let mut copy = backup.reopen()?;
+          let mut original = fs::File::options().write(true).truncate(true).open(path)?;
+          io::copy(&mut copy, &mut original)?;
+          original.set_modified(modified)
+        })();
+        if let Err(error) = restored {
+          let backup_path = backup.path().display().to_string();
+          let _ = backup.keep();
+          eprintln!("could not restore {} from {backup_path}: {error}", path.display());
+        }
+      }
+    }
+    result
   }
 }
 
@@ -75,12 +124,7 @@ impl AudioFiles for LocalAudioFiles {
       .ok()?;
     let tag = tagged.primary_tag().or_else(|| tagged.first_tag());
     let text = SongText::of(tag, path);
-    let album_artists = text.album_artists.or_else(|| {
-      text
-        .artists
-        .as_ref()
-        .and_then(|artists| Artists::new([artists.main()]).ok())
-    });
+    let album_artists = album_owners(text.album_artists, text.artists.as_ref());
     Some(ScannedTrack {
       path: file.path.clone(),
       title: text.title,
@@ -148,6 +192,84 @@ impl SongFiles for LocalAudioFiles {
       }
       set_cover(tag, share.cover)
     })
+  }
+
+  fn write_song_and_album_art(
+    &self,
+    paths: &[String],
+    tags: &SongTags,
+    share: &AlbumShare,
+    index: &mut dyn FnMut(&[AudioFile]) -> AppResult<()>,
+  ) -> AppResult<()> {
+    self.rewrite_album_files(
+      paths,
+      |position, file| {
+        if position == 0 {
+          self.write_song(file, tags, share.cover)
+        } else {
+          self.write_album_art(file, share)
+        }
+      },
+      index,
+    )
+  }
+
+  fn write_album_details(
+    &self,
+    paths: &[String],
+    tags: &AlbumTrackTags<'_>,
+    cover: &CoverChange,
+    index: &mut dyn FnMut(&[AudioFile]) -> AppResult<()>,
+  ) -> AppResult<()> {
+    let picture = match cover {
+      CoverChange::Set { path } => Some(read_cover(path)?),
+      _ => None,
+    };
+    self.rewrite_album_files(
+      paths,
+      |_, file| {
+        rewrite(file, |tag| {
+          tag.set_album(tags.album.title().to_owned());
+          if album_owners(credited(tag, Credit::ALBUM), credited(tag, Credit::TRACK).as_ref()).as_ref()
+            != tags.album.artists()
+          {
+            set_credit(tag, Credit::ALBUM, tags.album.artists());
+          }
+          if let Some(year) = tags.year && tag.date().map(|date| date.year) != year {
+            set_year(tag, year);
+          }
+          if let Some(release_type) = tags.release_type && release_type_of(tag) != release_type {
+            set_release_type(tag, release_type);
+          }
+          if let Some(picture) = &picture {
+            set_front_picture(tag, picture.clone());
+            Ok(())
+          } else {
+            set_cover(tag, cover)
+          }
+        })?;
+        let saved = lofty::read_from_path(file).map_err(|e| unchangeable(file, e))?;
+        let tag = saved.primary_tag().or_else(|| saved.first_tag());
+        let text = SongText::of(tag, file);
+        let owners = album_owners(text.album_artists, text.artists.as_ref());
+        let saved_cover = tag.and_then(displayed_picture).map(|(_, picture)| picture.data());
+        let cover_saved = match cover {
+          CoverChange::Keep => true,
+          CoverChange::Set { .. } => saved_cover == picture.as_ref().map(Picture::data),
+          CoverChange::Remove => saved_cover.is_none(),
+        };
+        if text.album.as_deref() != Some(tags.album.title())
+          || owners.as_ref() != tags.album.artists()
+          || tags.year.is_some_and(|year| tag.and_then(|tag| tag.date()).map(|date| date.year) != year)
+          || tags.release_type.is_some_and(|release_type| text.release_type != release_type)
+          || !cover_saved
+        {
+          return Err(unchangeable(file, "the format cannot hold tags"));
+        }
+        Ok(())
+      },
+      index,
+    )
   }
 
   fn rename_genre(&self, path: &Path, name: &str, new_name: &str) -> AppResult<Vec<String>> {
@@ -240,10 +362,7 @@ impl SongText {
       artists: tag.and_then(|t| credited(t, Credit::TRACK)),
       album_artists: tag.and_then(|t| credited(t, Credit::ALBUM)),
       album: text(|t| t.album().map(|s| s.into_owned())),
-      release_type: tag.and_then(|t| {
-        // a tagger puts the primary type first and secondary ones such as `compilation` after it
-        listed(t, ItemKey::MusicBrainzReleaseType, &['/', ';']).find_map(ReleaseType::parse)
-      }),
+      release_type: tag.and_then(release_type_of),
       genres: tag.map(|t| names_of(t, ItemKey::Genre)).unwrap_or_default(),
       composers: tag.map(|t| names_of(t, ItemKey::Composer)).unwrap_or_default(),
       lyricists: tag.map(|t| names_of(t, ItemKey::Lyricist)).unwrap_or_default(),
@@ -297,6 +416,15 @@ fn credited(tag: &Tag, credit: Credit) -> Option<Artists> {
       .filter(|name| !is_placeholder(name));
     Artists::new(names).ok()
   })
+}
+
+fn album_owners(credit: Option<Artists>, artists: Option<&Artists>) -> Option<Artists> {
+  credit.or_else(|| artists.and_then(|artists| Artists::new([artists.main()]).ok()))
+}
+
+fn release_type_of(tag: &Tag) -> Option<ReleaseType> {
+  // Taggers put the primary type first and secondary types such as `compilation` after it.
+  listed(tag, ItemKey::MusicBrainzReleaseType, &['/', ';']).find_map(ReleaseType::parse)
 }
 
 /// The names of a credit as the edit dialog lists them; empty for nobody.
@@ -472,6 +600,23 @@ fn set_year(tag: &mut Tag, year: Option<u16>) {
   }
 }
 
+fn displayed_picture(tag: &Tag) -> Option<(usize, &Picture)> {
+  let pictures = tag.pictures();
+  pictures
+    .iter()
+    .enumerate()
+    .find(|(_, picture)| picture.pic_type() == PictureType::CoverFront)
+    .or_else(|| pictures.first().map(|picture| (0, picture)))
+}
+
+fn read_cover(path: &str) -> AppResult<Picture> {
+  let image = Path::new(path);
+  let mut reader = fs::File::open(image).map_err(|e| AppError::Image(format!("{}: {e}", image.display())))?;
+  let mut picture = Picture::from_reader(&mut reader).map_err(|e| AppError::Image(e.to_string()))?;
+  picture.set_pic_type(PictureType::CoverFront);
+  Ok(picture)
+}
+
 /// Replaces the front cover with the image file `cover` names, or drops every picture so no other one stands in.
 fn set_cover(tag: &mut Tag, cover: &CoverChange) -> AppResult<()> {
   match cover {
@@ -482,15 +627,17 @@ fn set_cover(tag: &mut Tag, cover: &CoverChange) -> AppResult<()> {
       }
     }
     CoverChange::Set { path } => {
-      let image = Path::new(path);
-      let mut reader = fs::File::open(image).map_err(|e| AppError::Image(format!("{}: {e}", image.display())))?;
-      let mut picture = Picture::from_reader(&mut reader).map_err(|e| AppError::Image(e.to_string()))?;
-      picture.set_pic_type(PictureType::CoverFront);
-      tag.remove_picture_type(PictureType::CoverFront);
-      tag.push_picture(picture);
+      let picture = read_cover(path)?;
+      set_front_picture(tag, picture);
     }
   }
   Ok(())
+}
+
+fn set_front_picture(tag: &mut Tag, picture: Picture) {
+  // Formats such as M4A display the first picture and do not keep its front-cover type.
+  let position = displayed_picture(tag).map_or(0, |(position, _)| position);
+  tag.set_picture(position, picture);
 }
 
 /// Modification time in Unix seconds, the stamp that tells a scan whether a file changed.

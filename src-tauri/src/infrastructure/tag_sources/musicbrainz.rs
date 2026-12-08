@@ -1,6 +1,10 @@
 //! MusicBrainz, the open encyclopedia of recordings, searched by title, artist and album.
 
-use serde::Deserialize;
+use std::sync::Mutex;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, de::DeserializeOwned};
 
 use super::{RESULTS, ReadJson, agent, release_group_cover};
 use crate::application::error::AppResult;
@@ -9,7 +13,10 @@ use crate::application::views::{TagMatch, TagSource};
 use crate::domain::tag_search::{genre_of, year_of};
 use crate::infrastructure::tools::fetch_error;
 
-const API: &str = "https://musicbrainz.org/ws/2/recording";
+const RECORDINGS_API: &str = "https://musicbrainz.org/ws/2/recording";
+const WORKS_API: &str = "https://musicbrainz.org/ws/2/work";
+const WORK_LIMIT: usize = 100;
+const REQUEST_INTERVAL: Duration = Duration::from_secs(1);
 
 #[derive(Deserialize)]
 struct Search {
@@ -17,9 +24,57 @@ struct Search {
   recordings: Vec<Recording>,
 }
 
+#[derive(Default, Deserialize)]
+struct WorkSearch {
+  works: Vec<Work>,
+}
+
+#[derive(Deserialize)]
+struct Work {
+  #[serde(default)]
+  relations: Vec<WorkRelation>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+enum WorkRelation {
+  Performance { recording: RecordingRef },
+  Composer { artist: Credit },
+  Lyricist { artist: Credit },
+  #[serde(other)]
+  Other,
+}
+
+#[derive(Deserialize)]
+struct RecordingRef {
+  id: String,
+}
+
+impl WorkSearch {
+  /// Adds explicit credits from works performed in this recording.
+  fn add_credits(&self, id: &str, found: &mut TagMatch) {
+    let works = self.works.iter().filter(|work| {
+      work.relations.iter().any(|relation| {
+        matches!(relation, WorkRelation::Performance { recording } if recording.id == id)
+      })
+    });
+    for relation in works.flat_map(|work| &work.relations) {
+      let (names, credit) = match relation {
+        WorkRelation::Composer { artist } => (&mut found.composers, artist),
+        WorkRelation::Lyricist { artist } => (&mut found.lyricists, artist),
+        _ => continue,
+      };
+      if !names.contains(&credit.name) {
+        names.push(credit.name.clone());
+      }
+    }
+  }
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "kebab-case")]
 struct Recording {
+  id: String,
   title: String,
   /// Milliseconds.
   length: Option<u32>,
@@ -76,7 +131,7 @@ struct Tag {
 impl Recording {
   /// The recording as found tags, on the album it first came out on; a single or a compilation counts only when it
   /// is on no album.
-  fn into_match(self, source: TagSource) -> TagMatch {
+  fn into_match(self, works: &WorkSearch) -> TagMatch {
     let album_first = |release: &&Release| {
       release
         .release_group
@@ -90,9 +145,11 @@ impl Recording {
       .iter()
       .max_by_key(|tag| tag.count)
       .and_then(|tag| genre_of(&tag.name));
-    TagMatch {
-      source,
+    let mut found = TagMatch {
+      source: TagSource::MusicBrainz,
       artists: self.artist_credit.into_iter().map(|credit| credit.name).collect(),
+      composers: Vec::new(),
+      lyricists: Vec::new(),
       album: release.map(|release| release.title.clone()),
       year: self
         .first_release_date
@@ -109,7 +166,9 @@ impl Recording {
         .and_then(|release| release.release_group.as_ref())
         .map(|group| release_group_cover(&group.id)),
       title: self.title,
-    }
+    };
+    works.add_credits(&self.id, &mut found);
+    found
   }
 }
 
@@ -120,11 +179,31 @@ fn phrase(text: &str) -> String {
 
 pub struct MusicBrainz {
   http: ureq::Agent,
+  next_request: Mutex<Instant>,
 }
 
 impl MusicBrainz {
   pub fn new() -> Self {
-    Self { http: agent() }
+    Self {
+      http: agent(),
+      next_request: Mutex::new(Instant::now()),
+    }
+  }
+
+  fn search<T: DeserializeOwned>(&self, api: &str, query: &str, limit: usize) -> AppResult<T> {
+    let mut next = self.next_request.lock().map_err(fetch_error)?;
+    thread::sleep(next.saturating_duration_since(Instant::now()));
+    *next = Instant::now() + REQUEST_INTERVAL;
+    self
+      .http
+      .get(api)
+      .query("query", query)
+      .query("fmt", "json")
+      .query("limit", limit.to_string())
+      .call()
+      .map_err(fetch_error)?
+      .body_mut()
+      .json()
   }
 }
 
@@ -138,21 +217,26 @@ impl TagFinder for MusicBrainz {
     if let Some(artist) = song.artist {
       query.push_str(&format!(" AND artist:{}", phrase(artist)));
     }
-    let search: Search = self
-      .http
-      .get(API)
-      .query("query", &query)
-      .query("fmt", "json")
-      .query("limit", RESULTS.to_string())
-      .call()
-      .map_err(fetch_error)?
-      .body_mut()
-      .json()?;
+    let search: Search = self.search(RECORDINGS_API, &query, RESULTS)?;
+    if search.recordings.is_empty() {
+      return Ok(Vec::new());
+    }
+
+    let work_query = search
+      .recordings
+      .iter()
+      .map(|recording| format!("rid:{}", recording.id))
+      .collect::<Vec<_>>()
+      .join(" OR ");
+    let works = self.search(WORKS_API, &work_query, WORK_LIMIT).unwrap_or_else(|error| {
+      eprintln!("MusicBrainz work search failed: {error}");
+      WorkSearch::default()
+    });
     Ok(
       search
         .recordings
         .into_iter()
-        .map(|recording| recording.into_match(TagSource::MusicBrainz))
+        .map(|recording| recording.into_match(&works))
         .collect(),
     )
   }

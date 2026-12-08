@@ -309,6 +309,18 @@ pub struct PlaylistSong {
   pub title: String,
   pub artists: Vec<String>,
   pub album: Option<String>,
+  pub duration_ms: Option<u32>,
+  pub cover_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FoundPlaylist {
+  pub url: String,
+  pub title: String,
+  pub author: Option<String>,
+  pub cover_url: Option<String>,
+  pub track_count: Option<u32>,
 }
 
 /// A song found by its name to download, either a release on YouTube Music or an uploaded video.
@@ -331,6 +343,25 @@ pub struct FoundSong {
 pub struct SongFinds {
   pub songs: Vec<FoundSong>,
   pub videos: Vec<FoundSong>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum SongSearchContinuation {
+  Query { token: String },
+  Body { token: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize, Type)]
+pub struct SongSearchCursor {
+  pub songs: Option<SongSearchContinuation>,
+  pub videos: Option<SongSearchContinuation>,
+}
+
+#[derive(Debug, Clone, Serialize, Type)]
+pub struct SongSearchPage {
+  pub songs: Vec<FoundSong>,
+  pub next: Option<SongSearchCursor>,
 }
 
 /// How a download folder relates to the library.
@@ -401,6 +432,8 @@ pub enum Tool {
   QwenAligner,
 }
 
+pub const DOWNLOAD_TOOLS: [Tool; 3] = [Tool::YtDlp, Tool::Ffmpeg, Tool::Deno];
+
 /// Installed version of each tool, missing ones as null.
 #[derive(Debug, Clone, Default, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -414,7 +447,17 @@ pub struct ToolVersions {
 
 impl ToolVersions {
   pub fn complete(&self) -> bool {
-    self.yt_dlp.is_some() && self.ffmpeg.is_some() && self.deno.is_some()
+    DOWNLOAD_TOOLS.into_iter().all(|tool| self.version(tool).is_some())
+  }
+
+  pub fn version(&self, tool: Tool) -> Option<&str> {
+    match tool {
+      Tool::YtDlp => self.yt_dlp.as_deref(),
+      Tool::Ffmpeg => self.ffmpeg.as_deref(),
+      Tool::Deno => self.deno.as_deref(),
+      Tool::Qwen => self.qwen.as_deref(),
+      Tool::QwenAligner => self.qwen_aligner.as_deref(),
+    }
   }
 }
 
@@ -436,6 +479,14 @@ pub struct ToolInstall {
   pub done_bytes: u64,
   #[specta(type = Option<f64>)]
   pub total_bytes: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolUpdate {
+  pub tool: Tool,
+  pub install: Option<ToolInstall>,
+  pub previous_version: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize, Type)]
@@ -492,6 +543,7 @@ pub struct ToolsView {
   pub cancelling_download_tools: bool,
   pub cancelling_transcription_tools: Vec<Tool>,
   pub updating: bool,
+  pub updates: Vec<ToolUpdate>,
   /// Unix seconds of the last update check.
   pub checked_at: Option<u32>,
 }
@@ -590,6 +642,8 @@ pub struct TagMatch {
   pub title: String,
   /// The credited artists in order, the main one first.
   pub artists: Vec<String>,
+  pub composers: Vec<String>,
+  pub lyricists: Vec<String>,
   pub album: Option<String>,
   pub year: Option<u16>,
   pub track_no: Option<u32>,

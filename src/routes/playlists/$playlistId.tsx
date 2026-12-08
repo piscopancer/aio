@@ -68,8 +68,8 @@ function PlaylistPage() {
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
-        <AddPlaylistSongsDialog key={playlist.id} playlist={playlist} tracks={tracks} />
         <TrackSearchActions query={query} onQueryChange={setQuery}>
+          <AddPlaylistSongsDialog key={playlist.id} playlist={playlist} tracks={tracks} />
           <DownloadDialog key={`download-${playlist.id}`} origin={{ playlistId: playlist.id }}>
             <Button variant="secondary">
               <DownloadIcon />

@@ -16,6 +16,7 @@ export function CoverPicker({
   removable,
   onPick,
   onRemove,
+  onImportingChange,
   className,
   children,
 }: {
@@ -25,6 +26,7 @@ export function CoverPicker({
   /** Receives the path of the stored square copy. */
   onPick: (path: string) => void
   onRemove: () => void
+  onImportingChange?: (importing: boolean) => void
   className?: string
   /** The artwork shown now. */
   children: ReactNode
@@ -42,7 +44,10 @@ export function CoverPicker({
             title: 'Choose an image',
             filters: [{ name: 'Images', extensions: animated ? [...IMAGE_EXTENSIONS, 'gif'] : IMAGE_EXTENSIONS }],
           })
-          if (file !== null) importCover.mutate(file, { onSuccess: onPick })
+          if (file !== null) {
+            onImportingChange?.(true)
+            importCover.mutate(file, { onSuccess: onPick, onSettled: () => onImportingChange?.(false) })
+          }
         }}
       >
         {children}

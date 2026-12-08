@@ -1,13 +1,12 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { ArrowUpIcon, CheckIcon, DownloadIcon, type LucideIcon, WrenchIcon, XIcon } from 'lucide-react'
-import { type ComponentProps, useMemo, useState } from 'react'
+import { ArrowUpIcon, DownloadIcon, type LucideIcon, WrenchIcon, XIcon } from 'lucide-react'
+import { type ComponentProps, type ReactNode, useMemo, useState } from 'react'
 import type { DownloadStage, DownloadView, PlaybackContext, Track, TrackId, TranscriptionTask } from '@/bindings'
 import { ArtistLinks } from '@/components/artist-menu'
 import { Cover, SourceCover } from '@/components/cover'
 import {
   DownloadProgressButton,
   DownloadProgressFill,
-  downloadButtonSize,
   downloadProgressClass,
 } from '@/components/download-progress-button'
 import { Hint } from '@/components/hint'
@@ -19,6 +18,7 @@ import { type TrackRowStatus, trackArtistText, trackTitleColor } from '@/compone
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { ScrollArea } from '@/components/ui/scroll-area'
+import { InstallUpdateButton } from '@/components/update-section'
 import { dismissToolDownload, useCompletedToolDownloads } from '@/lib/backend'
 import { formatBytes } from '@/lib/format'
 import { errorMessage } from '@/lib/ipc'
@@ -31,9 +31,15 @@ import { cn } from '@/lib/utils'
 import { useListVirtualizer } from '@/lib/virtual'
 
 const DOWNLOAD_ROW_HEIGHT = 60
-const downloadRowClass = 'group relative flex min-w-0 items-center gap-3 rounded-md p-2 hover:bg-surface-hover'
-const downloadArtistClass = cn('relative z-10 max-w-full self-start', trackArtistText)
+const downloadRowClass = 'group relative flex min-w-0 items-center gap-3 rounded-md p-2'
+const actionableDownloadRowClass = cn(downloadRowClass, 'hover:bg-surface-hover')
+const downloadArtistClass = cn(
+  'pointer-events-none relative z-10 max-w-full self-start [&_a]:pointer-events-auto',
+  trackArtistText,
+)
 type DownloadTrackActions = { track: Track; context: PlaybackContext; close: () => void }
+
+export const downloadMoreButtonStyle = { variant: 'secondary', size: 'sm', className: 'h-7 gap-1.5 px-2.5' } as const
 
 /** A stage a download can still leave on its own. */
 export type ActiveStage = Exclude<DownloadStage, { kind: 'done' | 'failed' }>
@@ -109,12 +115,14 @@ export function DownloadsButton({
   const appTransfer = update === dismissedUpdate ? null : update
   const installing = tools?.installing
   const transcriptionInstalls = tools?.transcriptionInstalls ?? []
-  const installs = installing == null ? transcriptionInstalls : [installing, ...transcriptionInstalls]
-  const updatingTool = tools?.updating === true && installing == null
+  const toolUpdates = tools?.updates ?? []
+  const updateInstalls = toolUpdates.flatMap(({ install }) => (install === null ? [] : [install]))
+  const installs = [...(installing == null ? [] : [installing]), ...transcriptionInstalls, ...updateInstalls]
   const completedTools = completedToolDownloads.filter(
-    (tool) => !installs.some((install) => install.tool === tool) && (tool !== 'ytDlp' || !updatingTool),
+    (tool) => !installs.some((install) => install.tool === tool) && !toolUpdates.some((update) => update.tool === tool),
   )
-  const activeSystemCount = Number(appTransfer?.kind === 'downloading') + installs.length + Number(updatingTool)
+  const activeSystemCount =
+    Number(appTransfer?.kind === 'downloading') + installs.length + toolUpdates.length - updateInstalls.length
   const hasTransfers = activeSystemCount > 0 || appTransfer?.kind === 'ready' || completedTools.length > 0
   const { listRef, items, totalSize, scrollMargin } = useListVirtualizer<HTMLUListElement>(
     scrollElement,
@@ -197,7 +205,7 @@ export function DownloadsButton({
       </Hint>
       <PopoverContent
         aria-label="Tasks"
-        className="flex w-96 flex-col gap-1"
+        className="flex w-104 flex-col gap-1"
         onCloseAutoFocus={(event) => {
           if (useTrackEditor.getState().track !== null) event.preventDefault()
         }}
@@ -224,6 +232,7 @@ export function DownloadsButton({
                 title={`Aio update (${appTransfer.version})`}
                 subtitle="Ready to install"
                 icon={ArrowUpIcon}
+                action={<InstallUpdateButton />}
                 onDismiss={() => setDismissedUpdate(appTransfer)}
               />
             )}
@@ -248,7 +257,15 @@ export function DownloadsButton({
                 canceling={tools?.cancellingTranscriptionTools.includes(install.tool) === true}
               />
             ))}
-            {updatingTool && <SystemDownloadRow title={toolNames.ytDlp} subtitle="Updating" icon={WrenchIcon} />}
+            {toolUpdates.map(({ tool, install }) => (
+              <SystemDownloadRow
+                key={tool}
+                title={toolNames[tool]}
+                subtitle={install === null ? 'Updating' : install.phase === 'installing' ? 'Installing' : 'Downloading'}
+                icon={WrenchIcon}
+                {...(install !== null && { bytes: install })}
+              />
+            ))}
             {completedTools.map((tool) => (
               <SystemDownloadRow
                 key={tool}
@@ -285,9 +302,7 @@ export function DownloadsButton({
           <div className="flex items-center gap-1">
             <Button
               type="button"
-              variant="secondary"
-              size="sm"
-              className="h-7 gap-1.5 px-2.5"
+              {...downloadMoreButtonStyle}
               onClick={() => {
                 close()
                 onDownloadMore()
@@ -366,7 +381,10 @@ function TranscriptionTaskRow({
   const songTitle = <Marquee className="text-base">{title}</Marquee>
 
   const row = (
-    <div className={downloadRowClass} style={{ minHeight: DOWNLOAD_ROW_HEIGHT }}>
+    <div
+      className={actions ? actionableDownloadRowClass : downloadRowClass}
+      style={{ minHeight: DOWNLOAD_ROW_HEIGHT }}
+    >
       <DownloadTrackCover actions={actions}>
         <Cover src={actions?.track.cover ?? null} kind="track" className="size-full rounded-sm" />
       </DownloadTrackCover>
@@ -441,6 +459,7 @@ function SystemDownloadRow({
   subtitle,
   icon: Icon,
   bytes,
+  action,
   onDismiss,
   onCancel,
   canceling = false,
@@ -449,6 +468,7 @@ function SystemDownloadRow({
   subtitle: string
   icon: LucideIcon
   bytes?: TransferBytes
+  action?: ReactNode
   onDismiss?: () => void
   onCancel?: () => void
   canceling?: boolean
@@ -477,12 +497,10 @@ function SystemDownloadRow({
           {...(onCancel !== undefined && { onCancel, canceling })}
         />
       ) : (
-        <>
-          <span role="img" aria-label="Downloaded" className={cn(downloadButtonSize, 'grid place-items-center')}>
-            <CheckIcon aria-hidden="true" className="size-4 text-primary" />
-          </span>
+        <div className="flex shrink-0 items-center gap-2">
+          {action}
           <DownloadDismissButton title={title} onDismiss={onDismiss} />
-        </>
+        </div>
       )}
     </div>
   )
@@ -506,7 +524,7 @@ function DownloadRow({
   })
   const title = <Marquee className={cn('text-base', trackTitleColor[status])}>{download.title}</Marquee>
   const row = (
-    <li className={downloadRowClass} {...rowProps}>
+    <li className={actions ? actionableDownloadRowClass : downloadRowClass} {...rowProps}>
       <DownloadTrackCover actions={actions}>
         <SourceCover source={download.cover} className="size-full rounded-sm" />
       </DownloadTrackCover>

@@ -40,17 +40,23 @@ export async function connectBackend() {
       const previous = queryClient.getQueryData(queryKey)
       const before = activeTools(previous)
       const after = activeTools(payload)
+      const updating = new Set(payload.updates.map(({ tool }) => tool))
       for (const tool of after) {
         if (!before.has(tool)) dismissToolDownload(tool)
       }
+      for (const { tool, install } of payload.updates) {
+        if (install !== null && !previous?.updates.some((update) => update.tool === tool && update.install !== null)) {
+          dismissToolDownload(tool)
+        }
+      }
 
       const completed = [...before].filter((tool) => !after.has(tool) && payload.versions[tool] !== null)
-      const extractorUpdated =
-        previous?.updating === true &&
-        !payload.updating &&
-        payload.versions.ytDlp !== null &&
-        previous.versions.ytDlp !== payload.versions.ytDlp
-      if (extractorUpdated && !completed.includes('ytDlp')) completed.push('ytDlp')
+      for (const { tool, previousVersion } of previous?.updates ?? []) {
+        const version = payload.versions[tool]
+        if (!updating.has(tool) && version !== null && version !== previousVersion && !completed.includes(tool)) {
+          completed.push(tool)
+        }
+      }
       if (completed.length > 0) {
         useCompletedToolDownloads.setState(
           (entries) => [...completed, ...entries.filter((tool) => !completed.includes(tool))],

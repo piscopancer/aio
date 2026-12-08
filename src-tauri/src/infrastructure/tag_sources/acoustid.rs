@@ -111,6 +111,8 @@ impl Recording {
       source: TagSource::AcoustId,
       title,
       artists: self.artists.into_iter().map(|artist| artist.name).collect(),
+      composers: Vec::new(),
+      lyricists: Vec::new(),
       album: group.and_then(|group| group.title.clone()),
       year: earliest.and_then(|release| release.date.as_ref()?.year),
       track_no: medium.and_then(|medium| medium.tracks.first()?.position),

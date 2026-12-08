@@ -17,7 +17,7 @@ use crate::domain::library::{FolderPath, LibraryFolders};
 use crate::domain::pins::{PinKind, Pins};
 use crate::domain::playback::{Crossfade, Listen, PlaybackContext, QueueSnapshot, RepeatMode, Volume};
 use crate::domain::playlist::{Playlist as PlaylistAggregate, PlaylistName};
-use crate::domain::tags::{ReleaseType, SongTags};
+use crate::domain::tags::{AlbumTags, AlbumTrackTags, ReleaseType, SongTags};
 
 pub trait FolderRepository: Send + Sync {
   fn load_folders(&self) -> AppResult<LibraryFolders>;
@@ -92,6 +92,17 @@ pub trait TrackIndex: Send + Sync {
   /// Re-indexes files already in the library after their tags were rewritten; their albums take the cover and year
   /// the files now carry, even over ones they had.
   fn retag_tracks(&self, tracks: &[ScannedTrack]) -> AppResult<()>;
+  fn album_edit_target(&self, source: AlbumId, tags: &AlbumTags<'_>) -> AppResult<Option<AlbumId>>;
+  /// Indexed files of the album and, for a merge, of its destination, including hidden folders.
+  fn album_edit_files(&self, source: AlbumId, target: Option<AlbumId>) -> AppResult<Vec<(TrackId, String)>>;
+  fn retag_album(
+    &self,
+    source: AlbumId,
+    target: Option<AlbumId>,
+    tags: &AlbumTags<'_>,
+    cover: &CoverChange,
+    files: &[AudioFile],
+  ) -> AppResult<()>;
   fn retag_genres(&self, tracks: &[(TrackId, Vec<String>)]) -> AppResult<()>;
 }
 
@@ -124,6 +135,22 @@ pub trait SongFiles: Send + Sync {
   fn write_song(&self, path: &Path, tags: &SongTags, cover: &CoverChange) -> AppResult<()>;
   /// Writes only what belongs to the album, leaving the song's own tags alone.
   fn write_album_art(&self, path: &Path, share: &AlbumShare) -> AppResult<()>;
+  /// Writes the edited song first, then its album's shared tags into the remaining paths, restoring files on failure.
+  fn write_song_and_album_art(
+    &self,
+    paths: &[String],
+    tags: &SongTags,
+    share: &AlbumShare,
+    index: &mut dyn FnMut(&[AudioFile]) -> AppResult<()>,
+  ) -> AppResult<()>;
+  /// Rewrites the album tags and commits their index updates together, restoring files on failure.
+  fn write_album_details(
+    &self,
+    paths: &[String],
+    tags: &AlbumTrackTags<'_>,
+    cover: &CoverChange,
+    index: &mut dyn FnMut(&[AudioFile]) -> AppResult<()>,
+  ) -> AppResult<()>;
   fn rename_genre(&self, path: &Path, name: &str, new_name: &str) -> AppResult<Vec<String>>;
   /// The lyrics the file holds in its tags, or else in a `.lrc` file beside it; blank text counts as none.
   fn lyrics(&self, path: &Path) -> AppResult<Option<String>>;
@@ -357,6 +384,8 @@ pub enum FetchProgress {
 pub trait MediaSource: Send + Sync {
   fn video(&self, url: &str) -> AppResult<VideoInfo>;
   fn youtube_playlist(&self, id: &str) -> AppResult<PlaylistPreview>;
+  fn youtube_playlist_count(&self, id: &str) -> AppResult<Option<u32>>;
+  fn search_youtube_playlists(&self, query: &str) -> AppResult<Vec<FoundPlaylist>>;
   fn spotify_playlist(&self, id: &str) -> AppResult<PlaylistPreview>;
   /// Songs on YouTube Music matching the query, best first.
   fn search_songs(&self, query: &str) -> AppResult<Vec<Candidate>>;
@@ -371,6 +400,8 @@ pub trait MediaSource: Send + Sync {
 /// A catalogue that finds songs to download by their name.
 pub trait SongFinder: Send + Sync {
   fn find_songs(&self, query: &str) -> AppResult<SongFinds>;
+  fn find_song_page(&self, query: &str, cursor: Option<SongSearchCursor>) -> AppResult<SongSearchPage>;
+  fn find_playlists(&self, query: &str) -> AppResult<Vec<FoundPlaylist>>;
 }
 
 /// The command line programs downloads run on.
@@ -384,8 +415,7 @@ pub trait DownloadTools: Send + Sync {
     cancelled: &AtomicBool,
     progress: &mut dyn FnMut(ToolInstall),
   ) -> AppResult<()>;
-  /// Brings the site extractor up to date; sites change often enough to break older versions.
-  fn update(&self) -> AppResult<()>;
+  fn update(&self, tool: Tool, progress: &mut dyn FnMut(ToolInstall)) -> AppResult<()>;
 }
 
 pub trait LyricsTranscriber: Send + Sync {
@@ -399,6 +429,7 @@ pub trait LyricsTranscriber: Send + Sync {
 }
 
 /// What a song is looked up by on a lyrics site.
+#[derive(PartialEq, Eq)]
 pub struct LyricsQuery<'a> {
   pub title: &'a str,
   pub artist: Option<&'a str>,
@@ -476,6 +507,7 @@ pub trait LyricsStore: Send + Sync {
   fn mark_lyrics_written(&self, track: TrackId) -> AppResult<()>;
   /// Drops what was found or checked for the song, so its lyrics are looked up afresh.
   fn forget_lyrics(&self, track: TrackId) -> AppResult<()>;
+  fn forget_missing_lyrics(&self, track: TrackId) -> AppResult<()>;
 }
 
 /// What a song is looked up by in the online music databases: the title and main artist it is known by now, its file

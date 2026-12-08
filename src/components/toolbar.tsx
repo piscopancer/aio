@@ -15,11 +15,11 @@ import { queries } from '@/lib/query'
 /** App bar that also serves as the window's title bar: the brand and history arrows, the search, then the settings; empty stretches drag the window. */
 export function Toolbar({
   onDownloadMore,
-  onOnlineSong,
+  onDownloadSearch,
   onSongLink,
 }: {
   onDownloadMore: () => void
-  onOnlineSong: (query: string, song: FoundSong) => void
+  onDownloadSearch: (query: string, song?: FoundSong) => void
   onSongLink: (link: string) => void
 }) {
   const { history } = useRouter()
@@ -38,26 +38,30 @@ export function Toolbar({
         )
           focused.blur()
       }}
-      className="flex h-toolbar shrink-0 items-center gap-2 title-bar pl-5"
+      className="grid h-toolbar shrink-0 grid-cols-[minmax(20rem,1fr)_minmax(0,var(--container-md))_minmax(20rem,1fr)]"
     >
-      <Brand />
-      <div className="ml-4 flex gap-2">
-        <ToolButton
-          icon={ChevronLeftIcon}
-          label="Back"
-          keys={BACK_KEYS}
-          disabled={!canGoBack}
-          onClick={() => history.back()}
-        />
-        <ToolButton icon={ChevronRightIcon} label="Forward" keys={FORWARD_KEYS} onClick={() => history.forward()} />
+      <div data-tauri-drag-region className="flex items-center gap-6 pl-5">
+        <Brand />
+        <div className="flex gap-2">
+          <ToolButton
+            icon={ChevronLeftIcon}
+            label="Back"
+            keys={BACK_KEYS}
+            disabled={!canGoBack}
+            onClick={() => history.back()}
+          />
+          <ToolButton icon={ChevronRightIcon} label="Forward" keys={FORWARD_KEYS} onClick={() => history.forward()} />
+        </div>
       </div>
-      <div data-tauri-drag-region className="flex flex-1 justify-center self-stretch px-4">
-        <Search onOnlineSong={onOnlineSong} onSongLink={onSongLink} />
+      <div data-tauri-drag-region className="flex min-w-0 justify-center">
+        <Search onDownloadSearch={onDownloadSearch} onSongLink={onSongLink} />
       </div>
-      <DownloadsButton onDownloadMore={onDownloadMore} />
-      <SettingsDialog>
-        <ToolButton icon={SettingsIcon} label="Settings" />
-      </SettingsDialog>
+      <div data-tauri-drag-region className="title-bar flex items-center justify-end gap-2">
+        <DownloadsButton onDownloadMore={onDownloadMore} />
+        <SettingsDialog>
+          <ToolButton icon={SettingsIcon} label="Settings" />
+        </SettingsDialog>
+      </div>
     </header>
   )
 }

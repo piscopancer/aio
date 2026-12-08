@@ -45,7 +45,7 @@ dependencies = [
 
 [[package]]
 name = "aio"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "arboard",
  "base64 0.22.1",
@@ -67,6 +67,7 @@ dependencies = [
  "rusty-chromaprint",
  "serde",
  "serde_json",
+ "sha2",
  "specta",
  "specta-typescript",
  "tauri",
@@ -80,6 +81,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
  "tauri-specta",
+ "tempfile",
  "thiserror 2.0.21",
  "ureq",
  "url",

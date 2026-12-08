@@ -9,17 +9,27 @@ export const songResultLayout = {
   text: 'flex min-h-11 min-w-0 flex-1 flex-col justify-center',
   title: 'text-base',
   subtitle: 'text-sm',
+  album: 'w-1/4 shrink-0 truncate text-sm',
   duration: 'shrink-0 pr-2 text-sm tabular-nums',
+  durationColumn: 'w-20 text-right',
 }
 
-export function SongResultSkeletons({ compact = false }: { compact?: boolean }) {
+export function SongResultSkeletons({
+  compact = false,
+  rows = 3,
+  label = 'Searching YouTube Music…',
+}: {
+  compact?: boolean
+  rows?: number
+  label?: string
+}) {
   return (
     <>
       <p role="status" className="sr-only">
-        Searching YouTube Music…
+        {label}
       </p>
       <div aria-hidden="true" className="contents">
-        {[0, 1, 2].map((row) => (
+        {Array.from({ length: rows }, (_, row) => (
           <div key={row} className={compact ? songResultLayout.compactRow : songResultLayout.dialogRow}>
             <div
               className={cn('skeleton-pulse shrink-0', compact ? songResultLayout.compactCover : songResultLayout.dialogCover)}
@@ -33,10 +43,13 @@ export function SongResultSkeletons({ compact = false }: { compact?: boolean }) 
               </div>
             </div>
             {!compact && (
-              <div className={songResultLayout.duration}>
-                <div className="skeleton-pulse h-[1em] w-[4ch] rounded-sm" />
+              <div className={songResultLayout.album}>
+                <div className="skeleton-pulse h-[1em] w-3/4 rounded-sm" />
               </div>
             )}
+            <div className={cn(songResultLayout.duration, !compact && songResultLayout.durationColumn)}>
+              <div className={cn('skeleton-pulse h-[1em] w-[4ch] rounded-sm', !compact && 'ml-auto')} />
+            </div>
             <div className={cn('skeleton-pulse shrink-0 rounded-full', songDownloadButtonSize)} />
           </div>
         ))}

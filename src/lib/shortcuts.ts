@@ -1,7 +1,7 @@
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { useRouter } from '@tanstack/react-router'
 import { useEffect } from 'react'
-import { SEARCH_INPUT_ID } from '@/components/search'
+import { isDownloadLink } from '@/components/service-icon'
 import {
   setCreatingPlaylist,
   toggleFullscreenLyrics,
@@ -12,7 +12,23 @@ import {
 } from '@/lib/layout'
 import { useLocatePlaying } from '@/lib/locate'
 import { currentItem, nextRepeat, player, usePlayer } from '@/lib/player'
+import { queries, queryClient } from '@/lib/query'
 import { editTrack } from '@/lib/track-editor'
+
+export const SEARCH_INPUT_ID = 'library-search'
+export const DOWNLOAD_MORE_KEYS = ['Ctrl', 'D'] as const
+
+export function isDownloadMoreShortcut(event: KeyboardEvent) {
+  return (
+    !event.defaultPrevented &&
+    !event.repeat &&
+    event.ctrlKey &&
+    !event.shiftKey &&
+    !event.altKey &&
+    !event.metaKey &&
+    event.code === `Key${DOWNLOAD_MORE_KEYS[1]}`
+  )
+}
 
 /** `MouseEvent.button` values of the side buttons most mice have. */
 const MouseButton = { back: 3, forward: 4 } as const
@@ -34,7 +50,7 @@ async function toggleFullscreen() {
 }
 
 /** Browser-like window shortcuts and no native context menu; zoom (Ctrl + wheel, Ctrl + plus, minus, 0) is the webview's own, see `zoomHotkeysEnabled`. */
-export function useAppShortcuts() {
+export function useAppShortcuts(openDownloadMore: () => void, openSongLink: (link: string) => void) {
   const { history } = useRouter()
   const locatePlaying = useLocatePlaying()
 
@@ -106,6 +122,19 @@ export function useAppShortcuts() {
         player.setMuted(!usePlayer.getState().muted)
         return
       }
+      if (isDownloadMoreShortcut(event)) {
+        event.preventDefault()
+        openDownloadMore()
+        return
+      }
+      if (ctrlOnly && !event.metaKey && event.code === 'KeyV' && !event.defaultPrevented && !editsText(event.target)) {
+        event.preventDefault()
+        void queryClient.fetchQuery(queries.clipboardText()).then((text) => {
+          const link = text?.trim() ?? ''
+          if (isDownloadLink(link)) openSongLink(link)
+        })
+        return
+      }
       // the webview would open a new window instead
       if (ctrlOnly && event.code === 'KeyN') {
         event.preventDefault()
@@ -168,5 +197,5 @@ export function useAppShortcuts() {
       window.removeEventListener('mouseup', onMouseUp)
       window.removeEventListener('contextmenu', onContextMenu)
     }
-  }, [history, locatePlaying])
+  }, [history, locatePlaying, openDownloadMore, openSongLink])
 }

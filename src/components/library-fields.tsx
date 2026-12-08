@@ -3,7 +3,7 @@ import { Disc3Icon, MicVocalIcon, PencilIcon, TagsIcon, XIcon } from 'lucide-rea
 import { type ComponentProps, useRef, useState } from 'react'
 import type { Album } from '@/bindings'
 import { ChipLabel } from '@/components/chip-label'
-import { Cover } from '@/components/cover'
+import { AlbumCover, Cover } from '@/components/cover'
 import { Combobox } from '@/components/ui/combobox'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from '@/components/ui/context-menu'
 import type { FieldLabelProps } from '@/components/ui/field-label'
@@ -292,7 +292,7 @@ export function AlbumField({
     key: item.id,
     label: item.title,
     subtitle: [credit(item.artists), item.year].filter((part) => part !== null && part !== '').join(' • '),
-    art: <Cover src={item.cover} kind="album" className="rounded-sm" />,
+    art: <AlbumCover src={item.cover} albumId={item.id} />,
     album: item,
   }))
   return (
@@ -308,7 +308,7 @@ export function AlbumField({
         onValueChange(option.album.title)
         onPick(option.album)
       }}
-      art={value.trim() === '' ? undefined : <Cover src={target?.cover ?? null} kind="album" className="rounded-sm" />}
+      art={value.trim() === '' ? undefined : <AlbumCover src={target?.cover ?? null} albumId={target?.id ?? null} />}
       className={className}
     />
   )

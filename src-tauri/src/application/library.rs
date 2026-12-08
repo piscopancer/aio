@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use super::error::{AppError, AppResult};
 use super::ports::{AudioFiles, FolderRepository, Notifier, TrackIndex};
@@ -22,6 +22,7 @@ pub struct LibraryService {
   system: Option<FolderPath>,
   scanning: AtomicBool,
   rescan: AtomicBool,
+  scanning_files: Mutex<()>,
 }
 
 impl LibraryService {
@@ -46,6 +47,7 @@ impl LibraryService {
       system,
       scanning: AtomicBool::new(false),
       rescan: AtomicBool::new(false),
+      scanning_files: Mutex::new(()),
     }
   }
 
@@ -154,9 +156,9 @@ impl LibraryService {
     Ok(id)
   }
 
-  /// Updates the library after a file was removed from disk.
-  pub fn mark_file_missing(&self, path: String) -> AppResult<()> {
-    self.index.drop_files(&[path])?;
+  /// Updates the library after files were removed from disk.
+  pub fn mark_files_missing(&self, paths: &[String]) -> AppResult<()> {
+    self.index.drop_files(paths)?;
     self.notifier.library_changed();
     Ok(())
   }
@@ -170,12 +172,18 @@ impl LibraryService {
     }
     let mut result = Ok(());
     while self.rescan.swap(false, Ordering::AcqRel) {
-      result = self.scan_once();
+      result = self.while_not_scanning(|| self.scan_once());
       // even a failed scan may have committed some batches
       self.notifier.library_changed();
     }
     self.scanning.store(false, Ordering::Release);
     result
+  }
+
+  /// Keeps a metadata edit and its index commit together with respect to scans.
+  pub fn while_not_scanning<T>(&self, work: impl FnOnce() -> T) -> T {
+    let _files = self.scanning_files.lock().unwrap_or_else(PoisonError::into_inner);
+    work()
   }
 
   fn scan_once(&self) -> AppResult<()> {

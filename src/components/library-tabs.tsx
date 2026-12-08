@@ -3,7 +3,7 @@ import { Link, useMatchRoute } from '@tanstack/react-router'
 import { Disc3Icon, FolderOpenIcon, HouseIcon, MicVocalIcon, Music2Icon } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { PlaybackContext } from '@/bindings'
-import { ActiveTabPill, tabPillClass, tabPillListClass } from '@/components/ui/tab-pills'
+import { ActiveTabPill, CountPill, tabPillClass, tabPillListClass } from '@/components/ui/tab-pills'
 import { usePlayer } from '@/lib/player'
 import { queries } from '@/lib/query'
 import { cn } from '@/lib/utils'
@@ -93,14 +93,4 @@ function TabLabel({
 /** Chips that belong together, on one shared track. */
 function TabGroup({ children }: { children: ReactNode }) {
   return <div className={tabPillListClass}>{children}</div>
-}
-
-/** How many items a library section holds, as a small muted pill; hidden until loaded. */
-function CountPill({ count }: { count: number | undefined }) {
-  if (count === undefined) return null
-  return (
-    <span className="rounded-full bg-current/10 px-1.5 text-xs font-medium tabular-nums opacity-70">
-      {count.toLocaleString()}
-    </span>
-  )
 }

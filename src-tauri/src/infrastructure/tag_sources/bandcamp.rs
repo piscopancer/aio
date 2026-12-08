@@ -124,6 +124,8 @@ impl Found {
     TagMatch {
       source: TagSource::Bandcamp,
       artists: self.band_name.into_iter().collect(),
+      composers: Vec::new(),
+      lyricists: Vec::new(),
       album: self.album_name,
       // the date is written day first, as `14 Apr 2022 23:05:04 GMT`
       year: details

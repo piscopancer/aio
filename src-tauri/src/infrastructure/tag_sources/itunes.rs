@@ -41,6 +41,8 @@ impl Song {
       source,
       title: self.track_name?,
       artists: self.artist_name.as_deref().map(split_credit).unwrap_or_default(),
+      composers: Vec::new(),
+      lyricists: Vec::new(),
       album: self.collection_name,
       year: self.release_date.as_deref().and_then(year_of),
       track_no: self.track_number,

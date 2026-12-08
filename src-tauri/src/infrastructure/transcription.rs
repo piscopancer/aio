@@ -43,17 +43,20 @@ fn transcribe(
   mut report: impl FnMut(TranscriptionStage),
 ) -> AppResult<String> {
   let work = Workspace::new(&tools.qwen_dir())?;
-  run(
-    command(&tools.ffmpeg())
-      .current_dir(&work.0)
-      .args(["-nostdin", "-v", "error", "-protocol_whitelist", "file", "-i"])
-      .arg(path)
-      .args(["-map", "0:a:0", "-ac", "1", "-ar"])
-      .arg(SAMPLE_RATE.to_string())
-      .args(["-c:a", "pcm_s16le", "audio.wav"]),
-    cancelled,
-    |_| {},
-  )?;
+  {
+    let _ffmpeg = tools.use_ffmpeg();
+    run(
+      command(&tools.ffmpeg())
+        .current_dir(&work.0)
+        .args(["-nostdin", "-v", "error", "-protocol_whitelist", "file", "-i"])
+        .arg(path)
+        .args(["-map", "0:a:0", "-ac", "1", "-ar"])
+        .arg(SAMPLE_RATE.to_string())
+        .args(["-c:a", "pcm_s16le", "audio.wav"]),
+      cancelled,
+      |_| {},
+    )?;
+  }
 
   report(TranscriptionStage::Recognizing { percent: 0 });
   let executable = std::env::current_exe().map_err(fetch_error)?;

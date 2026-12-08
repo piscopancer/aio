@@ -24,6 +24,8 @@ pub struct LyricsService {
   store: Arc<dyn LyricsStore>,
   queries: Arc<dyn LibraryQueries>,
   player: Arc<PlayerHandle>,
+  /// Serializes storing a lookup result with invalidation after a tag edit.
+  lookup_cache: Mutex<()>,
   /// Held while finds are written into files, so two passes never rewrite the same file at once.
   writing: Mutex<()>,
 }
@@ -42,12 +44,14 @@ impl LyricsService {
       store,
       queries,
       player,
+      lookup_cache: Mutex::new(()),
       writing: Mutex::new(()),
     }
   }
 
   pub fn lyrics(self: &Arc<Self>, id: TrackId) -> AppResult<LyricsView> {
     let track = self.track(id)?;
+    let lookup = query(&track);
     // the song asked about is usually the one starting to play, so the one before it can now be written
     self.write_unwritten_later();
     let record = self
@@ -83,20 +87,42 @@ impl LyricsService {
       _ => {}
     }
 
-    let found = self.finder.find(&query(&track))?;
+    let found = self.finder.find(&lookup)?;
     let length_ms = found.as_ref().map_or(track.duration_ms, |found| found.length_ms);
     let find = found.map_or(LyricsFind::Missing, |found| found.find);
-    let record = LyricsRecord {
-      state: find.clone().into(),
-      length_ms,
-      checked_at: now(),
-    };
-    self.store.save_lyrics_record(id, &record)?;
+    // Tags can change while the provider is responding. Keep that old response out of the cache.
+    let _cache = self.lookup_cache.lock().unwrap_or_else(PoisonError::into_inner);
+    if query(&self.track(id)?) == lookup {
+      self.store.save_lyrics_record(
+        id,
+        &LyricsRecord {
+          state: find.clone().into(),
+          length_ms,
+          checked_at: now(),
+        },
+      )?;
+    }
     Ok(match find {
       LyricsFind::Text { text, origin } => view(&text, origin),
       LyricsFind::Instrumental => LyricsView::Instrumental,
       LyricsFind::Missing => LyricsView::Missing,
     })
+  }
+
+  pub fn forget_edited_lyrics(&self, id: TrackId) -> AppResult<()> {
+    let _cache = self.lookup_cache.lock().unwrap_or_else(PoisonError::into_inner);
+    self.store.forget_lyrics(id)
+  }
+
+  pub fn refresh_missing_after_tag_edit(&self, before: &[Track], after: &[Track]) -> AppResult<()> {
+    let before: HashMap<_, _> = before.iter().map(|track| (track.id, query(track))).collect();
+    let _cache = self.lookup_cache.lock().unwrap_or_else(PoisonError::into_inner);
+    for track in after {
+      if before.get(&track.id).is_some_and(|old| *old != query(track)) {
+        self.store.forget_missing_lyrics(track.id)?;
+      }
+    }
+    Ok(())
   }
 
   /// Lyrics available in the library, including finds still waiting to be written to a song file.

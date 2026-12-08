@@ -19,9 +19,11 @@ use super::files::{main_tag, set_song_tags};
 use super::tools::{ToolKit, command, fetch_error, kill_tree, last_error};
 use crate::application::error::{AppError, AppResult};
 use crate::application::ports::{FetchJob, FetchProgress, MediaSource, SpotifyTrack, VideoInfo};
-use crate::application::views::{CoverSource, PlaylistPreview, PlaylistSong};
+use crate::application::views::{CoverSource, FoundPlaylist, PlaylistPreview, PlaylistSong};
 use crate::domain::artists::Artists;
-use crate::domain::download::{AudioQuality, Candidate, DownloadError, SongLink, VideoFacts, guess_tags, year_of};
+use crate::domain::download::{
+  AudioQuality, Candidate, DownloadError, PlaylistLink, SongLink, VideoFacts, guess_tags, year_of,
+};
 use crate::domain::tags::SongTags;
 
 /// How many search results are compared by length when matching a Spotify track.
@@ -50,7 +52,7 @@ impl YtDlpMedia {
     let mut command = command(&self.tools.yt_dlp());
     command
       .arg("--ffmpeg-location")
-      .arg(self.tools.dir())
+      .arg(self.tools.ffmpeg_dir())
       .arg("--js-runtimes")
       .arg(format!("deno:{}", self.tools.deno().display()))
       .args(["--no-warnings", "--no-playlist", "--encoding", "utf-8"]);
@@ -59,6 +61,7 @@ impl YtDlpMedia {
 
   /// What yt-dlp prints for `args`, or the error it ends with.
   fn output(&self, args: &[&str]) -> AppResult<Vec<u8>> {
+    let _tools = self.tools.use_media_tools();
     let output = self.yt_dlp().args(args).output().map_err(fetch_error)?;
     if !output.status.success() {
       return Err(AppError::Fetch(last_error(&output.stderr)));
@@ -119,6 +122,44 @@ impl YtDlpMedia {
 }
 
 impl MediaSource for YtDlpMedia {
+  fn search_youtube_playlists(&self, query: &str) -> AppResult<Vec<FoundPlaylist>> {
+    let encoded: String = url::form_urlencoded::byte_serialize(query.as_bytes()).collect();
+    let url = format!("https://www.youtube.com/results?search_query={encoded}&sp=EgIQAw%253D%253D");
+    let results = self.json(&[
+      "--yes-playlist",
+      "--flat-playlist",
+      "--playlist-items",
+      "1:12",
+      "--dump-single-json",
+      "--skip-download",
+      &url,
+    ])?;
+    Ok(results["entries"]
+      .as_array()
+      .into_iter()
+      .flatten()
+      .filter_map(|entry| {
+        let PlaylistLink::YouTube(id) = PlaylistLink::parse(entry["url"].as_str()?).ok()? else {
+          return None;
+        };
+        if id.starts_with("RD") {
+          return None;
+        }
+        Some(FoundPlaylist {
+          url: format!("https://www.youtube.com/playlist?list={id}"),
+          title: entry["title"].as_str()?.to_owned(),
+          author: entry["channel"].as_str().or_else(|| entry["uploader"].as_str()).map(str::to_owned),
+          track_count: playlist_track_count(entry),
+          cover_url: entry["thumbnails"]
+            .as_array()
+            .and_then(|images| images.last())
+            .and_then(|image| image["url"].as_str())
+            .map(str::to_owned),
+        })
+      })
+      .collect())
+  }
+
   fn youtube_playlist(&self, id: &str) -> AppResult<PlaylistPreview> {
     let url = format!("https://www.youtube.com/playlist?list={id}");
     let playlist = self.json(&[
@@ -129,6 +170,20 @@ impl MediaSource for YtDlpMedia {
       &url,
     ])?;
     playlist_preview(&playlist, "entries", youtube_playlist_song, None)
+  }
+
+  fn youtube_playlist_count(&self, id: &str) -> AppResult<Option<u32>> {
+    let url = format!("https://www.youtube.com/playlist?list={id}");
+    let playlist = self.json(&[
+      "--yes-playlist",
+      "--flat-playlist",
+      "--playlist-items",
+      "1",
+      "--dump-single-json",
+      "--skip-download",
+      &url,
+    ])?;
+    Ok(playlist_track_count(&playlist))
   }
 
   fn spotify_playlist(&self, id: &str) -> AppResult<PlaylistPreview> {
@@ -270,6 +325,7 @@ impl MediaSource for YtDlpMedia {
     let template = format!(
       "download:{PROGRESS_MARK} %(progress.downloaded_bytes)s %(progress.total_bytes,progress.total_bytes_estimate)s"
     );
+    let _tools = self.tools.use_media_tools();
     let mut command = self.yt_dlp();
     command.args([
       "--newline",
@@ -373,6 +429,10 @@ impl MediaSource for YtDlpMedia {
   }
 }
 
+fn playlist_track_count(playlist: &Value) -> Option<u32> {
+  u32::try_from(playlist["playlist_count"].as_u64()?).ok()
+}
+
 fn playlist_preview(
   data: &Value,
   list_key: &str,
@@ -419,17 +479,22 @@ fn youtube_playlist_song(entry: &Value) -> Option<PlaylistSong> {
     channel: entry["channel"]
       .as_str()
       .or_else(|| entry["uploader"].as_str())
-      .unwrap_or("Unknown artist")
+      .unwrap_or_default()
       .to_owned(),
     ..VideoFacts::default()
   };
   let (title, credits, album) = guess_tags(&facts);
-  let artists = Artists::parse(&credits).ok()?.names().to_vec();
+  let artists = Artists::parse(&credits).map(|artists| artists.names().to_vec()).unwrap_or_default();
   Some(PlaylistSong {
     url,
     title,
     artists,
     album,
+    duration_ms: entry
+      .get("duration")
+      .filter(|duration| duration.is_number())
+      .map(|duration| seconds_to_ms(Some(duration))),
+    cover_url: Some(format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg")),
   })
 }
 
@@ -437,12 +502,16 @@ fn spotify_playlist_song(entry: &Value) -> Option<PlaylistSong> {
   let uri = entry["uri"].as_str()?.strip_prefix("spotify:track:")?;
   let url = SongLink::parse(&format!("spotify:track:{uri}")).ok()?.url();
   let title = entry["title"].as_str()?.trim();
-  let artists = Artists::parse(entry["subtitle"].as_str()?).ok()?.names().to_vec();
+  let artists = Artists::parse(entry["subtitle"].as_str().unwrap_or_default())
+    .map(|artists| artists.names().to_vec())
+    .unwrap_or_default();
   (!title.is_empty()).then(|| PlaylistSong {
     url,
     title: title.to_owned(),
     artists,
     album: None,
+    duration_ms: None,
+    cover_url: None,
   })
 }
 

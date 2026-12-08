@@ -1,33 +1,35 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
 import {
-  CalendarDaysIcon,
   CircleAlertIcon,
-  Disc3Icon,
   DiscIcon,
   GlobeIcon,
   HashIcon,
   InfoIcon,
   LoaderCircleIcon,
-  LockIcon,
   MessageSquareTextIcon,
   ScrollTextIcon,
   PenLineIcon,
   PianoIcon,
-  ShapesIcon,
   TypeIcon,
-  UsersIcon,
 } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 import {
+  type Album,
   type CoverChange,
-  type ReleaseType,
   TRACK_NUMBER_MAX,
   type TagMatch,
   type Track,
   type TrackTags,
 } from '@/bindings'
-import { Cover } from '@/components/cover'
-import { CoverPicker } from '@/components/cover-picker'
+import {
+  ALBUM_TITLE_HINT,
+  AlbumArtistsField,
+  AlbumEditCoverPicker,
+  AlbumEditSection,
+  AlbumYearField,
+  ReleaseTypeField,
+  albumYearValid,
+} from '@/components/album-edit-section'
 import { LrcField } from '@/components/lrc-field'
 import { CoverVariants, FoundPanel, Variants, variantsOf } from '@/components/found-tags'
 import {
@@ -40,21 +42,19 @@ import {
   ownedBy,
   sameNames,
 } from '@/components/library-fields'
-import { Fact, SongCard, YEAR_PATTERN, digitsOf } from '@/components/song-card'
+import { SongCard, digitsOf } from '@/components/song-card'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
   DialogBody,
-  DialogClose,
   DialogContent,
   DialogFooter,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { FieldLabel } from '@/components/ui/field-label'
 import { TextAreaField } from '@/components/ui/text-area-field'
 import { TextField } from '@/components/ui/text-field'
-import { RELEASE_TYPE_LABELS, formatClock, plural } from '@/lib/format'
+import { plural } from '@/lib/format'
 import { mutations, queries } from '@/lib/query'
 import { closeTrackEditor, useTrackEditor } from '@/lib/track-editor'
 import { cn } from '@/lib/utils'
@@ -128,6 +128,7 @@ function TagsForm({ track, tags }: { track: Track; tags: TrackTags }) {
     tags.albumArtists.length > 0 ? tags.albumArtists : tags.artists.slice(0, 1),
   )
   const [album, setAlbum] = useState(tags.album ?? '')
+  const [keepSourceAlbum, setKeepSourceAlbum] = useState(false)
   const [year, setYear] = useState(tags.year?.toString() ?? '')
   const [releaseType, setReleaseType] = useState(tags.releaseType)
   const [trackNo, setTrackNo] = useState(tags.trackNo?.toString() ?? '')
@@ -153,6 +154,8 @@ function TagsForm({ track, tags }: { track: Track; tags: TrackTags }) {
   const apply = (match: TagMatch) => {
     setTitle(match.title)
     if (match.artists.length > 0) setArtists(match.artists)
+    if (match.composers.length > 0) setComposers(match.composers)
+    if (match.lyricists.length > 0) setLyricists(match.lyricists)
     if (match.album !== null) setAlbum(match.album)
     if (match.year !== null) setYear(match.year.toString())
     if (match.trackNo !== null) setTrackNo(match.trackNo.toString())
@@ -172,19 +175,41 @@ function TagsForm({ track, tags }: { track: Track; tags: TrackTags }) {
       '',
     )
 
-  const { main, ownOwners, owners, rehomed, joined, own } = useAlbumPlacement(track, tags, album, artists, albumArtists)
+  const { main, ownOwners, owners, rehomed, joined, own } = useAlbumPlacement(
+    track,
+    tags,
+    album,
+    artists,
+    albumArtists,
+    keepSourceAlbum,
+  )
+  const albumYear = (joined === null ? tags.year : joined.year)?.toString() ?? ''
+  const albumType = joined === null ? tags.releaseType : joined.releaseType
+  const [previousJoined, setPreviousJoined] = useState<Album | null>(null)
+  // Start with the destination's details when it changes. Leaving it for a new album keeps the draft.
+  if (joined?.id !== previousJoined?.id) {
+    setPreviousJoined(joined)
+    if (joined !== null || own !== null) {
+      setYear(albumYear)
+      setReleaseType(albumType)
+      setCover({ kind: 'keep' })
+    } else if (previousJoined !== null && cover.kind === 'keep') {
+      setCover(previousJoined.cover === null ? { kind: 'remove' } : { kind: 'set', path: previousJoined.cover })
+    }
+  }
+  const destination = joined ?? own
   // what of the album this edit changes, which goes to its other songs as well
   const shared = [
     rehomed && 'album artists',
     cover.kind !== 'keep' && 'cover',
-    year !== (tags.year?.toString() ?? '') && 'year',
-    releaseType !== tags.releaseType && 'release type',
+    year !== albumYear && 'year',
+    releaseType !== albumType && 'release type',
   ].filter((part) => part !== false)
-  const others = own === null ? 0 : own.trackCount - 1
+  const others = joined?.trackCount ?? (own === null ? 0 : own.trackCount - 1)
 
-  const yearValid = year === '' || YEAR_PATTERN.test(year)
+  const yearValid = albumYearValid(year)
   const blocked = !yearValid || !numberValid(trackNo) || !numberValid(discNo)
-  const coverNow = joined === null ? shownCover(cover, track.cover) : joined.cover
+  const coverNow = shownCover(cover, joined === null ? track.cover : joined.cover)
 
   return (
     <form
@@ -199,8 +224,9 @@ function TagsForm({ track, tags }: { track: Track; tags: TrackTags }) {
               artists,
               albumArtists: [...ownOwners],
               album: album.trim() === '' ? null : album,
-              year: joined === null ? numberOrNull(year) : joined.year,
-              releaseType: joined === null ? releaseType : joined.releaseType,
+              keepSourceAlbum,
+              year: numberOrNull(year),
+              releaseType,
               trackNo: numberOrNull(trackNo),
               discNo: numberOrNull(discNo),
               genres,
@@ -208,7 +234,7 @@ function TagsForm({ track, tags }: { track: Track; tags: TrackTags }) {
               lyricists,
               comment: comment.trim() === '' ? null : comment,
               lyrics: lyrics.trim() === '' ? null : lyrics,
-              cover: joined === null ? cover : { kind: 'keep' },
+              cover,
             },
           },
           { onSuccess: closeTrackEditor },
@@ -217,15 +243,7 @@ function TagsForm({ track, tags }: { track: Track; tags: TrackTags }) {
     >
       <div ref={setPopoverBoundary} className="flex min-h-0 flex-1">
         <DialogBody className="min-w-0 flex-1">
-          <SongCard
-            facts={
-              <>
-                <Fact label="Format">{tags.format}</Fact>
-                {tags.bitrateKbps !== null && <Fact label="Bitrate">{tags.bitrateKbps} kbps</Fact>}
-                <Fact label="Length">{formatClock(tags.durationMs)}</Fact>
-              </>
-            }
-          >
+          <SongCard>
             {/* the song and its album side by side while the card is wide enough for both, one above the other once it is not */}
             <div className="@container min-w-0 flex-1">
               <div className="flex flex-col gap-4 @min-[52rem]:flex-row @min-[52rem]:items-start">
@@ -261,20 +279,30 @@ function TagsForm({ track, tags }: { track: Track; tags: TrackTags }) {
                     <GenresField hint={HINTS.genres} value={genres} onValueChange={setGenres} />
                   </Field>
                   <div className="col-span-2 grid grid-cols-2 gap-3">
-                    <ArtistsField
-                      label="Composers"
-                      icon={PianoIcon}
-                      hint={HINTS.composers}
-                      value={composers}
-                      onValueChange={setComposers}
-                    />
-                    <ArtistsField
-                      label="Lyricists"
-                      icon={PenLineIcon}
-                      hint={HINTS.lyricists}
-                      value={lyricists}
-                      onValueChange={setLyricists}
-                    />
+                    <Field
+                      variants={foundNames((match) => match.composers, composers)}
+                      onPick={addTo(composers, setComposers)}
+                    >
+                      <ArtistsField
+                        label="Composers"
+                        icon={PianoIcon}
+                        hint={HINTS.composers}
+                        value={composers}
+                        onValueChange={setComposers}
+                      />
+                    </Field>
+                    <Field
+                      variants={foundNames((match) => match.lyricists, lyricists)}
+                      onPick={addTo(lyricists, setLyricists)}
+                    >
+                      <ArtistsField
+                        label="Lyricists"
+                        icon={PenLineIcon}
+                        hint={HINTS.lyricists}
+                        value={lyricists}
+                        onValueChange={setLyricists}
+                      />
+                    </Field>
                   </div>
                   <LrcField
                     trackId={track.id}
@@ -297,80 +325,54 @@ function TagsForm({ track, tags }: { track: Track; tags: TrackTags }) {
                   />
                 </div>
                 <div className="flex min-w-0 flex-1 flex-col gap-4">
-                  <section aria-labelledby="album-card" className="flex flex-col gap-3 rounded-lg border p-3">
-                    <h3 id="album-card" className="flex items-center gap-1.5 text-sm font-semibold">
-                      <Disc3Icon className="size-4 text-muted-foreground" />
-                      Album
-                    </h3>
-                    <div className="flex gap-4">
-                      {joined === null ? (
-                        <div className="flex w-36 shrink-0 flex-col gap-2">
-                          <CoverPicker
-                            removable={coverNow !== null}
-                            onPick={setFoundCover}
-                            onRemove={() => setCover({ kind: 'remove' })}
-                            className="size-36"
-                          >
-                            <Cover src={coverNow} kind="album" className="size-full shadow-lg" />
-                          </CoverPicker>
-                          <CoverVariants matches={matches} onPick={setFoundCover} />
-                        </div>
-                      ) : (
-                        <div className="relative size-36 shrink-0">
-                          <Cover src={coverNow} kind="album" className="size-full shadow-lg" />
-                          <LockIcon className="absolute right-2 bottom-2 size-5 rounded-full bg-black/70 p-1" />
-                        </div>
-                      )}
-                      <div className="grid min-w-0 flex-1 grid-cols-[4.5rem_1fr] content-start gap-3">
-                        <Field className="col-span-2" variants={found((match) => match.album, album)} onPick={setAlbum}>
-                          <AlbumField
-                            label="Title"
-                            icon={TypeIcon}
-                            hint={HINTS.albumTitle}
-                            placeholder={tags.album ?? undefined}
-                            value={album}
-                            onValueChange={setAlbum}
-                            owners={owners}
-                            onPick={(picked) => {
-                              const names = picked.artists.map((artist) => artist.name)
-                              setAlbumArtists(names)
-                              // a song filed under its main artist follows the picked album's one artist as its lead
-                              if (ownOwners.length === 0 && names.length <= 1)
-                                setArtists(leading(names[0] ?? null, artists))
-                            }}
-                          />
-                        </Field>
-                        <ArtistsField
-                          icon={UsersIcon}
-                          hint={HINTS.albumArtists}
-                          placeholder={main ?? undefined}
-                          value={albumArtists}
-                          onValueChange={setAlbumArtists}
-                          className="col-span-2"
+                  <AlbumEditSection
+                    artwork={
+                      <div className="flex w-36 shrink-0 flex-col gap-2">
+                        <AlbumEditCoverPicker
+                          key={destination?.id}
+                          src={coverNow}
+                          albumId={destination?.id ?? null}
+                          onPick={setFoundCover}
+                          onRemove={() => setCover({ kind: 'remove' })}
                         />
-                        <Field variants={joined === null ? found((match) => match.year, year) : []} onPick={setYear}>
-                          <TextField
-                            label="Year"
-                            icon={CalendarDaysIcon}
-                            hint={HINTS.year}
-                            placeholder={tags.year?.toString()}
-                            inputMode="numeric"
-                            maxLength={4}
-                            value={joined === null ? year : (joined.year?.toString() ?? '')}
-                            disabled={joined !== null}
-                            aria-invalid={!yearValid}
-                            onChange={(e) => setYear(digitsOf(e.target.value))}
-                            className="[&_input]:tabular-nums"
-                          />
-                        </Field>
-                        <ReleaseTypeField
-                          value={joined === null ? releaseType : joined.releaseType}
-                          onValueChange={setReleaseType}
-                          disabled={joined !== null}
-                        />
+                        <CoverVariants matches={matches} onPick={setFoundCover} />
                       </div>
-                    </div>
-                  </section>
+                    }
+                  >
+                    <Field className="col-span-2" variants={found((match) => match.album, album)} onPick={setAlbum}>
+                      <AlbumField
+                        label="Title"
+                        icon={TypeIcon}
+                        hint={ALBUM_TITLE_HINT}
+                        placeholder={tags.album ?? undefined}
+                        value={album}
+                        onValueChange={setAlbum}
+                        owners={owners}
+                        onPick={(picked) => {
+                          setKeepSourceAlbum(true)
+                          const names = picked.artists.map((artist) => artist.name)
+                          setAlbumArtists(names)
+                          // a song filed under its main artist follows the picked album's one artist as its lead
+                          if (ownOwners.length === 0 && names.length <= 1)
+                            setArtists(leading(names[0] ?? null, artists))
+                        }}
+                      />
+                    </Field>
+                    <AlbumArtistsField
+                      placeholder={main ?? undefined}
+                      value={albumArtists}
+                      onValueChange={setAlbumArtists}
+                    />
+                    <Field variants={found((match) => match.year, year)} onPick={setYear}>
+                      <AlbumYearField
+                        placeholder={albumYear}
+                        value={year}
+                        valid={yearValid}
+                        onValueChange={setYear}
+                      />
+                    </Field>
+                    <ReleaseTypeField value={releaseType} onValueChange={setReleaseType} />
+                  </AlbumEditSection>
                   <div className="grid grid-cols-2 gap-3">
                     <Field variants={found((match) => match.discNo, discNo)} onPick={setDiscNo}>
                       <TextField
@@ -405,21 +407,9 @@ function TagsForm({ track, tags }: { track: Track; tags: TrackTags }) {
               </div>
             </div>
           </SongCard>
-          <Button
-            type="button"
-            variant="secondary"
-            disabled={search.isPending}
-            onClick={() => {
-              setShowFound(true)
-              search.mutate({ id: track.id, query: { title, artists } })
-            }}
-          >
-            {search.isPending ? <LoaderCircleIcon className="animate-spin" /> : <GlobeIcon />}
-            {search.data === undefined ? 'Find online' : 'Search again'}
-          </Button>
-          {own !== null && others > 0 && shared.length > 0 && (
+          {destination !== null && others > 0 && shared.length > 0 && (
             <Note icon={<InfoIcon />}>
-              The new {CHANGES.format(shared)} also go to the other {plural(others, 'song')} of {own.title}
+              The new {CHANGES.format(shared)} also go to the other {plural(others, 'song')} of {destination.title}
             </Note>
           )}
         </DialogBody>
@@ -434,11 +424,18 @@ function TagsForm({ track, tags }: { track: Track; tags: TrackTags }) {
         )}
       </div>
       <DialogFooter>
-        <DialogClose asChild>
-          <Button type="button" variant="ghost">
-            Cancel
-          </Button>
-        </DialogClose>
+        <Button
+          type="button"
+          variant="secondary"
+          disabled={search.isPending}
+          onClick={() => {
+            setShowFound(true)
+            search.mutate({ id: track.id, query: { title, artists } })
+          }}
+        >
+          {search.isPending ? <LoaderCircleIcon className="animate-spin" /> : <GlobeIcon />}
+          {search.data === undefined ? 'Find online' : 'Search again'}
+        </Button>
         <Button type="submit" variant="light" disabled={blocked || save.isPending}>
           {save.isPending && <LoaderCircleIcon className="animate-spin" />}
           Save
@@ -455,6 +452,7 @@ function useAlbumPlacement(
   album: string,
   artists: readonly string[],
   albumArtists: readonly string[],
+  keepSourceAlbum: boolean,
 ) {
   const { data: albums = [] } = useQuery(queries.albums())
   const main = artists[0] ?? null
@@ -464,6 +462,7 @@ function useAlbumPlacement(
   const current = albums.find((item) => item.id === track.albumId)
   // new album artists under the same title hand the whole album over, as the backend does, instead of moving the song alone
   const rehomed =
+    !keepSourceAlbum &&
     !sameNames(ownOwners, ownAlbumArtists(tags.albumArtists, tags.artists[0] ?? null)) &&
     current !== undefined &&
     current.title === album.trim() &&
@@ -492,50 +491,7 @@ const HINTS = {
     'The words of the song, plain or timed as LRC, kept in the lyrics tag (`USLT`). Left empty, the lyrics are looked up online again.',
   disc: 'Which disc of a release with several discs the song is on, kept in the disc tag (`TPOS`).',
   track: 'The place of the song on its disc, kept in the track tag (`TRCK`). The album page orders its songs by it.',
-  albumTitle:
-    'The name of the album, kept in the album tag (`TALB`). Songs with the same album title and album artists make up one album.',
-  albumArtists:
-    'Whose album this is, kept in the album artist tag (`TPE2`). Players group albums by it, so every song of the album carries the same artists.',
-  year: 'When the album came out, kept in the date tag (`TDRC`). Every song of the album carries the same year.',
-  releaseType:
-    'Whether the release is an album, a single or an EP, kept in the `MusicBrainz Album Type` tag. The artist page puts singles and EPs in their own section.',
 } as const
-
-/** The release types the field offers, in this order. */
-const RELEASE_TYPES = Object.keys(RELEASE_TYPE_LABELS) as ReleaseType[] // keys of a literal record keyed by the union
-
-/** What kind of release the song's album is, as a row of toggles; pressing the chosen one again leaves the type unsaid. */
-function ReleaseTypeField({
-  value,
-  onValueChange,
-  disabled,
-}: {
-  value: ReleaseType | null
-  onValueChange: (value: ReleaseType | null) => void
-  disabled: boolean
-}) {
-  return (
-    <div role="group" aria-labelledby="release-type" className="flex min-w-0 flex-col gap-1.5">
-      <FieldLabel id="release-type" icon={ShapesIcon} hint={HINTS.releaseType}>
-        Type
-      </FieldLabel>
-      <div className="flex h-10 gap-1 rounded-md bg-secondary p-1">
-        {RELEASE_TYPES.map((type) => (
-          <button
-            key={type}
-            type="button"
-            aria-pressed={value === type}
-            disabled={disabled}
-            onClick={() => onValueChange(value === type ? null : type)}
-            className="flex-1 cursor-pointer rounded text-xs font-semibold text-muted-foreground transition-colors hover:text-foreground disabled:pointer-events-none disabled:opacity-50 aria-pressed:bg-foreground/15 aria-pressed:text-foreground"
-          >
-            {RELEASE_TYPE_LABELS[type]}
-          </button>
-        ))}
-      </div>
-    </div>
-  )
-}
 
 /** A field of the form with the values the online search found for it under it. */
 function Field({

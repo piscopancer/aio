@@ -11,6 +11,7 @@ const serviceHosts = {
 } as const satisfies Record<Service, readonly string[]>
 
 const services = ['youtube', 'youtubeMusic', 'spotify'] as const satisfies readonly Service[]
+const spotifyId = /^[a-z\d]{22}$/i
 
 export const serviceNames = {
   youtube: 'YouTube',
@@ -38,7 +39,6 @@ export function linkService(text: string) {
 export function isSongLink(text: string) {
   const link = text.trim()
   if (link === '' || /\s/.test(link)) return false
-  const spotifyId = /^[a-z\d]{22}$/i
   if (link.startsWith('spotify:track:')) return spotifyId.test(link.slice('spotify:track:'.length))
 
   const service = linkService(link)
@@ -62,12 +62,20 @@ export function isSongLink(text: string) {
 /** Recognizes explicit playlist links while keeping a shared video link with a playlist parameter as a song. */
 export function isPlaylistLink(text: string) {
   const trimmed = text.trim()
+  if (trimmed === '' || /\s/.test(trimmed)) return false
+  if (trimmed.startsWith('spotify:playlist:')) return spotifyId.test(trimmed.slice('spotify:playlist:'.length))
   const service = linkService(trimmed)
   if (service === null) return false
-  if (trimmed.startsWith('spotify:playlist:')) return true
   const url = URL.parse(trimmed.includes('://') ? trimmed : `https://${trimmed}`)
-  const [kind] = url?.pathname.split('/').filter((part) => part !== '' && !part.startsWith('intl-')) ?? []
-  return kind === 'playlist' && (service === 'spotify' || url?.searchParams.has('list') === true)
+  if (url === null || (url.protocol !== 'https:' && url.protocol !== 'http:')) return false
+  const [kind, id] = url.pathname.split('/').filter((part) => part !== '' && !part.startsWith('intl-'))
+  if (kind !== 'playlist') return false
+  if (service === 'spotify') return spotifyId.test(id ?? '')
+  return url.hostname.replace(/^www\./, '') !== 'youtu.be' && /^[a-z\d_-]+$/i.test(url.searchParams.get('list') ?? '')
+}
+
+export function isDownloadLink(text: string) {
+  return isSongLink(text) || isPlaylistLink(text)
 }
 
 /** Simplified mark of a streaming service, or a plain link icon when the service is unknown. */

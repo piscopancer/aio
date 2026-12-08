@@ -51,12 +51,14 @@ export const commands = {
   trackTags: (id: TrackId) => typedError<TrackTags, AppError>(__TAURI_INVOKE("track_tags", { id })),
   /**  Rewrites a song's tags; a playing song resumes where it was once its file is written. */
   editTrack: (id: TrackId, edit: TrackEdit) => typedError<null, AppError>(__TAURI_INVOKE("edit_track", { id, edit })),
+  /**  Rewrites an album's tags after any merge has been confirmed. */
+  editAlbum: (id: AlbumId, edit: AlbumEdit) => typedError<AlbumEditOutcome, AppError>(__TAURI_INVOKE("edit_album", { id, edit })),
   /**  Renames a genre in each library audio file that contains it. */
   renameGenre: (name: string, newName: string) => typedError<null, AppError>(__TAURI_INVOKE("rename_genre", { name, newName })),
-  /**  Puts the song on the clipboard as a file that a file manager can paste. */
-  copyTrackFile: (id: TrackId) => typedError<null, AppError>(__TAURI_INVOKE("copy_track_file", { id })),
-  /**  Moves a library song's file to the Recycle Bin and removes it from the playable library. */
-  recycleTrackFile: (id: TrackId) => typedError<null, AppError>(__TAURI_INVOKE("recycle_track_file", { id })),
+  /**  Puts the available song files on the clipboard in one file list. */
+  copyTrackFiles: (ids: TrackId[]) => typedError<null, AppError>(__TAURI_INVOKE("copy_track_files", { ids })),
+  /**  Moves available song files to the Recycle Bin and updates the playable library. */
+  recycleTrackFiles: (ids: TrackId[]) => typedError<null, AppError>(__TAURI_INVOKE("recycle_track_files", { ids })),
   deletePlaylist: (id: PlaylistId) => typedError<null, AppError>(__TAURI_INVOKE("delete_playlist", { id })),
   /**  Pins a playlist, album or artist first among the pinned of its list. */
   pin: (target: PinTarget) => typedError<null, AppError>(__TAURI_INVOKE("pin", { target })),
@@ -106,9 +108,12 @@ export const commands = {
   /**  Resolves a pasted song link to what would be downloaded. */
   previewDownload: (link: string) => typedError<DownloadPreview, AppError>(__TAURI_INVOKE("preview_download", { link })),
   previewPlaylistDownload: (link: string) => typedError<PlaylistPreview, AppError>(__TAURI_INVOKE("preview_playlist_download", { link })),
-  startPlaylistDownload: (preview: PlaylistPreview, folder: string | null, destination: PlaylistId | null) => typedError<number, AppError>(__TAURI_INVOKE("start_playlist_download", { preview, folder, destination })),
+  startPlaylistDownload: (preview: PlaylistPreview, folder: string | null, destination: PlaylistId | null, savePlaylist: boolean | null) => typedError<number, AppError>(__TAURI_INVOKE("start_playlist_download", { preview, folder, destination, savePlaylist })),
   /**  Songs and videos on YouTube Music matching a typed name. */
   searchDownloads: (query: string) => typedError<SongFinds, AppError>(__TAURI_INVOKE("search_downloads", { query })),
+  searchDownloadSongPage: (query: string, cursor: SongSearchCursor | null) => typedError<SongSearchPage, AppError>(__TAURI_INVOKE("search_download_song_page", { query, cursor })),
+  searchDownloadPlaylists: (query: string) => typedError<FoundPlaylist[], AppError>(__TAURI_INVOKE("search_download_playlists", { query })),
+  downloadPlaylistTrackCounts: (links: string[]) => typedError<{ [key in string]: number }, AppError>(__TAURI_INVOKE("download_playlist_track_counts", { links })),
   /**  A direct address of a found song's audio, to listen to it before downloading. */
   streamDownload: (link: string) => typedError<string, AppError>(__TAURI_INVOKE("stream_download", { link })),
   startDownload: (request: DownloadRequest) => typedError<DownloadId, AppError>(__TAURI_INVOKE("start_download", { request })),
@@ -178,6 +183,17 @@ export type AlbumDetail = {
   album: Album,
   tracks: Track[],
 };
+
+export type AlbumEdit = {
+  title: string,
+  artists: string[],
+  year: number | null,
+  releaseType: ReleaseType | null,
+  cover: CoverChange,
+  mergeInto: AlbumId | null,
+};
+
+export type AlbumEditOutcome = { kind: "saved"; id: AlbumId } | { kind: "needsMerge"; album: Album };
 
 /**  An album, unique per title and album artist. */
 export type AlbumId = number;
@@ -265,6 +281,7 @@ export type DownloadRequest = {
   /**  A folder for this download only; null uses the folder from the settings. */
   folder: string | null,
   playlistIds: PlaylistId[],
+  reuseLibraryTrack?: TrackId | null,
 };
 
 export type DownloadSettingsView = {
@@ -322,6 +339,14 @@ export type FolderId = number;
 export type FoundCover = {
   thumb: string,
   full: string,
+};
+
+export type FoundPlaylist = {
+  url: string,
+  title: string,
+  author: string | null,
+  coverUrl: string | null,
+  trackCount: number | null,
 };
 
 /**  A song found by its name to download, either a release on YouTube Music or an uploaded video. */
@@ -473,6 +498,8 @@ export type PlaylistSong = {
   title: string,
   artists: string[],
   album: string | null,
+  durationMs: number | null,
+  coverUrl: string | null,
 };
 
 /**  Whether a song can be played from the library; only playlists list the songs that cannot. */
@@ -535,6 +562,18 @@ export type SongFinds = {
   videos: FoundSong[],
 };
 
+export type SongSearchContinuation = { kind: "query"; token: string } | { kind: "body"; token: string };
+
+export type SongSearchCursor = {
+  songs: SongSearchContinuation | null,
+  videos: SongSearchContinuation | null,
+};
+
+export type SongSearchPage = {
+  songs: FoundSong[],
+  next: SongSearchCursor | null,
+};
+
 export type TagError = { type: "titleEmpty" } | { type: "artistEmpty" } | { type: "genreNameInvalid" } | { type: "yearInvalid" } | { type: "numberInvalid"; max: number };
 
 /**  The tags one database gives a song; whatever it does not know is missing. */
@@ -543,6 +582,8 @@ export type TagMatch = {
   title: string,
   /**  The credited artists in order, the main one first. */
   artists: string[],
+  composers: string[],
+  lyricists: string[],
   album: string | null,
   year: number | null,
   trackNo: number | null,
@@ -595,6 +636,12 @@ export type ToolInstall = {
 /**  Whether the tool's files are being downloaded or put into place. */
 export type ToolInstallPhase = "downloading" | "installing";
 
+export type ToolUpdate = {
+  tool: Tool,
+  install: ToolInstall | null,
+  previousVersion: string | null,
+};
+
 /**  Installed version of each tool, missing ones as null. */
 export type ToolVersions = {
   ytDlp: string | null,
@@ -615,6 +662,7 @@ export type ToolsView = {
   cancellingDownloadTools: boolean,
   cancellingTranscriptionTools: Tool[],
   updating: boolean,
+  updates: ToolUpdate[],
   /**  Unix seconds of the last update check. */
   checkedAt: number | null,
 };
@@ -647,6 +695,8 @@ export type TrackEdit = {
   */
   albumArtists: string[],
   album: string | null,
+  /**  Selecting an album in the tag editor changes where this song goes, without recrediting its source album. */
+  keepSourceAlbum?: boolean,
   year: number | null,
   releaseType: ReleaseType | null,
   trackNo: number | null,

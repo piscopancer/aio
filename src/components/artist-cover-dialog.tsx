@@ -1,8 +1,8 @@
 import { useMutation } from '@tanstack/react-query'
 import { PencilIcon } from 'lucide-react'
 import { useState } from 'react'
-import type { Album, Artist, Track } from '@/bindings'
-import { Cover } from '@/components/cover'
+import type { Album, AlbumId, Artist, Track } from '@/bindings'
+import { AlbumCover, Cover } from '@/components/cover'
 import { CoverPicker } from '@/components/cover-picker'
 import { Marquee } from '@/components/marquee'
 import { Button } from '@/components/ui/button'
@@ -52,12 +52,13 @@ export function ArtistCoverDialog({ artist, albums, tracks }: ArtistCoverProps) 
 function ArtistCoverForm({ artist, albums, tracks, onDone }: ArtistCoverProps & { onDone: () => void }) {
   const [cover, setCover] = useState(artist.cover)
   const save = useMutation(mutations.setArtistCover())
-  const suggestions = new Map(
-    albums.flatMap((album) => (album.cover === null ? [] : [[album.cover, album.title] as const])),
-  )
+  const suggestions = new Map<string, { title: string; albumId: AlbumId | null }>()
+  for (const album of albums) {
+    if (album.cover !== null) suggestions.set(album.cover, { title: album.title, albumId: album.id })
+  }
   for (const track of tracks) {
     if (track.albumId === null && track.cover !== null && !suggestions.has(track.cover)) {
-      suggestions.set(track.cover, track.title)
+      suggestions.set(track.cover, { title: track.title, albumId: null })
     }
   }
 
@@ -79,7 +80,7 @@ function ArtistCoverForm({ artist, albums, tracks, onDone }: ArtistCoverProps & 
         </CoverPicker>
         {suggestions.size > 0 && (
           <ul aria-label="Album and track covers" className="grid grid-cols-3 gap-2 sm:grid-cols-4">
-            {Array.from(suggestions, ([path, title]) => (
+            {Array.from(suggestions, ([path, { title, albumId }]) => (
               <li key={path} className="min-w-0">
                 <button
                   type="button"
@@ -90,7 +91,11 @@ function ArtistCoverForm({ artist, albums, tracks, onDone }: ArtistCoverProps & 
                     cover === path && 'bg-secondary ring-1 ring-primary',
                   )}
                 >
-                  <Cover src={path} kind="album" className="w-full" />
+                  {albumId === null ? (
+                    <Cover src={path} kind="track" className="w-full" />
+                  ) : (
+                    <AlbumCover src={path} albumId={albumId} className="w-full" />
+                  )}
                   <Marquee className="w-full">{title}</Marquee>
                 </button>
               </li>

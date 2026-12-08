@@ -42,7 +42,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { reportError } from '@/lib/errors'
-import { credit } from '@/lib/format'
+import { credit, plural } from '@/lib/format'
 import { commands, unwrap } from '@/lib/ipc'
 import { currentItem, player, usePlayer } from '@/lib/player'
 import { useCreatePlaylist, useOrderedPlaylists } from '@/lib/playlists'
@@ -52,17 +52,70 @@ import { mutations, queries } from '@/lib/query'
 type TrackMenuProps = { track: Track; context: PlaybackContext }
 
 /** Right-click menu of a track row. */
-export function TrackMenu({ children, ...props }: TrackMenuProps & { children: ReactNode }) {
+export function TrackMenu({
+  children,
+  selection,
+  onRecycle,
+  ...props
+}: TrackMenuProps & {
+  children: ReactNode
+  selection?: readonly Track[] | undefined
+  onRecycle?: (tracks: readonly Track[]) => void
+}) {
   const [confirming, setConfirming] = useState(false)
+  const recycle = (tracks: readonly Track[]) => {
+    if (onRecycle === undefined) setConfirming(true)
+    else onRecycle(tracks)
+  }
+
   return (
     <>
       <ContextMenu>
         <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
         <ContextMenuContent>
-          <TrackMenuItems {...props} onRecycle={() => setConfirming(true)} />
+          {selection !== undefined && selection.length > 1 ? (
+            <SelectedTrackMenuItems
+              tracks={selection}
+              context={props.context}
+              onRecycle={() => recycle(selection.filter(isPresent))}
+            />
+          ) : (
+            <TrackMenuItems {...props} onRecycle={() => recycle([props.track])} />
+          )}
         </ContextMenuContent>
       </ContextMenu>
-      {confirming && <RecycleTrackDialog track={props.track} onClose={() => setConfirming(false)} />}
+      {confirming && <RecycleTrackDialog tracks={[props.track]} onClose={() => setConfirming(false)} />}
+    </>
+  )
+}
+
+function SelectedTrackMenuItems({
+  tracks,
+  context,
+  onRecycle,
+}: {
+  tracks: readonly Track[]
+  context: PlaybackContext
+  onRecycle: () => void
+}) {
+  const { mutate: remove } = useMutation(mutations.removeFromPlaylist())
+  const hasFiles = tracks.some(isPresent)
+
+  return (
+    <>
+      {context.kind === 'playlist' && (
+        <ContextMenuItem onSelect={() => remove({ id: context.id, trackIds: tracks.map(({ id }) => id) })}>
+          <Trash2Icon />
+          Remove from this playlist
+        </ContextMenuItem>
+      )}
+      <ShareTrackMenu tracks={tracks} />
+      {hasFiles && (
+        <ContextMenuItem onSelect={onRecycle}>
+          <Trash2Icon />
+          Delete file
+        </ContextMenuItem>
+      )}
     </>
   )
 }
@@ -186,7 +239,7 @@ function TrackMenuItems({ track, context, onRecycle }: TrackMenuProps & { onRecy
         </>
       )}
       <ContextMenuSeparator />
-      <ShareTrackMenu track={track} />
+      <ShareTrackMenu tracks={[track]} />
       <ContextMenuItem onSelect={() => void revealItemInDir(track.path)}>
         <FolderOpenIcon />
         Show in Explorer
@@ -200,18 +253,36 @@ function TrackMenuItems({ track, context, onRecycle }: TrackMenuProps & { onRecy
   )
 }
 
-function RecycleTrackDialog({ track, onClose }: { track: Track; onClose: () => void }) {
-  const recycle = useMutation({ mutationFn: () => unwrap(commands.recycleTrackFile(track.id)) })
+export function RecycleTrackDialog({
+  tracks,
+  onClose,
+  restoreFocus,
+}: {
+  tracks: readonly Track[]
+  onClose: () => void
+  restoreFocus?: () => void
+}) {
+  const recycle = useMutation({ mutationFn: () => unwrap(commands.recycleTrackFiles(tracks.map(({ id }) => id))) })
+  const count = tracks.length
 
   return (
     <Dialog open onOpenChange={onClose}>
-      <DialogContent>
+      <DialogContent
+        onCloseAutoFocus={(event) => {
+          if (restoreFocus === undefined) return
+          event.preventDefault()
+          restoreFocus()
+        }}
+      >
         <DialogHeader>
-          <DialogTitle>Move song to Recycle Bin?</DialogTitle>
+          <DialogTitle>Move {count === 1 ? 'song' : 'songs'} to Recycle Bin?</DialogTitle>
         </DialogHeader>
         <DialogBody>
           <DialogDescription>
-            <span className="font-semibold text-foreground">{track.title}</span> will be moved to the Recycle Bin.
+            <span className="font-semibold text-foreground">
+              {count === 1 ? tracks[0]?.title : plural(count, 'song')}
+            </span>{' '}
+            will be moved to the Recycle Bin.
           </DialogDescription>
         </DialogBody>
         <DialogFooter>
@@ -231,9 +302,27 @@ function RecycleTrackDialog({ track, onClose }: { track: Track; onClose: () => v
   )
 }
 
-function ShareTrackMenu({ track }: { track: Track }) {
-  const artists = credit(track.artists)
-  const text = artists === '' ? track.title : `${artists} — ${track.title}`
+const isPresent = (track: Track) => track.presence === 'present'
+
+export function copyTrackFiles(tracks: readonly Track[]) {
+  const ids = tracks.filter(isPresent).map(({ id }) => id)
+  if (ids.length === 0) return
+  void unwrap(commands.copyTrackFiles(ids)).catch((error: unknown) =>
+    reportError(error, ids.length === 1 ? 'Copying the song file' : 'Copying the song files'),
+  )
+}
+
+function ShareTrackMenu({ tracks }: { tracks: readonly Track[] }) {
+  const copyText = () => {
+    const text = tracks
+      .map((track) => {
+        const artists = credit(track.artists)
+        return artists === '' ? track.title : `${artists} — ${track.title}`
+      })
+      .join('\n')
+    const context = tracks.length === 1 ? 'Copying the song title and artist' : 'Copying song titles and artists'
+    void writeText(text).catch((error: unknown) => reportError(error, context))
+  }
 
   return (
     <ContextMenuSub>
@@ -242,21 +331,11 @@ function ShareTrackMenu({ track }: { track: Track }) {
         Share
       </ContextMenuSubTrigger>
       <ContextMenuSubContent>
-        <ContextMenuItem
-          onSelect={() =>
-            void writeText(text).catch((error: unknown) => reportError(error, 'Copying the song title and artist'))
-          }
-        >
+        <ContextMenuItem onSelect={copyText}>
           <CopyIcon />
           Copy title and artist
         </ContextMenuItem>
-        <ContextMenuItem
-          onSelect={() =>
-            void unwrap(commands.copyTrackFile(track.id)).catch((error: unknown) =>
-              reportError(error, 'Copying the song file'),
-            )
-          }
-        >
+        <ContextMenuItem disabled={!tracks.some(isPresent)} onSelect={() => copyTrackFiles(tracks)}>
           <FileAudioIcon />
           Copy as file
         </ContextMenuItem>

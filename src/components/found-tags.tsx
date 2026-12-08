@@ -139,7 +139,7 @@ export function FoundPanel({
           <div
             // the same tags can come from two databases, so a find is told apart by its place
             key={index}
-            className="flex items-center gap-3 rounded-md p-2 hover:bg-surface-hover"
+            className="relative flex items-center gap-3 rounded-md p-2 hover:bg-surface-hover"
           >
             <div className="relative size-12 shrink-0 overflow-hidden rounded-sm bg-foreground/10">
               {match.cover !== null && (
@@ -168,7 +168,7 @@ export function FoundPanel({
               type="button"
               variant="ghost"
               size="sm"
-              className="shrink-0 hover:bg-foreground/10"
+              className="shrink-0 hover:bg-foreground/10 after:absolute after:inset-0 after:rounded-md"
               onClick={() => {
                 onApply(match)
                 if (match.cover !== null) pick(match.cover)

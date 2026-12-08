@@ -1,8 +1,9 @@
-import { MutationCache, QueryCache, QueryClient, mutationOptions, queryOptions } from '@tanstack/react-query'
+import { MutationCache, QueryCache, QueryClient, infiniteQueryOptions, mutationOptions, queryOptions } from '@tanstack/react-query'
 import { getVersion } from '@tauri-apps/api/app'
 import { disable, enable, isEnabled } from '@tauri-apps/plugin-autostart'
 import { readText } from '@tauri-apps/plugin-clipboard-manager'
 import {
+  type AlbumEdit,
   type AlbumId,
   type ArtistId,
   type DownloadId,
@@ -15,6 +16,7 @@ import {
   type PlaylistId,
   type PlaylistPreview,
   type SearchLyrics,
+  type SongSearchCursor,
   type TagSearchQuery,
   type Tool,
   type TrackEdit,
@@ -50,6 +52,34 @@ export const queryClient = new QueryClient({
 /** How long the results of a search by name for a download count as fresh. */
 const SEARCH_FRESH_MS = 5 * 60 * 1000
 
+const PLAYLIST_PREVIEW_CONCURRENCY = 4
+const playlistPreviewWaiters: Array<{ link: string; signal: AbortSignal; ready: () => void }> = []
+let activePlaylistPreviews = 0
+
+/** An opened playlist gets the next free slot if its background request is still queued. */
+export function prioritizePlaylistPreview(link: string) {
+  const index = playlistPreviewWaiters.findIndex((entry) => entry.link === link && !entry.signal.aborted)
+  if (index <= 0) return
+  const [entry] = playlistPreviewWaiters.splice(index, 1)
+  if (entry !== undefined) playlistPreviewWaiters.unshift(entry)
+}
+
+/** Share one metadata request between the search card and the opened playlist. */
+async function lookupPlaylistPreview(link: string, signal: AbortSignal) {
+  if (activePlaylistPreviews < PLAYLIST_PREVIEW_CONCURRENCY) activePlaylistPreviews += 1
+  else await new Promise<void>((ready) => playlistPreviewWaiters.push({ link, signal, ready }))
+
+  try {
+    signal.throwIfAborted()
+    return await unwrap(commands.previewPlaylistDownload(link))
+  } finally {
+    // Hand the slot directly to the next waiter, including when a queued search was cancelled.
+    const next = playlistPreviewWaiters.shift()
+    if (next === undefined) activePlaylistPreviews -= 1
+    else next.ready()
+  }
+}
+
 /** How long a streamed audio address is reused; the site lets it play for about six hours. */
 const STREAM_FRESH_MS = 60 * 60 * 1000
 
@@ -58,6 +88,7 @@ const roots = {
   library: ['library'],
   playlists: ['library', 'playlists'],
   downloads: ['downloads'],
+  lyrics: ['lyrics'],
   transcriptions: ['transcriptions'],
 } as const
 
@@ -75,6 +106,12 @@ export function isTranscriptionRunning(stage: Pick<TranscriptionStage, 'kind'> |
 
 function refreshTranscriptions() {
   return queryClient.invalidateQueries({ queryKey: roots.transcriptions })
+}
+
+async function refreshLyrics(id?: TrackId) {
+  const queryKey = id === undefined ? roots.lyrics : queries.lyrics(id).queryKey
+  await queryClient.cancelQueries({ queryKey })
+  await queryClient.invalidateQueries({ queryKey })
 }
 
 export const queries = {
@@ -161,10 +198,10 @@ export const queries = {
       queryFn: () => (file === null ? null : unwrap(commands.coverPalette(file))),
       meta: { inline: true },
     }),
-  /** Lyrics of a song; finding them once is enough, as they only ever move from LRCLIB into the file. */
+  /** Lyrics of a song, refreshed after tag and lyrics edits. */
   lyrics: (id: TrackId) =>
     queryOptions({
-      queryKey: ['lyrics', id],
+      queryKey: [...roots.lyrics, id],
       queryFn: async () => {
         const lyrics = await unwrap(commands.trackLyrics(id))
         if (
@@ -190,7 +227,7 @@ export const queries = {
   lrclibLyrics: (id: TrackId) =>
     queryOptions({
       // under the key of the song's lyrics, so whatever refreshes those refreshes this as well
-      queryKey: ['lyrics', id, 'lrclib'],
+      queryKey: [...roots.lyrics, id, 'lrclib'],
       queryFn: () => unwrap(commands.lrclibLyrics(id)),
       staleTime: Infinity,
       retry: false,
@@ -213,7 +250,14 @@ export const queries = {
   downloadPlaylistPreview: (link: string) =>
     queryOptions({
       queryKey: [...roots.downloads, 'playlist-preview', link],
-      queryFn: () => unwrap(commands.previewPlaylistDownload(link)),
+      queryFn: ({ signal }) => lookupPlaylistPreview(link, signal),
+      staleTime: SEARCH_FRESH_MS,
+      meta: { inline: true },
+    }),
+  downloadPlaylistSearch: (query: string) =>
+    queryOptions({
+      queryKey: [...roots.downloads, 'playlist-search', query],
+      queryFn: () => unwrap(commands.searchDownloadPlaylists(query)),
       staleTime: SEARCH_FRESH_MS,
       meta: { inline: true },
     }),
@@ -222,6 +266,15 @@ export const queries = {
     queryOptions({
       queryKey: [...roots.downloads, 'search', query],
       queryFn: () => unwrap(commands.searchDownloads(query)),
+      staleTime: SEARCH_FRESH_MS,
+      meta: { inline: true },
+    }),
+  downloadSongPages: (query: string) =>
+    infiniteQueryOptions({
+      queryKey: [...roots.downloads, 'song-pages', query],
+      queryFn: ({ pageParam }) => unwrap(commands.searchDownloadSongPage(query, pageParam)),
+      initialPageParam: null as SongSearchCursor | null,
+      getNextPageParam: (page) => page.next,
       staleTime: SEARCH_FRESH_MS,
       meta: { inline: true },
     }),
@@ -312,12 +365,16 @@ export const mutations = {
         preview,
         folder,
         destination,
+        savePlaylist,
       }: {
         preview: PlaylistPreview
         folder: string | null
         destination: PlaylistId | null
-      }) => unwrap(commands.startPlaylistDownload(preview, folder, destination)),
-      onSuccess: (count) => toast(`Queued ${plural(count, 'song')}`),
+        savePlaylist: boolean | null
+      }) => unwrap(commands.startPlaylistDownload(preview, folder, destination, savePlaylist)),
+      onSuccess: (count) => {
+        if (count > 0) toast(`Queued ${plural(count, 'song')}`)
+      },
     }),
   dismissDownload: () => mutationOptions({ mutationFn: (id: DownloadId) => commands.dismissDownload(id) }),
   clearFinishedDownloads: () => mutationOptions({ mutationFn: () => unwrap(commands.clearFinishedDownloads()) }),
@@ -373,8 +430,14 @@ export const mutations = {
       mutationFn: ({ id, edit }: { id: TrackId; edit: TrackEdit }) => unwrap(commands.editTrack(id, edit)),
       onSuccess: (_, { edit }) => toast.success(`Saved ${edit.title.trim() || 'the song'}`),
       // the lyrics live outside the library queries, and an edit may have changed them
-      onSettled: (_, __, { id }) =>
-        Promise.all([invalidateLibrary(), queryClient.invalidateQueries({ queryKey: queries.lyrics(id).queryKey })]),
+      onSettled: (_, __, { id }) => Promise.all([invalidateLibrary(), refreshLyrics(id)]),
+    }),
+  editAlbum: () =>
+    mutationOptions({
+      mutationFn: ({ id, edit }: { id: AlbumId; edit: AlbumEdit }) => unwrap(commands.editAlbum(id, edit)),
+      onSettled: (outcome) => {
+        if (outcome?.kind === 'saved') return refreshLyrics()
+      },
     }),
   renameGenre: () =>
     mutationOptions({

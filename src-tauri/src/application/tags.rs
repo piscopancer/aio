@@ -1,16 +1,19 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use super::error::{AppError, AppResult, Missing};
-use super::playback::PlayerHandle;
-use super::ports::{AlbumShare, AudioFiles, CoverChange, LibraryQueries, LyricsStore, Notifier, SongFiles, TrackIndex};
+use super::lyrics::LyricsService;
+use super::playback::{PlayerCommand, PlayerHandle};
+use super::ports::{AlbumShare, AudioFiles, CoverChange, LibraryQueries, Notifier, SongFiles, TrackIndex};
 use super::views::{Album, Track, TrackTags};
 use crate::domain::artists::Artists;
-use crate::domain::ids::TrackId;
-use crate::domain::tags::{AlbumMove, ReleaseType, SongTags, TagError, album_move, is_placeholder, own_album_artists};
+use crate::domain::ids::{AlbumId, TrackId};
+use crate::domain::tags::{
+  AlbumMove, AlbumTags, ReleaseType, SongTags, TagError, album_move, is_placeholder, own_album_artists,
+};
 
 /// The tags the edit dialog sends for one song; blank text, empty lists and missing numbers clear those tags.
 #[derive(Debug, Clone, Deserialize, Type)]
@@ -23,6 +26,9 @@ pub struct TrackEdit {
   /// every song of the album.
   pub album_artists: Vec<String>,
   pub album: Option<String>,
+  /// Selecting an album in the tag editor changes where this song goes, without recrediting its source album.
+  #[serde(default)]
+  pub keep_source_album: bool,
   pub year: Option<u16>,
   pub release_type: Option<ReleaseType>,
   pub track_no: Option<u32>,
@@ -36,6 +42,24 @@ pub struct TrackEdit {
   pub cover: CoverChange,
 }
 
+#[derive(Debug, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AlbumEdit {
+  pub title: String,
+  pub artists: Vec<String>,
+  pub year: Option<u16>,
+  pub release_type: Option<ReleaseType>,
+  pub cover: CoverChange,
+  pub merge_into: Option<AlbumId>,
+}
+
+#[derive(Debug, Serialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum AlbumEditOutcome {
+  Saved { id: AlbumId },
+  NeedsMerge { album: Album },
+}
+
 /// Reading and editing the tags of songs, keeping every song of an album on that album's artists, cover, year and
 /// release type.
 pub struct TagService {
@@ -43,7 +67,7 @@ pub struct TagService {
   files: Arc<dyn AudioFiles>,
   index: Arc<dyn TrackIndex>,
   queries: Arc<dyn LibraryQueries>,
-  lyrics: Arc<dyn LyricsStore>,
+  lyrics: Arc<LyricsService>,
   player: Arc<PlayerHandle>,
   notifier: Arc<dyn Notifier>,
   writing: Mutex<()>,
@@ -55,7 +79,7 @@ struct Rewrite {
   cover: CoverChange,
   /// Whether the siblings take the song's album artists too, as when the album changes hands.
   rehomed: bool,
-  siblings: Vec<Track>,
+  siblings: Vec<(TrackId, String)>,
 }
 
 impl TagService {
@@ -64,7 +88,7 @@ impl TagService {
     files: Arc<dyn AudioFiles>,
     index: Arc<dyn TrackIndex>,
     queries: Arc<dyn LibraryQueries>,
-    lyrics: Arc<dyn LyricsStore>,
+    lyrics: Arc<LyricsService>,
     player: Arc<PlayerHandle>,
     notifier: Arc<dyn Notifier>,
   ) -> Self {
@@ -95,8 +119,7 @@ impl TagService {
     })
   }
 
-  /// Writes the edited tags into the song's file, along with the album's artists, cover, year and release type:
-  /// taken from the album the song joins, or written into every song of its album when it stays and they change.
+  /// Writes the edited tags into the song's file and shares album changes with the other songs of its destination.
   pub fn edit(&self, id: TrackId, edit: TrackEdit) -> AppResult<()> {
     let _writing = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
     let track = self.track(id)?;
@@ -118,25 +141,23 @@ impl TagService {
     .with_album_artists(Artists::new(&edit.album_artists).ok())
     .with_release_type(edit.release_type);
     let owners_before = Artists::new(&before.album_artists).ok();
-    let album_artists_edited =
-      tags.album_artists() != own_album_artists(owners_before.as_ref(), before.artists.first().map(String::as_str));
+    let can_rehome_album = !edit.keep_source_album
+      && tags.album_artists() != own_album_artists(owners_before.as_ref(), before.artists.first().map(String::as_str));
     let lyrics_edited = tags.lyrics() != before.lyrics.as_deref().map(str::trim).filter(|text| !text.is_empty());
-    let plan = self.plan(&track, tags, edit.cover, album_artists_edited)?;
+    let plan = self.plan(&track, tags, edit.cover, can_rehome_album)?;
 
-    let mut changed = vec![track];
-    changed.extend(plan.siblings.iter().cloned());
-    let paths: Vec<String> = changed.iter().map(|t| t.path.clone()).collect();
-    let ids: Vec<TrackId> = changed.iter().map(|t| t.id).collect();
+    let (ids, paths): (Vec<_>, Vec<_>) = std::iter::once((id, track.path.clone()))
+      .chain(plan.siblings.iter().cloned())
+      .unzip();
     let result = self.player.while_released(paths.clone(), || {
-      // files written before a failure are indexed all the same, so the library matches the disk
-      let written = self.write(&paths[0], &plan);
-      let indexed = self.reindex(&paths);
+      let written = self.write(&paths, &plan);
       let fresh = self.queries.tracks_by_ids(&ids).unwrap_or_default();
-      (written.and(indexed), fresh)
+      let refreshed = self.lyrics.refresh_missing_after_tag_edit(std::slice::from_ref(&track), &fresh);
+      (written.and(refreshed), fresh)
     });
     if lyrics_edited {
       // whatever was found online before no longer stands, nor may it be written over the new words
-      self.lyrics.forget_lyrics(id)?;
+      self.lyrics.forget_edited_lyrics(id)?;
     }
     self.notifier.library_changed();
     result
@@ -183,7 +204,51 @@ impl TagService {
     result
   }
 
-  fn plan(&self, track: &Track, tags: SongTags, cover: CoverChange, album_artists_edited: bool) -> AppResult<Rewrite> {
+  pub fn edit_album(&self, id: AlbumId, edit: AlbumEdit) -> AppResult<AlbumEditOutcome> {
+    let _writing = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
+    let source = self.queries.album(id)?.album;
+    let tags = AlbumTags::edited(&edit.title, &edit.artists, !source.artists.is_empty(), edit.year, edit.release_type)?;
+    let target = self.index.album_edit_target(id, &tags)?;
+    if let Some(target) = target.filter(|target| Some(*target) != edit.merge_into) {
+      return Ok(AlbumEditOutcome::NeedsMerge {
+        album: self.queries.album(target)?.album,
+      });
+    }
+    if let Some(confirmed) = edit.merge_into && target.is_none() {
+      return Err(AppError::NotFound(Missing::Album(confirmed)));
+    }
+
+    let cover = match edit.cover {
+      CoverChange::Keep if target.is_some() => album_cover(&source),
+      cover => cover,
+    };
+    if tags.title() == source.title
+      && owned_by(&source, tags.artist_names())
+      && tags.year() == album_year(&source)
+      && tags.release_type() == source.release_type
+      && cover == CoverChange::Keep
+    {
+      return Ok(AlbumEditOutcome::Saved { id });
+    }
+
+    let (ids, paths): (Vec<_>, Vec<_>) = self.index.album_edit_files(id, target)?.into_iter().unzip();
+    let previous = self.queries.tracks_by_ids(&ids)?;
+    let track_tags = tags.for_tracks(album_year(&source), source.release_type, target.is_some());
+    self.player.while_released(paths.clone(), || {
+      let written = self.songs.write_album_details(&paths, &track_tags, &cover, &mut |files| {
+        self.index.retag_album(id, target, &tags, &cover, files)
+      });
+      let fresh = self.queries.tracks_by_ids(&ids).unwrap_or_default();
+      let refreshed = self.lyrics.refresh_missing_after_tag_edit(&previous, &fresh);
+      (written.and(refreshed), fresh)
+    })?;
+    if let Some(target) = target {
+      self.player.send(PlayerCommand::AlbumMerged { source: id, target });
+    }
+    Ok(AlbumEditOutcome::Saved { id: target.unwrap_or(id) })
+  }
+
+  fn plan(&self, track: &Track, tags: SongTags, cover: CoverChange, can_rehome_album: bool) -> AppResult<Rewrite> {
     // a song on no album shares its art with no other song
     let Some((title, owners)) = tags.album_key() else {
       return Ok(Rewrite {
@@ -196,7 +261,7 @@ impl TagService {
     let albums = self.queries.albums()?;
     // new album artists under the same album title hand the whole album over, as a new cover goes to all its songs
     let rehomed = albums.iter().find(|album| {
-      album_artists_edited && Some(album.id) == track.album_id && album.title == title && !owned_by(album, owners)
+      can_rehome_album && Some(album.id) == track.album_id && album.title == title && !owned_by(album, owners)
     });
     let target = rehomed.or_else(|| {
       albums
@@ -204,18 +269,16 @@ impl TagService {
         .find(|album| album.title == title && owned_by(album, owners))
     });
     let plan = match (album_move(track.album_id, target.map(|album| Some(album.id))), target) {
-      (AlbumMove::Joins(_), Some(album)) => Rewrite {
-        tags: tags.with_year(album_year(album)).with_release_type(album.release_type),
-        cover: album_cover(album),
-        rehomed: false,
-        siblings: Vec::new(),
-      },
-      (AlbumMove::Stays, Some(album)) => {
+      (AlbumMove::Joins(_) | AlbumMove::Stays, Some(album)) => {
         let art_changed =
           cover != CoverChange::Keep || tags.year() != album_year(album) || tags.release_type() != album.release_type;
         let siblings = if art_changed || rehomed.is_some() {
-          let tracks = self.queries.album(album.id)?.tracks;
-          tracks.into_iter().filter(|other| other.id != track.id).collect()
+          self
+            .index
+            .album_edit_files(album.id, None)?
+            .into_iter()
+            .filter(|(id, _)| *id != track.id)
+            .collect()
         } else {
           Vec::new()
         };
@@ -240,8 +303,12 @@ impl TagService {
     Ok(plan)
   }
 
-  fn write(&self, path: &str, plan: &Rewrite) -> AppResult<()> {
-    self.songs.write_song(Path::new(path), &plan.tags, &plan.cover)?;
+  fn write(&self, paths: &[String], plan: &Rewrite) -> AppResult<()> {
+    if plan.siblings.is_empty() {
+      let written = self.songs.write_song(Path::new(&paths[0]), &plan.tags, &plan.cover);
+      return written.and(self.reindex(paths));
+    }
+
     let share = AlbumShare {
       year: plan.tags.year(),
       release_type: plan.tags.release_type(),
@@ -249,10 +316,18 @@ impl TagService {
       owners: plan.rehomed.then(|| plan.tags.album_owners()),
       cover: &plan.cover,
     };
-    for sibling in &plan.siblings {
-      self.songs.write_album_art(Path::new(&sibling.path), &share)?;
-    }
-    Ok(())
+    self.songs.write_song_and_album_art(paths, &plan.tags, &share, &mut |files| {
+      let scanned = files
+        .iter()
+        .map(|file| {
+          self
+            .files
+            .read(file)
+            .ok_or_else(|| AppError::NotFound(Missing::TrackFile(file.path.clone())))
+        })
+        .collect::<AppResult<Vec<_>>>()?;
+      self.index.retag_tracks(&scanned)
+    })
   }
 
   fn reindex(&self, paths: &[String]) -> AppResult<()> {

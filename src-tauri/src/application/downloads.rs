@@ -9,8 +9,8 @@ use super::error::{AppError, AppResult};
 use super::library::LibraryService;
 use super::playlists::PlaylistService;
 use super::ports::{
-  DownloadOutcome, DownloadStore, DownloadTools, FetchJob, FetchProgress, MediaSource, Notifier, SavedDownload,
-  SongFinder,
+  DownloadOutcome, DownloadStore, DownloadTools, FetchJob, FetchProgress, LibraryQueries, MediaSource, Notifier,
+  SavedDownload, SongFinder,
 };
 use super::views::*;
 use crate::domain::artists::Artists;
@@ -40,6 +40,8 @@ pub struct DownloadRequest {
   /// A folder for this download only; null uses the folder from the settings.
   pub folder: Option<String>,
   pub playlist_ids: Vec<PlaylistId>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub reuse_library_track: Option<TrackId>,
 }
 
 #[derive(Default)]
@@ -56,6 +58,7 @@ pub struct DownloadService {
   /// The download settings and the kept list.
   store: Arc<dyn DownloadStore>,
   library: Arc<LibraryService>,
+  queries: Arc<dyn LibraryQueries>,
   playlists: Arc<PlaylistService>,
   notifier: Arc<dyn Notifier>,
   /// The system Music folder, the default target.
@@ -67,6 +70,7 @@ pub struct DownloadService {
   reserved_targets: Mutex<HashSet<PathBuf>>,
   tools_view: Mutex<ToolsView>,
   download_tool_setup: Mutex<Option<Arc<DownloadToolSetup>>>,
+  download_tool_update: Mutex<Option<Arc<OnceLock<AppResult<()>>>>>,
   transcription_setups: Mutex<HashMap<Tool, Arc<DownloadToolSetup>>>,
   /// Held while tools are installed or updated, so two dialogs never fetch the same tool at once.
   tools_busy: Mutex<()>,
@@ -79,6 +83,7 @@ impl DownloadService {
     tools: Arc<dyn DownloadTools>,
     store: Arc<dyn DownloadStore>,
     library: Arc<LibraryService>,
+    queries: Arc<dyn LibraryQueries>,
     playlists: Arc<PlaylistService>,
     notifier: Arc<dyn Notifier>,
     music_dir: PathBuf,
@@ -89,6 +94,7 @@ impl DownloadService {
       tools,
       store,
       library,
+      queries,
       playlists,
       notifier,
       music_dir,
@@ -97,6 +103,7 @@ impl DownloadService {
       reserved_targets: Mutex::new(HashSet::new()),
       tools_view: Mutex::new(ToolsView::default()),
       download_tool_setup: Mutex::new(None),
+      download_tool_update: Mutex::new(None),
       transcription_setups: Mutex::new(HashMap::new()),
       tools_busy: Mutex::new(()),
     }
@@ -154,7 +161,7 @@ impl DownloadService {
     self.notifier.tools_changed(&self.tools_snapshot(&view));
   }
 
-  /// Installs missing tools, then checks for a newer extractor in the background once a day.
+  /// Installs missing tools, then checks for newer versions in the background once a day.
   pub fn prepare(self: &Arc<Self>) -> AppResult<ToolsView> {
     self.install_missing()?;
     let checked = self.store.download_settings().tools_checked_at.unwrap_or(0);
@@ -285,16 +292,61 @@ impl DownloadService {
 
   pub fn update_tools(&self) -> AppResult<ToolsView> {
     self.install_missing()?;
+    let update = lock(&self.download_tool_update).get_or_insert_with(Default::default).clone();
+    update
+      .get_or_init(|| {
+        let result = self.run_tool_updates();
+        *lock(&self.download_tool_update) = None;
+        result
+      })
+      .clone()?;
+    Ok(self.tools())
+  }
+
+  fn run_tool_updates(&self) -> AppResult<()> {
     let _busy = lock(&self.tools_busy);
-    self.set_tools(|view| view.updating = true);
-    let result = self.tools.update();
-    if result.is_ok() {
+    let versions = self.tools.versions();
+    self.set_tools(|view| {
+      view.updating = true;
+      view.updates = DOWNLOAD_TOOLS
+        .into_iter()
+        .map(|tool| ToolUpdate { tool, install: None, previous_version: versions.version(tool).map(str::to_owned) })
+        .collect();
+    });
+    let errors = thread::scope(|scope| {
+      let updates = DOWNLOAD_TOOLS.map(|tool| {
+        scope.spawn(move || {
+          let result = self.tools.update(tool, &mut |install| {
+            self.set_tools(|view| {
+              if let Some(update) = view.updates.iter_mut().find(|update| update.tool == tool) {
+                update.install = Some(install);
+              }
+            });
+          });
+          self.set_tools(|view| view.updates.retain(|update| update.tool != tool));
+          result
+        })
+      });
+      updates
+        .into_iter()
+        .filter_map(|update| match update.join() {
+          Ok(result) => result.err().map(|error| error.to_string()),
+          Err(_) => Some("A download tool update stopped unexpectedly".into()),
+        })
+        .collect::<Vec<_>>()
+    });
+    let result = if errors.is_empty() {
       let mut settings = self.store.download_settings();
       settings.tools_checked_at = Some(now());
-      self.store.save_download_settings(&settings)?;
-    }
-    self.set_tools(|view| view.updating = false);
-    result.map(|()| self.tools())
+      self.store.save_download_settings(&settings)
+    } else {
+      Err(AppError::Fetch(errors.join("\n")))
+    };
+    self.set_tools(|view| {
+      view.updates.clear();
+      view.updating = false;
+    });
+    result
   }
 
   /// Resolves a pasted link to the video the audio would come from, with guessed tags and the size per quality.
@@ -344,6 +396,62 @@ impl DownloadService {
     self.finder.find_songs(query.trim())
   }
 
+  pub fn search_song_page(&self, query: &str, cursor: Option<SongSearchCursor>) -> AppResult<SongSearchPage> {
+    self.finder.find_song_page(query.trim(), cursor)
+  }
+
+  pub fn search_playlists(&self, query: &str) -> AppResult<Vec<FoundPlaylist>> {
+    let query = query.trim();
+    if query.is_empty() {
+      return Ok(Vec::new());
+    }
+    let (music, youtube) = thread::scope(|scope| {
+      let music = scope.spawn(|| self.finder.find_playlists(query));
+      let youtube = self.install_missing().and_then(|_| self.media.search_youtube_playlists(query));
+      let music = music.join().unwrap_or_else(|_| Err(AppError::Fetch("YouTube Music search failed".into())));
+      (music, youtube)
+    });
+    let mut playlists = match (music, youtube) {
+      (Ok(mut music), Ok(youtube)) => {
+        music.extend(youtube);
+        music
+      }
+      (Ok(playlists), Err(_)) | (Err(_), Ok(playlists)) => playlists,
+      (Err(error), Err(_)) => return Err(error),
+    };
+    let counts: HashMap<_, _> = playlists
+      .iter()
+      .filter_map(|playlist| Some((playlist.url.clone(), playlist.track_count?)))
+      .collect();
+    let mut seen = HashSet::new();
+    playlists.retain(|playlist| seen.insert(playlist.url.clone()));
+    for playlist in &mut playlists {
+      playlist.track_count = playlist.track_count.or_else(|| counts.get(&playlist.url).copied());
+    }
+    Ok(playlists)
+  }
+
+  pub fn playlist_track_counts(&self, links: &[String]) -> AppResult<HashMap<String, u32>> {
+    self.install_missing()?;
+    let mut counts = HashMap::new();
+    for batch in links.chunks(4) {
+      thread::scope(|scope| {
+        let jobs: Vec<_> = batch
+          .iter()
+          .map(|link| {
+            scope.spawn(move || {
+              let PlaylistLink::YouTube(id) = PlaylistLink::parse(link).ok()? else { return None };
+              let count = self.media.youtube_playlist_count(&id).ok().flatten()?;
+              Some((link.clone(), count))
+            })
+          })
+          .collect();
+        counts.extend(jobs.into_iter().filter_map(|job| job.join().ok().flatten()));
+      });
+    }
+    Ok(counts)
+  }
+
   /// The address the dialog streams a found song from, so it can be heard before it is downloaded.
   pub fn stream(&self, link: &str) -> AppResult<String> {
     let song = SongLink::parse(link)?;
@@ -371,15 +479,22 @@ impl DownloadService {
     preview: PlaylistPreview,
     folder: Option<String>,
     destination: Option<PlaylistId>,
+    save_playlist: Option<bool>,
   ) -> AppResult<u32> {
     if preview.songs.is_empty() {
       return Err(AppError::Fetch("This playlist has no available songs".into()));
     }
     let target = self.checked_target(folder.as_deref())?;
+    let (library, completed) = if save_playlist == Some(true) {
+      (self.queries.tracks()?, self.downloads())
+    } else {
+      (Vec::new(), Vec::new())
+    };
     let mut requests = Vec::with_capacity(preview.songs.len());
     let mut validated = Vec::with_capacity(preview.songs.len());
     for song in preview.songs {
       let source = SongLink::parse(&song.url)?;
+      let reuse_library_track = existing_playlist_track(&song, &source, &library, &completed);
       let request = DownloadRequest {
         video_url: source.url(),
         title: song.title,
@@ -390,38 +505,47 @@ impl DownloadService {
         quality: AudioQuality::Original,
         folder: folder.clone(),
         playlist_ids: Vec::new(),
+        reuse_library_track,
       };
       validated.push((source, tags_of(&request)?));
       requests.push(request);
     }
-    let created = destination.is_none();
-    let playlist = match destination {
-      Some(id) => id,
-      None => {
+    let created = save_playlist != Some(false) && destination.is_none();
+    let playlist = match (save_playlist, destination) {
+      (Some(false), _) => None,
+      (_, Some(id)) => Some(id),
+      (_, None) => {
         let name: String = preview
           .title
           .trim()
           .chars()
           .take(PlaylistName::MAX_CHARS as usize)
           .collect();
-        self
-          .playlists
-          .create(if name.is_empty() { "Imported playlist" } else { &name }, None)?
+        Some(
+          self.playlists
+            .create(if name.is_empty() { "Imported playlist" } else { &name }, None)?,
+        )
       }
     };
-    for request in &mut requests {
-      request.playlist_ids.push(playlist);
+    if let Some(playlist) = playlist {
+      for request in &mut requests {
+        request.playlist_ids.push(playlist);
+      }
     }
     let ids = match self.store.add_downloads(&requests, &target) {
       Ok(ids) => ids,
       Err(error) => {
-        if created && let Err(cleanup) = self.playlists.delete(playlist) {
+        if created
+          && let Some(playlist) = playlist
+          && let Err(cleanup) = self.playlists.delete(playlist)
+        {
           eprintln!("cannot remove the empty playlist after queuing failed: {cleanup}");
         }
         return Err(error);
       }
     };
-    let count = u32::try_from(ids.len()).unwrap_or(u32::MAX);
+    let count = u32::try_from(requests.iter().filter(|request| request.reuse_library_track.is_none()).count())
+      .unwrap_or(u32::MAX);
     let jobs: Vec<_> = ids
       .into_iter()
       .zip(requests)
@@ -451,7 +575,8 @@ impl DownloadService {
   }
 
   /// Validates the request and runs the download on its own thread; progress arrives as events.
-  pub fn start(self: &Arc<Self>, request: DownloadRequest) -> AppResult<DownloadId> {
+  pub fn start(self: &Arc<Self>, mut request: DownloadRequest) -> AppResult<DownloadId> {
+    request.reuse_library_track = None;
     let song = SongLink::parse(&request.video_url)?;
     if !song.has_audio() {
       return Err(AppError::Fetch(
@@ -631,6 +756,16 @@ impl DownloadService {
       folder,
       file_name,
     } = job;
+    if let Some(track) = request.reuse_library_track
+      && !request.playlist_ids.is_empty()
+      && self.queries.tracks_by_ids(&[track])?.iter().any(|track| Path::new(&track.path).is_file())
+    {
+      for playlist in &request.playlist_ids {
+        self.playlists.add_tracks(*playlist, &[track])?;
+      }
+      self.notifier.library_changed();
+      return Ok(track);
+    }
     self.install_missing()?;
     let url = if source.has_audio() {
       source.url()
@@ -775,11 +910,47 @@ impl Drop for TargetReservation<'_> {
   }
 }
 
+/// Prefer a known source; when it is unavailable, reuse a file only on an unambiguous metadata match.
+fn existing_playlist_track(
+  song: &PlaylistSong,
+  source: &SongLink,
+  library: &[Track],
+  completed: &[DownloadView],
+) -> Option<TrackId> {
+  if library.is_empty() {
+    return None;
+  }
+  let matches_text = |a: &str, b: &str| a.trim().to_lowercase() == b.trim().to_lowercase();
+  let available = |track: &Track| track.presence == Presence::Present && Path::new(&track.path).is_file();
+  for download in completed {
+    if let DownloadStage::Done { track_id } = &download.stage
+      && SongLink::parse(&download.video_url)
+        .is_ok_and(|link| link.has_audio() == source.has_audio() && link.id() == source.id())
+      && library.iter().any(|track| track.id == *track_id && available(track))
+    {
+      return Some(*track_id);
+    }
+  }
+  let mut matches = library.iter().filter(|track| {
+    !song.artists.is_empty()
+      && matches_text(&track.title, &song.title)
+      && track.artists.len() == song.artists.len()
+      && track.artists.iter().zip(&song.artists).all(|(artist, name)| matches_text(&artist.name, name))
+      && song
+        .album
+        .as_deref()
+        .is_none_or(|album| track.album.as_deref().is_some_and(|name| matches_text(name, album)))
+      && available(track)
+  });
+  let track = matches.next()?;
+  matches.next().is_none().then_some(track.id)
+}
+
 /// The tags a new song gets from the request.
 fn tags_of(request: &DownloadRequest) -> AppResult<SongTags> {
   Ok(SongTags::new(
     &request.title,
-    Artists::new(&request.artists)?,
+    Artists::new(&request.artists).ok(),
     request.album.as_deref(),
     request.year,
   )?)
@@ -796,7 +967,7 @@ fn view(
   DownloadView {
     id,
     video_url: request.video_url.clone(),
-    // a new song always has both, `SongTags::new` sees to it
+    // a new song always has a title, `SongTags::new` sees to it
     title: tags.title().unwrap_or_default().to_owned(),
     artist: tags.artists().map(Artists::credit).unwrap_or_default(),
     cover: request.cover.clone(),

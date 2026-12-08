@@ -82,31 +82,38 @@ function Folders() {
         {rows.map(({ item: folder, match }) => (
           <li
             key={folder.id}
-            className={cn('flex items-center gap-4 rounded-md p-2 hover:bg-surface-hover', !match && 'opacity-35')}
+            className={cn(
+              'relative flex items-center gap-4 rounded-md p-2 hover:bg-surface-hover',
+              !match && 'opacity-35',
+            )}
           >
             <Link
               to="/folders/$folderId"
               params={{ folderId: folder.id }}
-              className={cn('flex min-w-0 flex-1 items-center gap-4', folder.hidden && 'opacity-50')}
+              className="flex min-w-0 flex-1 items-center gap-4 after:absolute after:inset-0 after:rounded-md"
             >
-              <Cover src={null} kind="folder" className="size-12" />
-              <div className="flex min-w-0 flex-1 flex-col">
+              <Cover src={null} kind="folder" className={cn('size-12', folder.hidden && 'opacity-50')} />
+              <div className={cn('flex min-w-0 flex-1 flex-col', folder.hidden && 'opacity-50')}>
                 <span className="truncate">{folder.path}</span>
                 <Counts>
                   <Count kind="songs" value={folder.trackCount} />
                 </Counts>
               </div>
             </Link>
-            <VisibilityButton folder={folder} disabled={busy} />
+            <span className="relative z-10 flex shrink-0">
+              <VisibilityButton folder={folder} disabled={busy} />
+            </span>
             {/* the system folder can only be hidden, so an empty slot keeps its eye in line with the others */}
             {folder.system ? (
               <span className="size-8 shrink-0" />
             ) : (
-              <Hint label="Remove from library">
-                <Button variant="ghost" size="icon" disabled={busy} onClick={() => setRemoving(folder)}>
-                  <Trash2Icon />
-                </Button>
-              </Hint>
+              <span className="relative z-10 flex shrink-0">
+                <Hint label="Remove from library">
+                  <Button variant="ghost" size="icon" disabled={busy} onClick={() => setRemoving(folder)}>
+                    <Trash2Icon />
+                  </Button>
+                </Hint>
+              </span>
             )}
           </li>
         ))}

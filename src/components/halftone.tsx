@@ -54,8 +54,7 @@ type Shared = {
 
 let shared: Shared | undefined
 
-function sharedHalftone() {
-  if (shared !== undefined) return shared
+function createHalftone() {
   const canvas = document.createElement('canvas')
   canvas.setAttribute('aria-hidden', 'true')
   canvas.className = 'block size-full'
@@ -70,8 +69,14 @@ function sharedHalftone() {
     }),
     owner: null,
   }
+  return made
+}
+
+function sharedHalftone() {
+  if (shared !== undefined) return shared
+  const made = createHalftone()
   // a context the GPU took back is gone for good, so the next header makes a fresh canvas
-  canvas.addEventListener('webglcontextlost', () => {
+  made.canvas.addEventListener('webglcontextlost', () => {
     if (shared === made) shared = undefined
   })
   shared = made
@@ -79,16 +84,17 @@ function sharedHalftone() {
 }
 
 /** Halftone dots of the colours behind it, filling the nearest positioned parent behind its content; the gaps take the text colour of `className`, the surface by default. The dots ripple slowly while music plays, ease to a halt on pause and stay still in the reduced motion mode; without WebGL nothing covers the colours. */
-export function Halftone({ className }: { className?: string }) {
+export function Halftone({ className, isolated = false }: { className?: string; isolated?: boolean }) {
   const slotRef = useRef<HTMLDivElement>(null)
   const still = useStill()
 
   // before the browser paints, so the page never shows its colours without the dots over them
   useLayoutEffect(() => {
     const slot = slotRef.current
-    const halftone = sharedHalftone()
+    if (slot === null) return undefined
+    const halftone = isolated ? createHalftone() : sharedHalftone()
     const { canvas, scene, clock } = halftone
-    if (slot === null || scene === null) return undefined
+    if (scene === null) return undefined
     slot.append(canvas)
     const owner: Owner = { still }
     halftone.owner = owner
@@ -103,10 +109,14 @@ export function Halftone({ className }: { className?: string }) {
     })
     return () => {
       stop()
+      if (isolated) {
+        canvas.remove()
+        gl.getExtension('WEBGL_lose_context')?.loseContext()
+      }
       // a header that mounted meanwhile has taken the canvas over, and keeps it
       if (halftone.owner === owner) halftone.owner = null
     }
-  }, [still])
+  }, [isolated, still])
 
   return <div ref={slotRef} className={cn('pointer-events-none absolute inset-0 -z-10 text-surface', className)} />
 }

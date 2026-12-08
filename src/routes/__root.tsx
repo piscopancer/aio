@@ -1,7 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query'
 import { Link, createRootRouteWithContext } from '@tanstack/react-router'
-import { useState } from 'react'
-import { DownloadDialog, type DownloadOpening } from '@/components/download-dialog'
+import { useCallback, useState } from 'react'
+import { DownloadDialogWindow, useOpenDownloadDialog } from '@/components/download-dialog'
 import { LibraryTabs } from '@/components/library-tabs'
 import { PlayerBar } from '@/components/player-bar'
 import { ErrorDialog } from '@/components/error-dialog'
@@ -15,6 +15,7 @@ import { TrackEditDialog } from '@/components/track-edit-dialog'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
+import { useAlbumPlaybackRotation } from '@/lib/album-rotation'
 import { useLayout } from '@/lib/layout'
 import { useAppShortcuts } from '@/lib/shortcuts'
 import { ScrollContainerContext } from '@/lib/virtual'
@@ -27,24 +28,21 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
 /** Window layout: sidebar, scrolling main view and the optional queue on top, the player bar below. */
 function Shell() {
   const [scrollElement, setScrollElement] = useState<HTMLElement | null>(null)
-  const [downloadOpen, setDownloadOpen] = useState(false)
-  const [downloadOpening, setDownloadOpening] = useState<{ input: DownloadOpening; version: number }>()
   const panel = useLayout((state) => state.panel)
   const lyricsView = useLayout((state) => (state.panel === 'lyrics' ? state.lyricsView : null))
-  useAppShortcuts()
-
-  const openDownload = (input: DownloadOpening) => {
-    setDownloadOpening((previous) => ({ input, version: (previous?.version ?? 0) + 1 }))
-    setDownloadOpen(true)
-  }
+  const openDownload = useOpenDownloadDialog()
+  const openDownloadMore = useCallback(() => openDownload(), [openDownload])
+  const openSongLink = useCallback((link: string) => openDownload({ link }), [openDownload])
+  useAlbumPlaybackRotation()
+  useAppShortcuts(openDownloadMore, openSongLink)
 
   return (
     <TooltipProvider>
       <div className="flex h-full flex-col">
         <Toolbar
-          onDownloadMore={() => setDownloadOpen(true)}
-          onOnlineSong={(query, song) => openDownload({ query, song })}
-          onSongLink={(link) => openDownload({ link })}
+          onDownloadMore={openDownloadMore}
+          onDownloadSearch={(query, song) => openDownload(song === undefined ? { query } : { query, song })}
+          onSongLink={openSongLink}
         />
         <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)_auto] gap-2 px-2">
           <div className="flex min-h-0 min-w-0 gap-2">
@@ -69,13 +67,7 @@ function Shell() {
         </div>
       </div>
       {lyricsView === 'fullscreen' && <LyricsStage view="fullscreen" />}
-      <DownloadDialog
-        key={downloadOpening?.version}
-        origin={{ defaultFolder: true }}
-        open={downloadOpen}
-        onOpenChange={setDownloadOpen}
-        initialSearch={downloadOpening?.input}
-      />
+      <DownloadDialogWindow />
       <TrackEditDialog />
       <ErrorDialog />
       <Toaster />

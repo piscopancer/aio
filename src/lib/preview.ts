@@ -5,19 +5,22 @@ import { queries, queryClient } from '@/lib/query'
 
 /** Where the listening to a found song stands before it is downloaded. */
 export type PreviewStatus = 'loading' | 'playing' | 'paused'
+type PreviewSource = 'dialog' | 'search'
 
-/** The found song being listened to in the download dialog, and how far it has got. */
+/** The found song being previewed, where it was started, and how far it has got. */
 const idle: {
   song: FoundSong | null
+  source: PreviewSource | null
   status: PreviewStatus
   positionMs: number
   durationMs: number
-} = { song: null, status: 'paused', positionMs: 0, durationMs: 0 }
+} = { song: null, source: null, status: 'paused', positionMs: 0, durationMs: 0 }
 
 export const usePreview = create<typeof idle>()(() => idle)
 
 /** Whether the main player was playing when a preview took over, so it carries on once the preview stops. */
 let resumeMain = false
+let mainPausePending = false
 
 /** Volume of the main player as the audio element takes it, from 0 to 1. */
 const mainVolume = () => {
@@ -43,40 +46,54 @@ function audio() {
 }
 
 function pauseMain() {
-  if (!usePlayer.getState().isPlaying) return
+  if (mainPausePending || !usePlayer.getState().isPlaying) return
   resumeMain = true
+  mainPausePending = true
   player.toggle()
 }
 
 function resumeMainIfPaused() {
-  if (!resumeMain) return
+  if (!resumeMain || mainPausePending) return
   resumeMain = false
   if (!usePlayer.getState().isPlaying) player.toggle()
 }
 
-/** Whether `song` is the one the preview holds. */
-const isCurrent = (song: FoundSong) => usePreview.getState().song?.videoUrl === song.videoUrl
+let previewRequest = 0
 
 /** Plays a found song, from where it paused when it is the one already loaded, pausing the main player meanwhile. */
-export async function playPreview(song: FoundSong) {
+export async function playPreview(song: FoundSong, source: PreviewSource = 'dialog') {
   const sound = audio()
   sound.volume = mainVolume()
   pauseMain()
-  if (isCurrent(song) && sound.src !== '') {
-    await sound.play()
+  const current = usePreview.getState()
+  if (current.song?.videoUrl === song.videoUrl && current.source === source) {
+    if (current.status === 'paused') {
+      if (sound.hasAttribute('src')) {
+        const request = previewRequest
+        await sound.play().catch(() => {
+          if (request === previewRequest) stopPreview(source)
+        })
+      } else {
+        usePreview.setState({ status: 'loading' })
+      }
+    }
     return
   }
-  usePreview.setState({ ...idle, song, status: 'loading' })
+  const request = ++previewRequest
+  sound.pause()
+  sound.removeAttribute('src')
+  sound.load()
+  usePreview.setState({ ...idle, song, source, status: 'loading' })
   try {
     const url = await queryClient.fetchQuery(queries.downloadStream(song.videoUrl))
-    // another song was asked for, or the dialog closed, while the address was resolved
-    if (!isCurrent(song)) return
+    // another preview started or the preview closed while the address was resolved
+    if (request !== previewRequest) return
     sound.src = url
     // the main player started by hand meanwhile, so the preview waits paused
     if (usePreview.getState().status === 'loading') await sound.play()
   } catch {
     // the query cache has reported the failure already
-    if (isCurrent(song)) stopPreview()
+    if (request === previewRequest) stopPreview(source)
   }
 }
 
@@ -92,7 +109,9 @@ export function seekPreview(positionMs: number) {
 }
 
 /** Ends the preview and lets the main player carry on. */
-export function stopPreview() {
+export function stopPreview(source: PreviewSource) {
+  if (usePreview.getState().source !== source) return
+  previewRequest += 1
   const sound = audio()
   sound.pause()
   sound.removeAttribute('src')
@@ -104,6 +123,10 @@ export function stopPreview() {
 usePlayer.subscribe((state, before) => {
   if (element !== null && (state.volume !== before.volume || state.muted !== before.muted))
     element.volume = mainVolume()
+  if (mainPausePending && before.isPlaying && !state.isPlaying) {
+    mainPausePending = false
+    if (usePreview.getState().status === 'paused') resumeMainIfPaused()
+  }
   // the main player started by hand takes over from the preview, and stays playing once the preview stops
   if (state.isPlaying && !before.isPlaying && usePreview.getState().status !== 'paused') {
     resumeMain = false

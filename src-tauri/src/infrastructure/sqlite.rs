@@ -28,7 +28,7 @@ use crate::domain::library::{FolderPath, LibraryError, LibraryFolders};
 use crate::domain::pins::{PinKind, Pins};
 use crate::domain::playback::{Crossfade, Listen, PlaybackContext, QueueSnapshot, RepeatMode, Volume};
 use crate::domain::playlist::{Playlist as PlaylistAggregate, PlaylistName};
-use crate::domain::tags::ReleaseType;
+use crate::domain::tags::{AlbumTags, ReleaseType};
 
 /// Files of `src-tauri/migrations`, compiled in and applied at startup.
 const MIGRATIONS: EmbeddedMigrations = embed_migrations!();
@@ -678,16 +678,45 @@ fn find_album(conn: &mut SqliteConnection, title: &str, owner_ids: &[i32]) -> Ap
     .select(albums::id)
     .load(conn)?;
   for id in candidates {
-    let owners: Vec<i32> = album_artists::table
-      .filter(album_artists::album_id.eq(id))
-      .order(album_artists::position)
-      .select(album_artists::artist_id)
-      .load(conn)?;
-    if owners == owner_ids {
+    if album_owner_ids(conn, id)? == owner_ids {
       return Ok(Some(id));
     }
   }
   Ok(None)
+}
+
+fn album_owner_ids(conn: &mut SqliteConnection, id: i32) -> AppResult<Vec<i32>> {
+  Ok(album_artists::table
+    .filter(album_artists::album_id.eq(id))
+    .order(album_artists::position)
+    .select(album_artists::artist_id)
+    .load(conn)?)
+}
+
+fn insert_album_owners(conn: &mut SqliteConnection, album: i32, owner_ids: &[i32]) -> AppResult<()> {
+  let rows = (0..)
+    .zip(owner_ids)
+    .map(|(position, artist_id)| {
+      (
+        album_artists::album_id.eq(album),
+        album_artists::artist_id.eq(*artist_id),
+        album_artists::position.eq(position),
+      )
+    })
+    .collect::<Vec<_>>();
+  if !rows.is_empty() {
+    diesel::insert_into(album_artists::table).values(&rows).execute(conn)?;
+  }
+  Ok(())
+}
+
+fn album_edit_files(conn: &mut SqliteConnection, source: i32, destination: i32) -> AppResult<Vec<(i32, String)>> {
+  Ok(tracks::table
+    .filter(tracks::album_id.eq(source).or(tracks::album_id.eq(destination)))
+    .filter(tracks::folder_id.is_not_null())
+    .order(tracks::id)
+    .select((tracks::id, tracks::path))
+    .load(conn)?)
 }
 
 /// Finds or creates the album of a scanned track and settles its year, cover and release type by `art`.
@@ -710,19 +739,7 @@ fn upsert_album(
       ))
       .returning(albums::id)
       .get_result(conn)?;
-    let rows = (0..)
-      .zip(owner_ids)
-      .map(|(position, artist_id)| {
-        (
-          album_artists::album_id.eq(id),
-          album_artists::artist_id.eq(*artist_id),
-          album_artists::position.eq(position),
-        )
-      })
-      .collect::<Vec<_>>();
-    if !rows.is_empty() {
-      diesel::insert_into(album_artists::table).values(&rows).execute(conn)?;
-    }
+    insert_album_owners(conn, id, owner_ids)?;
     return Ok(id);
   };
   if art == AlbumArt::Replace {
@@ -1115,6 +1132,101 @@ impl TrackIndex for SqliteStore {
           .get_result(conn)?;
         set_credits(conn, track_id, &artist_ids)?;
         set_genres(conn, track_id, &track.genres)?;
+      }
+      remove_orphans(conn)
+    })
+  }
+
+  fn album_edit_target(&self, source: AlbumId, tags: &AlbumTags<'_>) -> AppResult<Option<AlbumId>> {
+    let conn = &mut *self.conn();
+    let mut owners = Vec::new();
+    for name in tags.artist_names() {
+      let owner = artists::table
+        .filter(artists::name.eq(name))
+        .select(artists::id)
+        .first(conn)
+        .optional()?;
+      let Some(owner) = owner else {
+        return Ok(None);
+      };
+      owners.push(owner);
+    }
+    let source = column(source.0)?;
+    let target = find_album(conn, tags.title(), &owners)?.filter(|id| *id != source);
+    Ok(stored_opt(target)?.map(AlbumId))
+  }
+
+  fn album_edit_files(&self, source: AlbumId, target: Option<AlbumId>) -> AppResult<Vec<(TrackId, String)>> {
+    let rows = album_edit_files(&mut *self.conn(), column(source.0)?, column(target.unwrap_or(source).0)?)?;
+    rows.into_iter().map(|(id, path)| Ok((TrackId(stored(id)?), path))).collect()
+  }
+
+  fn retag_album(
+    &self,
+    source: AlbumId,
+    target: Option<AlbumId>,
+    tags: &AlbumTags<'_>,
+    cover: &CoverChange,
+    files: &[AudioFile],
+  ) -> AppResult<()> {
+    let source_key = column(source.0)?;
+    let target_key = column_opt(target.map(|id| id.0))?;
+    let destination = target_key.unwrap_or(source_key);
+    self.write(|conn| {
+      let source_pin = albums::table
+        .find(source_key)
+        .select(albums::pin)
+        .first::<Option<i32>>(conn)
+        .optional()?
+        .ok_or(AppError::NotFound(Missing::Album(source)))?;
+      let rows = album_edit_files(conn, source_key, destination)?;
+      let owners = tags
+        .artist_names()
+        .iter()
+        .map(|name| upsert_artist(conn, name))
+        .collect::<AppResult<Vec<_>>>()?;
+      let collision = find_album(conn, tags.title(), &owners)?.filter(|id| *id != source_key);
+      if collision != target_key
+        || !rows.iter().map(|(_, path)| path).eq(files.iter().map(|file| &file.path))
+      {
+        return Err(AppError::NotFound(Missing::Album(source)));
+      }
+
+      let album = || albums::table.find(destination);
+      diesel::update(album())
+        .set((
+          albums::title.eq(tags.title()),
+          albums::year.eq(tags.year().map(i32::from)),
+          albums::release_type.eq(tags.release_type().map(ReleaseType::tag)),
+        ))
+        .execute(conn)?;
+      if album_owner_ids(conn, destination)? != owners {
+        diesel::delete(album_artists::table.filter(album_artists::album_id.eq(destination))).execute(conn)?;
+        insert_album_owners(conn, destination, &owners)?;
+      }
+      let art = match cover {
+        CoverChange::Keep => None,
+        CoverChange::Remove => Some(None),
+        CoverChange::Set { path } => Some(Some(path.as_str())),
+      };
+      if let Some(art) = art {
+        diesel::update(album()).set(albums::cover.eq(art)).execute(conn)?;
+      }
+      for ((id, _), file) in rows.iter().zip(files) {
+        let song = || tracks::table.find(*id);
+        diesel::update(song()).set(tracks::modified.eq(file.modified)).execute(conn)?;
+        if let Some(art) = art {
+          diesel::update(song()).set(tracks::cover.eq(art)).execute(conn)?;
+        }
+      }
+      if target_key.is_some() {
+        diesel::update(album().filter(albums::pin.is_null()))
+          .set(albums::pin.eq(source_pin))
+          .execute(conn)?;
+        diesel::update(tracks::table.filter(tracks::album_id.eq(source_key)))
+          .set(tracks::album_id.eq(destination))
+          .execute(conn)?;
+        diesel::delete(albums::table.find(source_key)).execute(conn)?;
       }
       remove_orphans(conn)
     })
@@ -1767,6 +1879,12 @@ impl LyricsStore for SqliteStore {
     diesel::delete(lyrics::table.find(column(track.0)?)).execute(&mut *self.conn())?;
     Ok(())
   }
+
+  fn forget_missing_lyrics(&self, track: TrackId) -> AppResult<()> {
+    diesel::delete(lyrics::table.find(column(track.0)?).filter(lyrics::kind.eq(LYRICS_MISSING)))
+      .execute(&mut *self.conn())?;
+    Ok(())
+  }
 }
 
 #[derive(Insertable)]
@@ -2047,6 +2165,7 @@ mod tests {
       quality: AudioQuality::Original,
       folder: None,
       playlist_ids: vec![PlaylistId(4)],
+      reuse_library_track: None,
     };
     let running = store.add_download(&request, Path::new("C:/Music")).unwrap();
     let failed = store.add_download(&request, Path::new("C:/Music")).unwrap();

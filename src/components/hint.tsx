@@ -17,7 +17,7 @@ export function Hint({
   return (
     <Tooltip>
       <TooltipTrigger asChild>{children}</TooltipTrigger>
-      {label !== undefined && (
+      {(label !== undefined || keys !== undefined) && (
         <TooltipContent {...(side && { side })} className={keys && 'flex items-center gap-2'}>
           {label}
           {keys && <Shortcut keys={keys} />}

@@ -9,7 +9,6 @@ import {
   CopyIcon,
   ImageIcon,
   ImageOffIcon,
-  LoaderCircleIcon,
   Maximize2Icon,
   Minimize2Icon,
   SaveIcon,
@@ -26,6 +25,7 @@ import {
   useRef,
   useState,
 } from 'react'
+import tumbleweed from '@/assets/tumbleweed.svg'
 import type { LyricsView as FoundLyrics, LyricLine, LyricsOrigin, Track, TrackId } from '@/bindings'
 import { Cover } from '@/components/cover'
 import { CoverGradient } from '@/components/cover-gradient'
@@ -370,10 +370,38 @@ function TrackLyrics({ track, size }: { track: Track; size: Size }) {
     </LyricsArea>
   )
   if (lyrics.error !== null) return message(<CircleAlertIcon className="text-destructive" />, lyrics.error.message)
-  if (data === undefined) return message(<LoaderCircleIcon className="animate-spin" />, 'Looking for lyrics…')
+  if (data === undefined) {
+    return (
+      <LyricsArea size={size}>
+        <p role="status" className="sr-only">
+          Looking for lyrics…
+        </p>
+        <div aria-hidden="true" className={cn(lineText[size], 'flex translate-y-[calc(50%_-_0.5lh)] flex-col gap-2')}>
+          {['w-4/5', 'w-3/5', 'w-11/12', 'w-2/3', 'w-1/2'].map((width) => (
+            <div key={width} className="flex h-[1lh] items-center">
+              <div className={cn('skeleton-pulse h-[0.65em] rounded-sm', width)} />
+            </div>
+          ))}
+        </div>
+      </LyricsArea>
+    )
+  }
   switch (data.kind) {
     case 'missing':
-      return message(null, 'No lyrics found for this song')
+      return (
+        <LyricsArea size={size}>
+          <figure className="relative">
+            <img
+              src={tumbleweed}
+              alt=""
+              className={cn('mx-auto h-auto max-w-full opacity-50 invert', size === 'panel' ? 'w-28' : 'w-48')}
+            />
+            <figcaption className="absolute inset-x-0 top-full mt-2 text-center text-sm text-foreground/70">
+              No lyrics found
+            </figcaption>
+          </figure>
+        </LyricsArea>
+      )
     case 'instrumental':
       return message(null, '♪ Instrumental ♪')
     case 'plain':

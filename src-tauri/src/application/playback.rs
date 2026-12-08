@@ -9,7 +9,7 @@ use super::ports::{
   AudioOutput, LibraryQueries, Notifier, PlayHistory, PlaybackSettings, PlayerSession, SettingsStore,
 };
 use super::views::{PlayerState, QueueItem, Track};
-use crate::domain::ids::{PlayId, TrackId};
+use crate::domain::ids::{AlbumId, PlayId, TrackId};
 use crate::domain::playback::{
   Advance, Crossfade, Following, Listen, PlaybackContext, PlaybackError, Previous, Queue, QueueEntry, QueueKey,
   QueueSnapshot, Removal, RepeatMode, Volume, resume_point, seamless,
@@ -58,6 +58,7 @@ pub enum PlayerCommand {
   },
   /// Swaps in the newer versions of queued tracks and picks a released file up again where it was.
   Refresh(Vec<Track>),
+  AlbumMerged { source: AlbumId, target: AlbumId },
 }
 
 /// Where a released track was, so it resumes there, going on with the same listen.
@@ -418,6 +419,12 @@ impl<O: AudioOutput> PlaybackService<O> {
           self.output.play(Duration::ZERO);
           self.playing = true;
         }
+        Ok(())
+      }
+      PlayerCommand::AlbumMerged { source, target } => {
+        self
+          .queue
+          .replace_context(&PlaybackContext::Album { id: source }, PlaybackContext::Album { id: target });
         Ok(())
       }
     }

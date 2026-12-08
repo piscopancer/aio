@@ -1,7 +1,7 @@
 import { useIsMutating, useMutation, useQuery } from '@tanstack/react-query'
 import { open } from '@tauri-apps/plugin-dialog'
 import { formatDistanceToNow, fromUnixTime } from 'date-fns'
-import { FolderIcon, LoaderCircleIcon, RefreshCwIcon } from 'lucide-react'
+import { CircleFadingArrowUpIcon, FolderIcon, LoaderCircleIcon } from 'lucide-react'
 import type { ToolVersions, ToolsView } from '@/bindings'
 import { DownloadButton, DownloadProgressButton } from '@/components/download-progress-button'
 import { Hint } from '@/components/hint'
@@ -27,20 +27,22 @@ export function DownloadSettings() {
   const setFolder = useMutation(mutations.setDownloadFolder())
   const update = useMutation(mutations.updateDownloadTools())
   const installing = toolsView?.installing ?? toolsView?.transcriptionInstalls[0] ?? null
-  const busy = update.isPending || toolsView?.updating === true || installing !== null
+  const checkingForUpdates = toolsView?.updating === true
+  const busy = update.isPending || checkingForUpdates || installing !== null
+  const showButtonProgress = busy && !checkingForUpdates
   const versions = toolsView?.versions
   const complete = versions?.ytDlp != null && versions.ffmpeg != null && versions.deno != null
   const checkedAt = toolsView?.checkedAt == null ? null : fromUnixTime(toolsView.checkedAt)
   const updateToolsButton = (
     <Button variant="secondary" size="sm" disabled={busy} onClick={() => update.mutate()}>
-      <RefreshCwIcon className={busy ? 'animate-spin' : undefined} />
-      {installing !== null
-        ? 'Installing'
-        : busy
-          ? 'Updating'
-          : complete
-            ? 'Update tools'
-            : 'Install missing tools'}
+      <CircleFadingArrowUpIcon className={showButtonProgress ? 'animate-spin' : undefined} />
+      {showButtonProgress
+        ? installing !== null
+          ? 'Installing'
+          : 'Updating'
+        : complete
+          ? 'Update tools'
+          : 'Install missing tools'}
     </Button>
   )
 
@@ -106,13 +108,13 @@ export function DownloadSettings() {
 /** One tool with its role and version, or the progress of fetching or updating it. */
 function ToolCard({ tool, view }: { tool: (typeof tools)[number]; view: ToolsView | undefined }) {
   const { key } = tool
+  const update = view?.updates.find(({ tool }) => tool === key)
   const install =
     view?.installing?.tool === key
       ? view.installing
-      : (view?.transcriptionInstalls.find((install) => install.tool === key) ?? null)
+      : (update?.install ?? view?.transcriptionInstalls.find((install) => install.tool === key) ?? null)
   const isQwen = key === 'qwen' || key === 'qwenAligner'
-  // only yt-dlp updates itself; the other tools are fetched once
-  const updating = tool.key === 'ytDlp' && view?.updating === true && install === null
+  const updating = update !== undefined
   const version = view?.versions[tool.key] ?? null
   return (
     <li className="flex flex-col gap-3 rounded-lg bg-card px-4 py-3 text-sm">

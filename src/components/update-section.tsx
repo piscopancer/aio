@@ -31,6 +31,14 @@ function describe(status: UpdateStatus) {
   }
 }
 
+export function InstallUpdateButton() {
+  return (
+    <Button type="button" size="sm" onClick={() => void installUpdate()}>
+      Restart and update
+    </Button>
+  )
+}
+
 /** The installed version, its update status and the button that moves it along. */
 export function UpdateSection() {
   const status = useUpdates()
@@ -45,9 +53,7 @@ export function UpdateSection() {
         </span>
       </ExplainOnHover>
       {status.kind === 'ready' ? (
-        <Button size="sm" onClick={() => void installUpdate()}>
-          Restart and update
-        </Button>
+        <InstallUpdateButton />
       ) : (
         <Button
           size="sm"

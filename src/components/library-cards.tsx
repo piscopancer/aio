@@ -3,8 +3,8 @@ import { type ComponentProps, memo } from 'react'
 import type { Album, Artist, PlaybackContext, Playlist, Track } from '@/bindings'
 import { AlbumMenu } from '@/components/album-menu'
 import { ArtistLinkList, ArtistMenu } from '@/components/artist-menu'
-import { Count, Counts } from '@/components/count'
-import { Cover, CoverBadge, coverIcons } from '@/components/cover'
+import { ArtistCounts, Count, Counts } from '@/components/count'
+import { AlbumCover, Cover, CoverBadge, coverIcons } from '@/components/cover'
 import { Hint } from '@/components/hint'
 import { MediaCard, cardLinkClass } from '@/components/media-card'
 import { PlaylistMenu } from '@/components/playlist-menu'
@@ -54,7 +54,7 @@ export const AlbumCard = memo(function AlbumCard({
       <MediaCard
         {...props}
         pinned={album.pin !== null}
-        cover={<Cover src={album.cover} kind="album" pinned={album.pin !== null} />}
+        cover={<AlbumCover src={album.cover} albumId={album.id} pinned={album.pin !== null} />}
         title={album.title}
         subtitle={
           album.year === null ? (
@@ -126,12 +126,7 @@ export const ArtistCard = memo(function ArtistCard({ artist, showType, ...props 
         pinned={artist.pin !== null}
         cover={<Cover src={artist.cover} kind="artist" pinned={artist.pin !== null} />}
         title={artist.name}
-        subtitle={
-          <Counts>
-            {artist.albumCount > 0 && <Count kind="albums" value={artist.albumCount} />}
-            <Count kind="songs" value={artist.trackCount} />
-          </Counts>
-        }
+        subtitle={<ArtistCounts artist={artist} />}
         context={{ kind: 'artist', id: artist.id }}
         link={
           <Link

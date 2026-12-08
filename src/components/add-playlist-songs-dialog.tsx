@@ -32,7 +32,7 @@ export function AddPlaylistSongsDialog({ playlist, tracks }: Props) {
       <DialogTrigger asChild>
         <Button type="button" variant={tracks.length === 0 ? 'default' : 'secondary'} disabled={add.isPending}>
           <ListPlusIcon />
-          Add songs
+          Add
         </Button>
       </DialogTrigger>
       {open && (

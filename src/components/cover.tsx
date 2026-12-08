@@ -1,6 +1,8 @@
 import { Disc3Icon, FolderIcon, ListMusicIcon, MicVocalIcon, Music2Icon } from 'lucide-react'
+import { motion } from 'motion/react'
 import type { ComponentProps } from 'react'
-import type { CoverSource } from '@/bindings'
+import type { AlbumId, CoverSource } from '@/bindings'
+import { useAlbumAngle } from '@/lib/album-rotation'
 import { coverSrc } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
@@ -64,6 +66,42 @@ export function Cover({
       )}
       {pinned && <span className={PINNED_GLOW} />}
     </div>
+  )
+}
+
+export function AlbumCover({
+  src,
+  albumId,
+  pinned = false,
+  className,
+}: {
+  src: string | null
+  albumId: AlbumId | null
+  pinned?: boolean
+  className?: string
+}) {
+  return (
+    <div className={cn('relative aspect-square shrink-0 overflow-hidden rounded-full', className)}>
+      <div
+        className={cn(
+          'absolute inset-0 bg-secondary',
+          'mask-[radial-gradient(circle_closest-side,transparent_12%,var(--disc-translucent)_12%_42%,black_42%_95%,var(--disc-translucent)_95%_100%,transparent_100%)]',
+          src === null ? '[--disc-translucent:black]' : '[--disc-translucent:rgb(0_0_0/50%)]',
+        )}
+      >
+        {src !== null && <AlbumArtwork key={albumId} src={src} albumId={albumId} />}
+        {pinned && <span className={PINNED_GLOW} />}
+      </div>
+    </div>
+  )
+}
+
+function AlbumArtwork({ src, albumId }: { src: string; albumId: AlbumId | null }) {
+  const angle = useAlbumAngle(albumId)
+  return (
+    <motion.div className="size-full" style={{ rotate: angle }}>
+      <Cover src={src} kind="album" className="size-full rounded-none" />
+    </motion.div>
   )
 }
 

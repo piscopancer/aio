@@ -129,6 +129,8 @@ impl TagSearchService {
 fn same_tags(a: &TagMatch, b: &TagMatch) -> bool {
   a.title == b.title
     && a.artists == b.artists
+    && a.composers == b.composers
+    && a.lyricists == b.lyricists
     && a.album == b.album
     && a.year == b.year
     && a.track_no == b.track_no

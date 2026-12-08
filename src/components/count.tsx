@@ -1,5 +1,6 @@
 import { Disc3Icon, type LucideIcon, Music2Icon } from 'lucide-react'
 import type { ReactNode } from 'react'
+import type { Artist } from '@/bindings'
 import { plural } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
@@ -23,4 +24,13 @@ export function Count({ kind, value }: { kind: keyof typeof COUNTED; value: numb
 /** A muted line of counts side by side, under a name. */
 export function Counts({ className, children }: { className?: string; children: ReactNode }) {
   return <span className={cn('flex items-center gap-3 text-sm text-muted-foreground', className)}>{children}</span>
+}
+
+export function ArtistCounts({ artist }: { artist: Pick<Artist, 'albumCount' | 'trackCount'> }) {
+  return (
+    <Counts>
+      {artist.albumCount > 0 && <Count kind="albums" value={artist.albumCount} />}
+      <Count kind="songs" value={artist.trackCount} />
+    </Counts>
+  )
 }

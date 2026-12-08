@@ -2,16 +2,19 @@ import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { MicVocalIcon, XIcon } from 'lucide-react'
 import { type KeyboardEvent, type ReactNode, memo, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
-import type { Album, Artist, FoundSong, Genre, Playlist, Track } from '@/bindings'
-import { Cover, SourceCover } from '@/components/cover'
-import { isActive } from '@/components/downloads-button'
+import type { Album, Artist, DownloadView, FoundSong, Genre, Playlist, Track } from '@/bindings'
+import { ArtistCounts } from '@/components/count'
+import { AlbumCover, Cover } from '@/components/cover'
+import { downloadMoreButtonStyle, isActive } from '@/components/downloads-button'
+import { FoundSongRow } from '@/components/found-song-row'
 import { GenreArtwork } from '@/components/genre-artwork'
 import { Hint } from '@/components/hint'
-import { isSongLink } from '@/components/service-icon'
-import { SongDownloadButton } from '@/components/song-download-button'
+import { PasteDownloadLinkButton, useClipboardDownloadLink } from '@/components/paste-download-link-button'
+import { isDownloadLink } from '@/components/service-icon'
 import { SongResultSkeletons, songResultLayout } from '@/components/song-result-skeletons'
 import { TrackMenu } from '@/components/track-menu'
 import { Button } from '@/components/ui/button'
+import { ClearButton } from '@/components/ui/clear-button'
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { SearchInput } from '@/components/ui/search-input'
@@ -19,34 +22,38 @@ import { Shortcut } from '@/components/ui/shortcut'
 import { useDebounced } from '@/lib/debounce'
 import { credit, plural } from '@/lib/format'
 import { player, songsContext } from '@/lib/player'
+import { stopPreview } from '@/lib/preview'
 import { queries } from '@/lib/query'
 import { type RecentEntry, clearSearches, forgetSearch, rememberSearch, useRecentSearches } from '@/lib/recent-searches'
 import { type SearchResults, indexSearchLyrics, searchLibrary } from '@/lib/search'
+import { DOWNLOAD_MORE_KEYS, SEARCH_INPUT_ID, isDownloadMoreShortcut } from '@/lib/shortcuts'
 import { cn } from '@/lib/utils'
-
-/** Id of the search field, which Ctrl+F focuses from anywhere. */
-export const SEARCH_INPUT_ID = 'library-search'
 
 /** Keys that focus the search, as `useAppShortcuts` handles them. */
 export const SEARCH_KEYS = ['Ctrl', 'F'] as const
 
 /** A section of the popover: the matches of one kind, or the recently picked results when the field is empty. */
-type Section = keyof SearchResults | 'recent' | 'online'
+type LibrarySection = keyof SearchResults | 'recent'
+type Section = LibrarySection | 'online'
 
 /** One row of the popover: what it shows and what choosing it does. */
-type Row = {
+type LibraryRow = {
   key: string
-  section: Section
+  section: LibrarySection
   entry?: RecentEntry
   cover: ReactNode
   title: string
   subtitle: string
+  counts?: ReactNode
   lyricsMatch?: boolean
   activate: () => void
-  downloadButton?: ReactNode
   /** Songs keep their usual right-click menu. */
   wrap?: (row: ReactNode) => ReactNode
 }
+
+type Row =
+  | LibraryRow
+  | { key: string; section: 'online'; song: FoundSong; download: DownloadView | undefined; activate: () => void }
 
 const sectionTitles = {
   songs: 'Songs',
@@ -55,7 +62,7 @@ const sectionTitles = {
   playlists: 'Playlists',
   genres: 'Genres',
   recent: 'Recent',
-  online: 'YouTube Music',
+  online: 'Download',
 } as const satisfies Record<Section, string>
 
 /** Kind of a row in the recent list, where kinds are mixed. */
@@ -69,19 +76,26 @@ const kindLabels = {
 
 /** Library search in the toolbar; as you type, the best matches of each kind open in a popover under the field, and an empty field shows the results picked recently. */
 export function Search({
-  onOnlineSong,
+  onDownloadSearch,
   onSongLink,
 }: {
-  onOnlineSong: (query: string, song: FoundSong) => void
+  onDownloadSearch: (query: string, song?: FoundSong) => void
   onSongLink: (link: string) => void
 }) {
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState(false)
   const [active, setActive] = useState(0)
-  const anchorRef = useRef<HTMLLabelElement>(null)
+  const anchorRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
+  const downloadButtonRef = useRef<HTMLButtonElement>(null)
+  const clipboardLink = useClipboardDownloadLink()
+  const updateQuery = (text: string) => {
+    setQuery(text)
+    setActive(0)
+    setOpen(true)
+  }
   // matching runs a render behind the keystrokes, so typing stays smooth on a large library
   const finish = () => {
     setOpen(false)
@@ -91,8 +105,29 @@ export function Search({
   const deferredQuery = useDeferredValue(query)
   const searchText = query.trim()
   const searching = searchText !== ''
+  const downloadSearch = (text: string, song?: FoundSong) => {
+    setOpen(false)
+    inputRef.current?.blur()
+    onDownloadSearch(text, song)
+  }
+  const pasteLink = (link: string) => {
+    finish()
+    onSongLink(link)
+  }
+  const handleDownloadShortcut = (event: KeyboardEvent) => {
+    if (!open || !searching || !isDownloadMoreShortcut(event.nativeEvent)) return
+
+    event.preventDefault()
+    downloadSearch(query)
+  }
   const onlineQuery = useDebounced(searchText, 400)
   const local = useRows(deferredQuery, finish, open)
+  const localSections = new Map<LibrarySection, { start: number; rows: LibraryRow[] }>()
+  for (const [index, row] of local.entries()) {
+    const section = localSections.get(row.section)
+    if (section) section.rows.push(row)
+    else localSections.set(row.section, { start: index, rows: [row] })
+  }
   const searchOnline = open && searching && onlineQuery === searchText
   const online = useQuery({ ...queries.downloadSearch(onlineQuery), enabled: searchOnline })
   const { data: downloads = [] } = useQuery(queries.downloads())
@@ -101,36 +136,37 @@ export function Search({
   const rows: Row[] = [
     ...local,
     ...Array.from(new Map(songs.map((song) => [song.videoUrl, song])).values(), (song): Row => {
-      const activate = () => {
-        setOpen(false)
-        inputRef.current?.blur()
-        onOnlineSong(onlineQuery, song)
-      }
       return {
         key: song.videoUrl,
         section: 'online',
-        cover: (
-          <SourceCover
-            source={song.cover && { kind: 'web', url: song.cover.thumb }}
-            className={songResultLayout.compactCover}
-          />
-        ),
-        title: song.title,
-        subtitle: song.artists.join(', '),
-        activate,
-        downloadButton: <SongDownloadButton song={song} download={activeDownloads.get(song.videoUrl)} />,
+        song,
+        activate: () => downloadSearch(onlineQuery, song),
+        download: activeDownloads.get(song.videoUrl),
       }
     }),
   ]
   const shown = open
+  const renderRow = (row: Row, index: number) => (
+    <SearchRow
+      key={row.key}
+      row={row}
+      index={index}
+      active={index === Math.min(active, rows.length - 1)}
+      onHover={setActive}
+    />
+  )
+
+  useEffect(() => (open ? () => stopPreview('search') : undefined), [open])
 
   useEffect(() => {
     listRef.current?.querySelector('[data-active=true]')?.scrollIntoView({ block: 'nearest' })
   }, [active])
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === 'Tab' && !event.shiftKey && shown) {
-      const button = listRef.current?.querySelector<HTMLButtonElement>('[data-active=true] [data-song-download]')
+    if (event.key === 'Tab' && !event.shiftKey && shown && clipboardLink === null) {
+      const button =
+        listRef.current?.querySelector<HTMLButtonElement>('[data-active=true] [data-song-preview]') ??
+        downloadButtonRef.current
       if (button) {
         event.preventDefault()
         button.focus()
@@ -153,17 +189,17 @@ export function Search({
   return (
     <Popover open={shown} onOpenChange={setOpen}>
       <PopoverAnchor asChild>
-        <label ref={anchorRef} className="relative flex w-full max-w-md items-center self-center">
+        <div
+          ref={anchorRef}
+          className="group/search relative flex w-full max-w-md items-center self-center"
+          onKeyDown={handleDownloadShortcut}
+        >
           <SearchInput
             ref={inputRef}
             id={SEARCH_INPUT_ID}
             value={query}
             aria-label="Search library"
-            onChange={(event) => {
-              setQuery(event.target.value)
-              setActive(0)
-              setOpen(true)
-            }}
+            onChange={(event) => updateQuery(event.target.value)}
             onFocus={(event) => {
               if (!contentRef.current?.contains(event.relatedTarget)) setActive(0)
               setOpen(true)
@@ -171,22 +207,48 @@ export function Search({
             onKeyDown={onKeyDown}
             onPaste={(event) => {
               const link = event.clipboardData.getData('text').trim()
-              if (!isSongLink(link)) return
+              if (!isDownloadLink(link)) return
               event.preventDefault()
-              finish()
-              onSongLink(link)
+              pasteLink(link)
             }}
             onBlur={(event) => {
               // Keep results open while a result button or a song's right-click menu has focus.
               const next = event.relatedTarget
-              if (!contentRef.current?.contains(next) && !(next instanceof Element && next.closest('[role=menu]'))) {
+              if (
+                !contentRef.current?.contains(next) &&
+                !anchorRef.current?.contains(next) &&
+                !(next instanceof Element && next.closest('[role=menu]'))
+              ) {
                 setOpen(false)
               }
             }}
-            className="peer pr-24 focus:pr-4"
+            className={cn(
+              'peer focus-visible:border-transparent',
+              clipboardLink !== null && (query === '' ? 'pr-44 focus:pr-28' : 'pr-36'),
+              clipboardLink === null && (query === '' ? 'pr-24 focus:pr-4' : 'pr-9'),
+            )}
           />
-          <Shortcut keys={SEARCH_KEYS} className="pointer-events-none absolute right-3 peer-focus:hidden" />
-        </label>
+          {clipboardLink !== null ? (
+            <div className="absolute right-1 flex items-center gap-1">
+              {query === '' ? (
+                <Shortcut keys={SEARCH_KEYS} className="pointer-events-none group-has-[input:focus]/search:hidden" />
+              ) : (
+                <ClearButton
+                  className="static"
+                  onClear={() => {
+                    updateQuery('')
+                    inputRef.current?.focus()
+                  }}
+                />
+              )}
+              <PasteDownloadLinkButton link={clipboardLink} onPaste={pasteLink} />
+            </div>
+          ) : query === '' ? (
+            <Shortcut keys={SEARCH_KEYS} className="pointer-events-none absolute right-3 peer-focus:hidden" />
+          ) : (
+            <ClearButton onClear={() => updateQuery('')} />
+          )}
+        </div>
       </PopoverAnchor>
       <PopoverContent
         ref={contentRef}
@@ -196,14 +258,16 @@ export function Search({
         // a press on the results leaves the focus in the field, so they stay open until the click lands
         onMouseDown={(event) => event.preventDefault()}
         onKeyDown={(event) => {
-          if (
-            event.key === 'Tab' &&
-            event.shiftKey &&
-            event.target instanceof Element &&
-            event.target.closest('[data-song-download]')
-          ) {
+          handleDownloadShortcut(event)
+          if (event.key !== 'Tab' || !event.shiftKey || !(event.target instanceof Element)) return
+
+          if (event.target === downloadButtonRef.current) {
             event.preventDefault()
             inputRef.current?.focus()
+          } else if (event.target.closest('[data-song-preview]')) {
+            event.preventDefault()
+            const previous = downloadButtonRef.current ?? inputRef.current
+            previous?.focus()
           }
         }}
         onInteractOutside={(event) => {
@@ -211,65 +275,119 @@ export function Search({
         }}
         className="w-(--radix-popover-trigger-width) p-0"
       >
-        <ScrollArea className="rounded-[inherit]" viewportClassName="max-h-[min(36rem,calc(100dvh-6rem))] p-2">
-          <div ref={listRef} role="listbox" aria-label={searching ? 'Search results' : 'Recent searches'}>
-            {rows.length === 0 && !searching ? (
-              <p className="px-3 py-6 text-center text-sm text-muted-foreground">
-                Songs, artists, albums, playlists and genres you open from search show up here
-              </p>
-            ) : (
-              rows.map((row, index) => (
-                <SearchRow
-                  key={row.key}
-                  row={row}
-                  index={index}
-                  active={index === Math.min(active, rows.length - 1)}
-                  opensSection={rows[index - 1]?.section !== row.section}
-                  onHover={setActive}
-                />
-              ))
+        <ScrollArea
+          className="rounded-[inherit]"
+          viewportClassName="max-h-[min(36rem,var(--radix-popover-content-available-height))] scroll-pt-10"
+        >
+          <div ref={listRef} className="py-2">
+            {(local.length > 0 || !searching) && (
+              <div role="listbox" aria-label={searching ? 'Search results' : 'Recent searches'}>
+                {local.length === 0 ? (
+                  <p className="px-5 py-6 text-center text-sm text-muted-foreground">
+                    Songs, artists, albums, playlists and genres you open from search show up here
+                  </p>
+                ) : (
+                  Array.from(localSections, ([section, { start, rows: sectionRows }], index) => (
+                    <div
+                      key={section}
+                      role="group"
+                      aria-label={sectionTitles[section]}
+                      className={cn((searching || index < localSections.size - 1) && 'pb-3')}
+                    >
+                      <SearchSectionHeading section={section}>
+                        {section === 'recent' && (
+                          <button
+                            type="button"
+                            onClick={clearSearches}
+                            className="cursor-pointer text-xs font-semibold text-muted-foreground hover:text-foreground"
+                          >
+                            Clear
+                          </button>
+                        )}
+                      </SearchSectionHeading>
+                      <div className="px-2">{sectionRows.map((row, index) => renderRow(row, start + index))}</div>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+            {searching && (
+              <div>
+                <SearchSectionHeading section="online" className="pr-2">
+                  <Hint keys={DOWNLOAD_MORE_KEYS}>
+                    <Button
+                      ref={downloadButtonRef}
+                      type="button"
+                      {...downloadMoreButtonStyle}
+                      aria-keyshortcuts={`Control+${DOWNLOAD_MORE_KEYS[1]}`}
+                      onClick={() => downloadSearch(query)}
+                    >
+                      Download more
+                    </Button>
+                  </Hint>
+                </SearchSectionHeading>
+                {songs.length > 0 ? (
+                  <div role="listbox" aria-label={sectionTitles.online} className="px-2">
+                    {rows.slice(local.length).map((row, index) => renderRow(row, local.length + index))}
+                  </div>
+                ) : !searchOnline || online.isPending ? (
+                  <div className="px-2">
+                    <SongResultSkeletons compact />
+                  </div>
+                ) : (
+                  <p role="status" className="px-5 py-4 text-center text-sm text-muted-foreground">
+                    {online.isError ? `YouTube Music: ${online.error.message}` : 'No results on YouTube Music'}
+                  </p>
+                )}
+              </div>
             )}
           </div>
-          {searching && songs.length === 0 &&
-            (!searchOnline || online.isPending ? (
-              <div>
-                <h3
-                  className={cn(
-                    'px-2 pb-1 text-xs font-semibold text-muted-foreground uppercase',
-                    rows.length > 0 && 'pt-3',
-                  )}
-                >
-                  {sectionTitles.online}
-                </h3>
-                <SongResultSkeletons compact />
-              </div>
-            ) : (
-              <p role="status" className="px-3 py-4 text-center text-sm text-muted-foreground">
-                {online.isError ? `YouTube Music: ${online.error.message}` : 'No results on YouTube Music'}
-              </p>
-            ))}
         </ScrollArea>
       </PopoverContent>
     </Popover>
   )
 }
 
-/** One result with the section title above it when it opens a section; memoized, so moving the highlight or typing renders only the rows whose own result or highlight changed. */
+function SearchSectionHeading({
+  section,
+  children,
+  className,
+}: {
+  section: Section
+  children?: ReactNode
+  className?: string
+}) {
+  return (
+    <div className={cn('sticky top-0 z-20 flex items-center justify-between gap-2 bg-popover px-4 py-1', className)}>
+      <h3 className="text-sm font-semibold text-muted-foreground">{sectionTitles[section]}</h3>
+      {children}
+    </div>
+  )
+}
+
+/** One result, memoized so moving the highlight only renders rows whose own result or highlight changed. */
 const SearchRow = memo(function SearchRow({
   row,
   index,
   active,
-  opensSection,
   onHover,
 }: {
   row: Row
   index: number
   active: boolean
-  opensSection: boolean
   onHover: (index: number) => void
 }) {
   const recent = row.section === 'recent' ? row.entry : undefined
-  const item = (
+  const item = row.section === 'online' ? (
+    <FoundSongRow
+      compact
+      active={active}
+      onHover={() => onHover(index)}
+      song={row.song}
+      download={row.download}
+      onPick={row.activate}
+    />
+  ) : (
     <div
       role="option"
       aria-selected={active}
@@ -281,12 +399,13 @@ const SearchRow = memo(function SearchRow({
       <div className={cn(songResultLayout.compactCover, 'shrink-0 *:size-full')}>{row.cover}</div>
       <div className={songResultLayout.text}>
         <span className={cn(songResultLayout.title, 'truncate')}>{row.title}</span>
-        {row.subtitle !== '' && (
-          <span className={cn(songResultLayout.subtitle, 'truncate text-muted-foreground')}>{row.subtitle}</span>
-        )}
+        {row.counts ??
+          (row.subtitle !== '' && (
+            <span className={cn(songResultLayout.subtitle, 'truncate text-muted-foreground')}>{row.subtitle}</span>
+          ))}
       </div>
       {row.lyricsMatch && (
-        <Hint label="Lyrics">
+        <Hint label="Lyrics match">
           <span className="flex size-8 shrink-0 items-center justify-center text-muted-foreground">
             <MicVocalIcon aria-hidden="true" className="size-4" />
             <span className="sr-only">Lyrics match</span>
@@ -307,28 +426,9 @@ const SearchRow = memo(function SearchRow({
           <XIcon />
         </Button>
       )}
-      {row.downloadButton}
     </div>
   )
-  return (
-    <div>
-      {opensSection && (
-        <div className={cn('flex items-center justify-between px-2 pb-1', index > 0 && 'pt-3')}>
-          <h3 className="text-xs font-semibold text-muted-foreground uppercase">{sectionTitles[row.section]}</h3>
-          {recent && (
-            <button
-              type="button"
-              onClick={clearSearches}
-              className="cursor-pointer text-xs font-semibold text-muted-foreground hover:text-foreground"
-            >
-              Clear
-            </button>
-          )}
-        </div>
-      )}
-      {row.wrap === undefined ? item : row.wrap(item)}
-    </div>
-  )
+  return row.section === 'online' || row.wrap === undefined ? item : row.wrap(item)
 })
 
 /** Rows of the popover: matches of the query in section order, or the recent picks that still exist when the query is empty; choosing a row remembers it, then runs `done`. */
@@ -351,7 +451,7 @@ function useRows(query: string, done: () => void, open: boolean) {
       done()
     }
     const builders = {
-      songs: (track: Track, section: Section, lyricsMatch = false): Row => {
+      songs: (track: Track, section: LibrarySection, lyricsMatch = false): LibraryRow => {
         const entry = { kind: 'songs', id: track.id } as const
         return {
           key: `${section}:song:${track.id}`,
@@ -369,7 +469,7 @@ function useRows(query: string, done: () => void, open: boolean) {
           ),
         }
       },
-      artists: (artist: Artist, section: Section): Row => {
+      artists: (artist: Artist, section: LibrarySection): LibraryRow => {
         const entry = { kind: 'artists', id: artist.id } as const
         return {
           key: `${section}:artist:${artist.id}`,
@@ -378,22 +478,23 @@ function useRows(query: string, done: () => void, open: boolean) {
           cover: <Cover src={artist.cover} kind="artist" />,
           title: artist.name,
           subtitle: plural(artist.trackCount, 'song'),
+          counts: section === 'artists' ? <ArtistCounts artist={artist} /> : undefined,
           activate: choose(entry, () => navigate({ to: '/artists/$artistId', params: { artistId: artist.id } })),
         }
       },
-      albums: (album: Album, section: Section): Row => {
+      albums: (album: Album, section: LibrarySection): LibraryRow => {
         const entry = { kind: 'albums', id: album.id } as const
         return {
           key: `${section}:album:${album.id}`,
           section,
           entry,
-          cover: <Cover src={album.cover} kind="album" className="rounded-sm" />,
+          cover: <AlbumCover src={album.cover} albumId={album.id} />,
           title: album.title,
           subtitle: [credit(album.artists), album.year].filter((part) => part !== null && part !== '').join(' • '),
           activate: choose(entry, () => navigate({ to: '/albums/$albumId', params: { albumId: album.id } })),
         }
       },
-      playlists: (playlist: Playlist, section: Section): Row => {
+      playlists: (playlist: Playlist, section: LibrarySection): LibraryRow => {
         const entry = { kind: 'playlists', id: playlist.id } as const
         return {
           key: `${section}:playlist:${playlist.id}`,
@@ -407,7 +508,7 @@ function useRows(query: string, done: () => void, open: boolean) {
           ),
         }
       },
-      genres: (genre: Genre, section: Section): Row => {
+      genres: (genre: Genre, section: LibrarySection): LibraryRow => {
         const entry = { kind: 'genres', name: genre.name } as const
         return {
           key: `${section}:genre:${genre.name}`,
@@ -433,7 +534,7 @@ function useRows(query: string, done: () => void, open: boolean) {
     }
 
     // a picked item may have left the library since; it is skipped until it is picked again
-    return recent.flatMap((entry): Row[] => {
+    return recent.flatMap((entry): LibraryRow[] => {
       const row = (() => {
         switch (entry.kind) {
           case 'songs': {

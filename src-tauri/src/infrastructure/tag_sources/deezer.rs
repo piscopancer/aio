@@ -73,6 +73,8 @@ impl Song {
       source: TagSource::Deezer,
       title: self.title,
       artists,
+      composers: Vec::new(),
+      lyricists: Vec::new(),
       album: self.album.map(|album| album.title),
       year: details.release_date.as_deref().and_then(year_of),
       track_no: details.track_position,

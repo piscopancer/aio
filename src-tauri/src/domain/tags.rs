@@ -43,6 +43,98 @@ pub enum TagError {
   NumberInvalid { max: u32 },
 }
 
+/// A title that can identify an album when its file tags are read again.
+fn album_title(value: &str) -> Result<&str, TagError> {
+  let title = value.trim();
+  if title.is_empty() || title.contains('\0') || is_placeholder(title) {
+    return Err(TagError::TitleEmpty);
+  }
+  Ok(title)
+}
+
+/// Tags shared by every track of an album, including the title and ordered credit that identify it.
+#[derive(Debug, PartialEq, Eq)]
+pub struct AlbumTags<'a> {
+  title: &'a str,
+  artists: Option<Artists>,
+  year: Option<u16>,
+  release_type: Option<ReleaseType>,
+}
+
+/// Album tags to write to its tracks. An outer `None` leaves the track's current value in place.
+pub struct AlbumTrackTags<'a> {
+  pub album: &'a AlbumTags<'a>,
+  pub year: Option<Option<u16>>,
+  pub release_type: Option<Option<ReleaseType>>,
+}
+
+impl<'a> AlbumTags<'a> {
+  pub fn edited(
+    title: &'a str,
+    artists: &[String],
+    had_artists: bool,
+    year: Option<u16>,
+    release_type: Option<ReleaseType>,
+  ) -> Result<Self, TagError> {
+    let title = album_title(title)?;
+    let artists = if artists.is_empty() && !had_artists {
+      None
+    } else {
+      if artists.iter().any(|name| name.contains('\0') || is_placeholder(name)) {
+        return Err(TagError::ArtistEmpty);
+      }
+      Some(Artists::new(artists)?)
+    };
+    validate_year(year)?;
+    Ok(Self {
+      title,
+      artists,
+      year,
+      release_type,
+    })
+  }
+
+  pub fn title(&self) -> &str {
+    self.title
+  }
+
+  pub fn artists(&self) -> Option<&Artists> {
+    self.artists.as_ref()
+  }
+
+  pub fn artist_names(&self) -> &[String] {
+    self.artists().map_or(&[], Artists::names)
+  }
+
+  pub fn year(&self) -> Option<u16> {
+    self.year
+  }
+
+  pub fn release_type(&self) -> Option<ReleaseType> {
+    self.release_type
+  }
+
+  pub fn for_tracks(
+    &self,
+    previous_year: Option<u16>,
+    previous_type: Option<ReleaseType>,
+    merging: bool,
+  ) -> AlbumTrackTags<'_> {
+    AlbumTrackTags {
+      album: self,
+      year: (merging || self.year != previous_year).then_some(self.year),
+      release_type: (merging || self.release_type != previous_type).then_some(self.release_type),
+    }
+  }
+}
+
+fn validate_year(year: Option<u16>) -> Result<(), TagError> {
+  if year.is_some_and(|year| !(1000..=9999).contains(&year)) {
+    return Err(TagError::YearInvalid);
+  }
+  Ok(())
+}
+
 /// What kind of release an album is, as MusicBrainz sorts them; the artist page lists albums apart from singles and
 /// EPs by it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
@@ -101,9 +193,14 @@ impl SongTags {
   /// Highest track or disc number a song can carry.
   pub const MAX_NUMBER: u32 = 999;
 
-  /// Tags of a new song, which needs a title and artists to be named by.
-  pub fn new(title: &str, artists: Artists, album: Option<&str>, year: Option<u16>) -> Result<Self, TagError> {
-    let tags = Self::edited(title, Some(artists), album, year)?;
+  /// Tags of a new song, which needs a title and can leave the artist credit empty.
+  pub fn new(
+    title: &str,
+    artists: impl Into<Option<Artists>>,
+    album: Option<&str>,
+    year: Option<u16>,
+  ) -> Result<Self, TagError> {
+    let tags = Self::edited(title, artists.into(), album, year)?;
     if tags.title.is_none() {
       return Err(TagError::TitleEmpty);
     }
@@ -117,9 +214,7 @@ impl SongTags {
     album: Option<&str>,
     year: Option<u16>,
   ) -> Result<Self, TagError> {
-    if year.is_some_and(|year| !(1000..=9999).contains(&year)) {
-      return Err(TagError::YearInvalid);
-    }
+    validate_year(year)?;
     Ok(Self {
       title: text(Some(title)),
       artists,
@@ -194,11 +289,6 @@ impl SongTags {
   /// The same tags with the album's release type, which every song of the album shares.
   pub fn with_release_type(self, release_type: Option<ReleaseType>) -> Self {
     Self { release_type, ..self }
-  }
-
-  /// The same tags with the album's year, which wins over the song's own.
-  pub fn with_year(self, year: Option<u16>) -> Self {
-    Self { year, ..self }
   }
 
   pub fn title(&self) -> Option<&str> {
@@ -303,12 +393,12 @@ pub fn own_album_artists<'a>(album_artists: Option<&'a Artists>, main: Option<&s
   album_artists.filter(|owners| !(owners.names().len() == 1 && Some(owners.main()) == main))
 }
 
-/// Where an edited song ends up, which decides whose cover and year it carries afterwards.
+/// Where an edited song ends up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AlbumMove<A> {
-  /// It stays on its album, so a new cover or year applies to every song of that album.
+  /// It stays on its album.
   Stays,
-  /// It moves onto another album that exists, and takes that album's cover and year.
+  /// It moves onto another album that exists.
   Joins(A),
   /// It starts an album of its own, keeping the cover and year it was given.
   Starts,
@@ -326,6 +416,25 @@ pub fn album_move<A: PartialEq>(current: A, existing: Option<A>) -> AlbumMove<A>
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn an_album_with_artists_cannot_clear_its_credit() {
+    assert_eq!(
+      AlbumTags::edited("Album", &[], true, None, None),
+      Err(TagError::ArtistEmpty)
+    );
+    assert!(AlbumTags::edited("Album", &[], false, None, None).is_ok());
+  }
+
+  #[test]
+  fn merging_uses_the_editors_year_and_type_even_when_blank() {
+    let album = AlbumTags::edited("Album", &[], false, None, None).unwrap();
+    let unchanged = album.for_tracks(None, None, false);
+    assert_eq!((unchanged.year, unchanged.release_type), (None, None));
+
+    let merging = album.for_tracks(None, None, true);
+    assert_eq!((merging.year, merging.release_type), (Some(None), Some(None)));
+  }
 
   #[test]
   fn placeholders_count_as_empty() {
@@ -395,7 +504,8 @@ mod tests {
   fn file_names_are_safe() {
     let tags = SongTags::new(" Thunder? ", by(&["AC/DC", "Guest"]), None, None).unwrap();
     assert_eq!(tags.file_stem(), "AC_DC, Guest - Thunder_");
-    let nobody = SongTags::edited("Intro", None, None, None).unwrap();
+    let nobody = SongTags::new("Intro", None, None, None).unwrap();
+    assert_eq!(nobody.artists(), None);
     assert_eq!(nobody.file_stem(), "Intro");
   }
 

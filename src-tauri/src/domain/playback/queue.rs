@@ -145,6 +145,12 @@ impl<T: Clone> Queue<T> {
     self.context.clone()
   }
 
+  pub fn replace_context(&mut self, from: &PlaybackContext, to: PlaybackContext) {
+    if self.context.as_ref() == Some(from) {
+      self.context = Some(to);
+    }
+  }
+
   pub fn entries(&self) -> &[QueueEntry<T>] {
     &self.entries
   }

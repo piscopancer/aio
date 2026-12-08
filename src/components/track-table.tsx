@@ -10,14 +10,25 @@ import {
   PlayIcon,
   TriangleAlertIcon,
 } from 'lucide-react'
-import { type DragEvent, type ReactNode, memo, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  type DragEvent,
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactNode,
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import type { PlaybackContext, Presence, Track, TrackId } from '@/bindings'
 import { ArtistLinks } from '@/components/artist-menu'
 import { Cover } from '@/components/cover'
 import { Hint } from '@/components/hint'
 import { Marquee } from '@/components/marquee'
 import { Equalizer } from '@/components/equalizer'
-import { TrackMenu } from '@/components/track-menu'
+import { RecycleTrackDialog, TrackMenu, copyTrackFiles } from '@/components/track-menu'
 import { type TrackRowStatus, trackArtistText, trackTitleColor } from '@/components/track-text'
 import { startTrackDrag } from '@/lib/dnd'
 import { formatClock } from '@/lib/format'
@@ -39,16 +50,21 @@ const columns = {
 
 type DropEdge = 'before' | 'after'
 
-/** Virtualized track list of a view, sortable by its column headers; playing from it makes `context` the playback context, in the order shown. */
-export function TrackTable({
-  tracks: pageTracks,
-  context: pageContext,
-  query,
-}: {
+type TrackTableProps = {
   tracks: Track[]
   context: PlaybackContext
   query: string
-}) {
+}
+
+type Selection = { ids: ReadonlySet<TrackId>; anchor: TrackId | null }
+const emptySelection: Selection = { ids: new Set(), anchor: null }
+
+/** Virtualized track list of a view, sortable by its column headers; playing from it makes `context` the playback context, in the order shown. */
+export function TrackTable(props: TrackTableProps) {
+  return <TrackTableView key={contextKey(props.context)} {...props} />
+}
+
+function TrackTableView({ tracks: pageTracks, context: pageContext, query }: TrackTableProps) {
   const key = contextKey(pageContext)
   // pages build a fresh context object on every render, which would defeat the memoized rows
   const context = useMemo(() => pageContext, [key])
@@ -69,7 +85,72 @@ export function TrackTable({
   const currentId = usePlayer((state) => currentItem(state)?.track.id)
   const isPlaying = usePlayer((state) => state.isPlaying)
   const playingHere = useIsPlayingFrom(context)
-  const [selected, setSelected] = useState<TrackId | null>(null)
+  const [selection, setSelection] = useState(emptySelection)
+  const [recycling, setRecycling] = useState<readonly Track[] | null>(null)
+  const { mutate: removeFromPlaylist } = useMutation(mutations.removeFromPlaylist())
+  const selectedTracks = useMemo(
+    () => rows.flatMap(({ item }) => (selection.ids.has(item.id) ? [item] : [])),
+    [rows, selection.ids],
+  )
+
+  const selectRow = useCallback(
+    (id: TrackId, event: MouseEvent<HTMLDivElement>) => {
+      listRef.current?.focus({ preventScroll: true })
+      const { ctrlKey, metaKey, shiftKey, type } = event
+      const toggle = ctrlKey || metaKey
+
+      setSelection((previous) => {
+        if (type === 'contextmenu') {
+          return previous.ids.has(id) ? previous : { ids: new Set([id]), anchor: id }
+        }
+        if (shiftKey) {
+          const anchor = rows.findIndex(({ item }) => item.id === previous.anchor)
+          const target = rows.findIndex(({ item }) => item.id === id)
+          if (anchor >= 0 && target >= 0) {
+            const ids = new Set(toggle ? previous.ids : undefined)
+            for (const { item } of rows.slice(Math.min(anchor, target), Math.max(anchor, target) + 1)) {
+              ids.add(item.id)
+            }
+            return { ids, anchor: previous.anchor }
+          }
+        }
+        if (toggle) {
+          const ids = new Set(previous.ids)
+          if (ids.has(id)) ids.delete(id)
+          else ids.add(id)
+          return { ids, anchor: id }
+        }
+        return { ids: new Set([id]), anchor: id }
+      })
+    },
+    [listRef, rows],
+  )
+
+  const handleSelectionKeys = (event: KeyboardEvent<HTMLDivElement>) => {
+    // Radix menus are portaled but their key events still bubble through React.
+    if (event.defaultPrevented || event.target !== event.currentTarget || event.altKey || event.shiftKey) return
+    const withControl = event.ctrlKey || event.metaKey
+    if (withControl && event.code === 'KeyA') {
+      event.preventDefault()
+      setSelection({ ids: new Set(rows.map(({ item }) => item.id)), anchor: rows[0]?.item.id ?? null })
+    } else if (withControl && event.code === 'KeyC' && selectedTracks.length > 0) {
+      event.preventDefault()
+      if (!event.repeat) copyTrackFiles(selectedTracks)
+    } else if (!withControl && event.key === 'Escape' && selectedTracks.length > 0) {
+      event.preventDefault()
+      setSelection(emptySelection)
+    } else if (!withControl && event.key === 'Delete' && selectedTracks.length > 0) {
+      event.preventDefault()
+      if (event.repeat) return
+      if (context.kind === 'playlist') {
+        removeFromPlaylist({ id: context.id, trackIds: selectedTracks.map(({ id }) => id) })
+      } else {
+        const files = selectedTracks.filter((track) => track.presence === 'present')
+        if (files.length > 0) setRecycling(files)
+      }
+    }
+  }
+
   const locate = useLocateRequest((state) => state.request)
   // a passive effect, so the song is centred after the main view has put back the scroll of the page it opened
   useEffect(() => {
@@ -77,7 +158,7 @@ export function TrackTable({
     const index = rows.findIndex(({ item }) => item.id === locate.trackId)
     if (index < 0) return
     useLocateRequest.setState({ request: null })
-    setSelected(locate.trackId)
+    setSelection({ ids: new Set([locate.trackId]), anchor: locate.trackId })
     centerRow(index)
   }, [locate, key, rows, centerRow])
   const playlistReorder = usePlaylistReorder(context, tracks)
@@ -116,7 +197,15 @@ export function TrackTable({
           <ClockIcon className="size-4" />
         </SortHeader>
       </div>
-      <div ref={listRef} className="relative" style={{ height: totalSize }}>
+      <div
+        ref={listRef}
+        role="group"
+        aria-label="Songs"
+        tabIndex={0}
+        onKeyDown={handleSelectionKeys}
+        className="relative focus:outline-none"
+        style={{ height: totalSize }}
+      >
         {items.map((item) => {
           const row = rows[item.index]
           if (row === undefined) return null
@@ -137,16 +226,25 @@ export function TrackTable({
                 layout={layout}
                 position={layout === 'album' ? (track.trackNo ?? item.index + 1) : item.index + 1}
                 status={statusOf(track.id)}
-                selected={selected === track.id}
+                selected={selection.ids.has(track.id)}
+                selection={selection.ids.has(track.id) && selectedTracks.length > 1 ? selectedTracks : undefined}
                 dimmed={!match}
                 dropEdge={reorder?.drop?.trackId === track.id ? reorder.drop.edge : undefined}
                 reorder={reorder?.handlers}
-                onSelect={setSelected}
+                onSelect={selectRow}
+                onRecycle={setRecycling}
               />
             </div>
           )
         })}
       </div>
+      {recycling !== null && (
+        <RecycleTrackDialog
+          tracks={recycling}
+          onClose={() => setRecycling(null)}
+          restoreFocus={() => listRef.current?.focus({ preventScroll: true })}
+        />
+      )}
     </div>
   )
 }
@@ -159,10 +257,12 @@ const TrackRow = memo(function TrackRow({
   position,
   status,
   selected,
+  selection,
   dimmed,
   dropEdge,
   reorder,
   onSelect,
+  onRecycle,
 }: {
   track: Track
   context: PlaybackContext
@@ -170,13 +270,15 @@ const TrackRow = memo(function TrackRow({
   position: number
   status: TrackRowStatus
   selected: boolean
+  selection: readonly Track[] | undefined
   dimmed: boolean
   dropEdge: DropEdge | undefined
   reorder: ReorderHandlers | undefined
-  onSelect: (id: TrackId) => void
+  onSelect: (id: TrackId, event: MouseEvent<HTMLDivElement>) => void
+  onRecycle: (tracks: readonly Track[]) => void
 }) {
   return (
-    <TrackMenu track={track} context={context}>
+    <TrackMenu track={track} context={context} selection={selection} onRecycle={onRecycle}>
       <div
         draggable
         onDragStart={(event) => {
@@ -186,8 +288,8 @@ const TrackRow = memo(function TrackRow({
         onDragOver={reorder && ((event) => reorder.over(event, track.id))}
         onDrop={reorder?.land}
         onDragEnd={reorder?.end}
-        onClick={() => onSelect(track.id)}
-        onContextMenu={() => onSelect(track.id)}
+        onClick={(event) => onSelect(track.id, event)}
+        onContextMenu={(event) => onSelect(track.id, event)}
         onDoubleClick={() => track.presence === 'present' && player.play(context, track.id)}
         data-drop={dropEdge}
         className={cn(

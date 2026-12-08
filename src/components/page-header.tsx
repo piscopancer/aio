@@ -8,14 +8,18 @@ import { Marquee } from '@/components/marquee'
 import { formatLength, plural } from '@/lib/format'
 import { neutralTint } from '@/lib/tint'
 
+export const pageHeaderCoverSize = 'clamp(7rem, 13vw, 10rem)'
+
 /** Coloured top of a detail page, printed in halftone dots over the flowing colours of its cover, or over a gradient of `tint` without one: artwork, kind, title and a meta line, then a fading bar for actions. */
 export function PageHeader({
   eyebrow,
   title,
   cover,
   art = null,
+  remoteArt = null,
   meta,
   tint = neutralTint,
+  inDialog = false,
   onTitleClick,
   children,
 }: {
@@ -25,9 +29,12 @@ export function PageHeader({
   cover: ReactNode
   /** Path of the cover image, whose palette flows behind the header as it does behind the lyrics. */
   art?: string | null
+  /** Artwork already loaded from an online catalog, used as a wash behind the header. */
+  remoteArt?: string | null
   meta: ReactNode
   /** Colour of the gradient a header without a cover shows; neutral grey unless given. */
   tint?: string
+  inDialog?: boolean
   onTitleClick?: (() => void) | undefined
   children?: ReactNode
 }) {
@@ -37,16 +44,24 @@ export function PageHeader({
       style={
         art === null
           ? {
-              background: `linear-gradient(${tint}, oklch(from ${tint} calc(l * 0.55) c h) 280px, var(--surface) 480px)`,
+              background: `linear-gradient(${tint}, oklch(from ${tint} calc(l * 0.55) c h) 280px, var(${inDialog ? '--card' : '--surface'}) 480px)`,
             }
           : undefined
       }
     >
       {art !== null && <CoverGradient cover={art} />}
-      <Halftone />
+      {remoteArt !== null && (
+        <div className="pointer-events-none absolute inset-0 -z-10 overflow-hidden" aria-hidden>
+          <img src={remoteArt} alt="" className="size-full scale-125 object-cover blur-3xl brightness-50" />
+        </div>
+      )}
+      <Halftone isolated={inDialog} className={inDialog ? 'text-card' : ''} />
       <header className="flex items-end gap-5 px-6 pt-10 pb-5">
         {/* the shadow goes on the cover itself, so a round artist picture casts a round one */}
-        <div className="size-[clamp(7rem,13vw,10rem)] shrink-0 [&>*]:size-full [&>*]:shadow-2xl [&>*]:shadow-black/50">
+        <div
+          className="shrink-0 [&>*]:size-full [&>*]:shadow-2xl [&>*]:shadow-black/50"
+          style={{ width: pageHeaderCoverSize, height: pageHeaderCoverSize }}
+        >
           {cover}
         </div>
         <div className="flex min-w-0 flex-1 flex-col gap-1.5">

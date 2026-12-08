@@ -96,8 +96,8 @@ export function FoundSongRow({
         <SongDownloadButton
           song={song}
           download={download}
-          folder={folder}
-          playlistIds={playlistIds}
+          {...(folder === undefined ? {} : { folder })}
+          {...(playlistIds === undefined ? {} : { playlistIds })}
           className="relative z-10"
         />
       )}

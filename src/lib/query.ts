@@ -435,8 +435,8 @@ export const mutations = {
   editAlbum: () =>
     mutationOptions({
       mutationFn: ({ id, edit }: { id: AlbumId; edit: AlbumEdit }) => unwrap(commands.editAlbum(id, edit)),
-      onSettled: (outcome) => {
-        if (outcome?.kind === 'saved') return refreshLyrics()
+      onSettled: async (outcome) => {
+        if (outcome?.kind === 'saved') await refreshLyrics()
       },
     }),
   renameGenre: () =>

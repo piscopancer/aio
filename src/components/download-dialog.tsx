@@ -22,7 +22,7 @@ import {
   SkipForwardIcon,
 } from 'lucide-react'
 import { Slot } from 'radix-ui'
-import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef } from 'react'
 import type {
   AudioQuality,
   DownloadPreview,
@@ -655,7 +655,7 @@ function SearchResults({
     queries: playlists.map(({ url }) => ({
       ...queries.downloadPlaylistPreview(url),
       enabled: canSearchPlaylists && !playlistSearch.isPlaceholderData,
-      select: (preview) => preview.songs.length + preview.skipped,
+      select: (preview: PlaylistPreview) => preview.songs.length + preview.skipped,
     })),
     combine: (results) => Object.fromEntries(playlists.map(({ url }, index) => [url, results[index]?.data] as const)),
   })

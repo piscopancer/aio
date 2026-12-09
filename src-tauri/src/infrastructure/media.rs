@@ -319,6 +319,45 @@ impl MediaSource for YtDlpMedia {
   }
 
   fn fetch(&self, job: &FetchJob<'_>, progress: &mut dyn FnMut(FetchProgress)) -> AppResult<()> {
+    self.fetch_audio(job, progress, &[]).or_else(|error| {
+      if !matches!(&error, AppError::YoutubeDownloadBlocked(_)) || job.cancelled.load(Ordering::Relaxed) {
+        return Err(error);
+      }
+
+      self
+        .fetch_audio(job, progress, &["--ignore-config", "--extractor-args", "youtube:player_client=android_vr"])
+        .map_err(|fallback| {
+          eprintln!("guest YouTube download failed: {fallback}");
+          error
+        })
+    })
+  }
+
+  fn write_tags(&self, path: &Path, tags: &SongTags, cover: Option<&CoverSource>) -> AppResult<()> {
+    let mut file = lofty::read_from_path(path).map_err(fetch_error)?;
+    let tag = main_tag(&mut file).ok_or_else(|| AppError::Fetch(format!("{} cannot hold tags", path.display())))?;
+    set_song_tags(tag, tags);
+    // a missing cover only costs the artwork, not the song
+    if let Some(cover) = cover.and_then(|cover| {
+      self
+        .square_cover(cover)
+        .inspect_err(|error| eprintln!("cover of {} skipped: {error}", path.display()))
+        .ok()
+    }) {
+      tag.remove_picture_type(PictureType::CoverFront);
+      tag.push_picture(
+        Picture::unchecked(cover)
+          .pic_type(PictureType::CoverFront)
+          .mime_type(MimeType::Jpeg)
+          .build(),
+      );
+    }
+    file.save_to_path(path, WriteOptions::default()).map_err(fetch_error)
+  }
+}
+
+impl YtDlpMedia {
+  fn fetch_audio(&self, job: &FetchJob<'_>, progress: &mut dyn FnMut(FetchProgress), args: &[&str]) -> AppResult<()> {
     let stem = job.target.with_extension("");
     // a percent sign in the song name would otherwise start an output template field
     let output = format!("{}.%(ext)s", stem.display().to_string().replace('%', "%%"));
@@ -327,6 +366,7 @@ impl MediaSource for YtDlpMedia {
     );
     let _tools = self.tools.use_media_tools();
     let mut command = self.yt_dlp();
+    command.args(args);
     command.args([
       "--newline",
       "--no-mtime",
@@ -395,7 +435,7 @@ impl MediaSource for YtDlpMedia {
       return Err(fetch_error("the download was cancelled"));
     }
     if !status.success() {
-      return Err(AppError::Fetch(last_error(&errors)));
+      return Err(AppError::from_download_failure(last_error(&errors)));
     }
     if !job.target.exists() {
       return Err(AppError::Fetch(format!(
@@ -404,28 +444,6 @@ impl MediaSource for YtDlpMedia {
       )));
     }
     Ok(())
-  }
-
-  fn write_tags(&self, path: &Path, tags: &SongTags, cover: Option<&CoverSource>) -> AppResult<()> {
-    let mut file = lofty::read_from_path(path).map_err(fetch_error)?;
-    let tag = main_tag(&mut file).ok_or_else(|| AppError::Fetch(format!("{} cannot hold tags", path.display())))?;
-    set_song_tags(tag, tags);
-    // a missing cover only costs the artwork, not the song
-    if let Some(cover) = cover.and_then(|cover| {
-      self
-        .square_cover(cover)
-        .inspect_err(|error| eprintln!("cover of {} skipped: {error}", path.display()))
-        .ok()
-    }) {
-      tag.remove_picture_type(PictureType::CoverFront);
-      tag.push_picture(
-        Picture::unchecked(cover)
-          .pic_type(PictureType::CoverFront)
-          .mime_type(MimeType::Jpeg)
-          .build(),
-      );
-    }
-    file.save_to_path(path, WriteOptions::default()).map_err(fetch_error)
   }
 }
 

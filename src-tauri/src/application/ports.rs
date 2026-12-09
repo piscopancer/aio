@@ -10,7 +10,7 @@ use specta::Type;
 use super::downloads::DownloadRequest;
 use super::error::AppResult;
 use super::views::*;
-use crate::domain::artists::Artists;
+use crate::domain::artists::{ArtistRename, Artists};
 use crate::domain::download::{AudioQuality, Candidate, VideoFacts};
 use crate::domain::ids::{AlbumId, ArtistId, DownloadId, FolderId, PlayId, PlaylistId, TrackId};
 use crate::domain::library::{FolderPath, LibraryFolders};
@@ -83,6 +83,16 @@ pub struct AudioFile {
 /// The stored index of tracks that scans keep in sync with the disk.
 pub trait TrackIndex: Send + Sync {
   fn set_artist_cover(&self, artist: ArtistId, cover: Option<&str>) -> AppResult<()>;
+  fn artist_edit_target(&self, source: ArtistId, name: &str) -> AppResult<Option<ArtistId>>;
+  fn artist_edit_files(&self, source: ArtistId) -> AppResult<Vec<(TrackId, String)>>;
+  fn retag_artist(
+    &self,
+    source: ArtistId,
+    target: Option<ArtistId>,
+    rename: &ArtistRename<'_>,
+    cover: &CoverChange,
+    files: Option<&[AudioFile]>,
+  ) -> AppResult<Vec<(AlbumId, AlbumId)>>;
   /// Path and modification time of every indexed file under a folder.
   fn indexed_files(&self, folder: &FolderPath) -> AppResult<Vec<AudioFile>>;
   fn index_tracks(&self, folder: &FolderPath, tracks: &[ScannedTrack]) -> AppResult<()>;
@@ -152,6 +162,12 @@ pub trait SongFiles: Send + Sync {
     index: &mut dyn FnMut(&[AudioFile]) -> AppResult<()>,
   ) -> AppResult<()>;
   fn rename_genre(&self, path: &Path, name: &str, new_name: &str) -> AppResult<Vec<String>>;
+  fn write_artist_credits(
+    &self,
+    paths: &[String],
+    rename: &ArtistRename<'_>,
+    index: &mut dyn FnMut(&[AudioFile]) -> AppResult<()>,
+  ) -> AppResult<()>;
   /// The lyrics the file holds in its tags, or else in a `.lrc` file beside it; blank text counts as none.
   fn lyrics(&self, path: &Path) -> AppResult<Option<String>>;
   /// Writes LRC or plain text into the file's lyrics tag.

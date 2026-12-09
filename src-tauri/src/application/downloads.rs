@@ -35,6 +35,7 @@ pub struct DownloadRequest {
   pub title: String,
   pub artists: Vec<String>,
   pub album: Option<String>,
+  pub duration_ms: Option<u32>,
   pub year: Option<u16>,
   pub quality: AudioQuality,
   /// A folder for this download only; null uses the folder from the settings.
@@ -500,6 +501,7 @@ impl DownloadService {
         title: song.title,
         artists: song.artists,
         album: song.album,
+        duration_ms: song.duration_ms,
         cover: None,
         year: None,
         quality: AudioQuality::Original,
@@ -618,7 +620,7 @@ impl DownloadService {
       let stage = match outcome {
         Some(DownloadOutcome::Done(track_id)) => DownloadStage::Done { track_id },
         Some(DownloadOutcome::Failed(error)) => DownloadStage::Failed {
-          error: AppError::Fetch(error),
+          error: AppError::from_download_failure(error),
         },
         None => DownloadStage::Queued,
       };
@@ -704,11 +706,23 @@ impl DownloadService {
 
   /// Stops a running download, removes what it wrote so far and takes it off the list.
   pub fn cancel(&self, id: DownloadId) {
-    if let Some(cancelled) = lock(&self.cancels).get(&id) {
+    {
+      let mut cancels = lock(&self.cancels);
+      let Some(cancelled) = cancels.remove(&id) else {
+        return;
+      };
       cancelled.store(true, Ordering::Relaxed);
     }
     self.update(|downloads| downloads.retain(|d| d.id != id));
     self.forget(id);
+  }
+
+  /// Claims the job for library import before it can be cancelled.
+  fn begin_import(&self, id: DownloadId) -> AppResult<()> {
+    lock(&self.cancels)
+      .remove(&id)
+      .map(|_| ())
+      .ok_or_else(|| AppError::Fetch("the download was cancelled".into()))
   }
 
   /// Removes a finished or failed download from the list.
@@ -760,6 +774,7 @@ impl DownloadService {
       && !request.playlist_ids.is_empty()
       && self.queries.tracks_by_ids(&[track])?.iter().any(|track| Path::new(&track.path).is_file())
     {
+      self.begin_import(id)?;
       for playlist in &request.playlist_ids {
         self.playlists.add_tracks(*playlist, &[track])?;
       }
@@ -788,7 +803,7 @@ impl DownloadService {
       cancelled,
     };
     if let Err(first) = self.fetch(id, &job) {
-      if cancelled.load(Ordering::Relaxed) {
+      if cancelled.load(Ordering::Relaxed) || matches!(&first, AppError::YoutubeDownloadBlocked(_)) {
         return Err(first);
       }
       // an outdated extractor is the usual reason; update it and try once more
@@ -803,7 +818,12 @@ impl DownloadService {
       return Err(AppError::Fetch("the download was cancelled".into()));
     }
     self.set_stage(id, DownloadStage::Tagging);
-    self.media.write_tags(target, &tags, request.cover.as_ref())?;
+    let written = self.media.write_tags(target, &tags, request.cover.as_ref());
+    if let Err(error) = self.begin_import(id) {
+      let _ = std::fs::remove_file(target);
+      return Err(error);
+    }
+    written?;
     let library_folder = self.library.ensure_folder(&folder)?;
     let track = self.library.index_file(&library_folder, target)?;
     for playlist in &request.playlist_ids {
@@ -879,12 +899,9 @@ impl DownloadService {
   }
 
   fn update(&self, change: impl FnOnce(&mut Vec<DownloadView>)) {
-    let snapshot = {
-      let mut downloads = lock(&self.downloads);
-      change(&mut downloads);
-      downloads.clone()
-    };
-    self.notifier.downloads_changed(&snapshot);
+    let mut downloads = lock(&self.downloads);
+    change(&mut downloads);
+    self.notifier.downloads_changed(&downloads);
   }
 }
 
@@ -970,6 +987,12 @@ fn view(
     // a new song always has a title, `SongTags::new` sees to it
     title: tags.title().unwrap_or_default().to_owned(),
     artist: tags.artists().map(Artists::credit).unwrap_or_default(),
+    artists: tags.artists().map(|artists| artists.names().to_vec()).unwrap_or_default(),
+    album: tags.album().map(str::to_owned),
+    album_artists: tags.album_owners().to_vec(),
+    year: tags.year(),
+    duration_ms: request.duration_ms.filter(|&duration| duration > 0),
+    playlist_ids: request.playlist_ids.clone(),
     cover: request.cover.clone(),
     folder: folder.to_string_lossy().into_owned(),
     stage,

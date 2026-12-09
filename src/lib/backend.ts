@@ -73,8 +73,10 @@ function announceFinished(before: DownloadView[], after: DownloadView[]) {
   for (const download of after) {
     const previous = before.find((d) => d.id === download.id)?.stage.kind
     if (previous === download.stage.kind) continue
-    if (download.stage.kind === 'done') toast.success(`Downloaded ${download.title}`)
-    else if (download.stage.kind === 'failed')
+    if (download.stage.kind === 'done') {
+      for (const id of download.playlistIds) void queryClient.invalidateQueries(queries.playlist(id))
+      toast.success(`Downloaded ${download.title}`)
+    } else if (download.stage.kind === 'failed')
       reportError(new CommandError(download.stage.error), `${download.title} failed`)
   }
 }

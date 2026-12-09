@@ -8,9 +8,10 @@ use super::error::{AppError, AppResult, Missing};
 use super::lyrics::LyricsService;
 use super::playback::{PlayerCommand, PlayerHandle};
 use super::ports::{AlbumShare, AudioFiles, CoverChange, LibraryQueries, Notifier, SongFiles, TrackIndex};
-use super::views::{Album, Track, TrackTags};
-use crate::domain::artists::Artists;
-use crate::domain::ids::{AlbumId, TrackId};
+use super::views::{Album, Artist, Track, TrackTags};
+use crate::domain::artists::{ArtistRename, Artists};
+use crate::domain::ids::{AlbumId, ArtistId, TrackId};
+use crate::domain::playback::PlaybackContext;
 use crate::domain::tags::{
   AlbumMove, AlbumTags, ReleaseType, SongTags, TagError, album_move, is_placeholder, own_album_artists,
 };
@@ -58,6 +59,21 @@ pub struct AlbumEdit {
 pub enum AlbumEditOutcome {
   Saved { id: AlbumId },
   NeedsMerge { album: Album },
+}
+
+#[derive(Debug, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtistEdit {
+  pub name: String,
+  pub cover: CoverChange,
+  pub merge_into: Option<ArtistId>,
+}
+
+#[derive(Debug, Serialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ArtistEditOutcome {
+  Saved { id: ArtistId },
+  NeedsMerge { artist: Artist },
 }
 
 /// Reading and editing the tags of songs, keeping every song of an album on that album's artists, cover, year and
@@ -243,9 +259,65 @@ impl TagService {
       (written.and(refreshed), fresh)
     })?;
     if let Some(target) = target {
-      self.player.send(PlayerCommand::AlbumMerged { source: id, target });
+      self.player.send(PlayerCommand::ContextMerged {
+        source: PlaybackContext::Album { id },
+        target: PlaybackContext::Album { id: target },
+      });
     }
     Ok(AlbumEditOutcome::Saved { id: target.unwrap_or(id) })
+  }
+
+  pub fn edit_artist(&self, id: ArtistId, edit: ArtistEdit) -> AppResult<ArtistEditOutcome> {
+    let _writing = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
+    let source = self.queries.artist(id)?.artist;
+    let requested = ArtistRename::new(&source.name, &edit.name)?;
+    let target = self
+      .index
+      .artist_edit_target(id, requested.after())?
+      .map(|target| self.queries.artist(target).map(|detail| detail.artist))
+      .transpose()?;
+    let target_id = target.as_ref().map(|artist| artist.id);
+    if let Some(artist) = target.as_ref().filter(|artist| Some(artist.id) != edit.merge_into) {
+      return Ok(ArtistEditOutcome::NeedsMerge { artist: artist.clone() });
+    }
+    if let Some(confirmed) = edit.merge_into && target_id.is_none() {
+      return Err(AppError::NotFound(Missing::Artist(confirmed)));
+    }
+
+    let name = target.as_ref().map_or(requested.after(), |artist| artist.name.as_str());
+    let rename = ArtistRename::new(&source.name, name)?;
+    if !rename.changed() {
+      self.index.retag_artist(id, target_id, &rename, &edit.cover, None)?;
+      return Ok(ArtistEditOutcome::Saved { id });
+    }
+
+    let (ids, paths): (Vec<_>, Vec<_>) = self.index.artist_edit_files(id)?.into_iter().unzip();
+    let previous = self.queries.tracks_by_ids(&ids)?;
+    let mut albums = Vec::new();
+    self.player.while_released(paths.clone(), || {
+      let written = self.songs.write_artist_credits(&paths, &rename, &mut |files| {
+        albums = self.index.retag_artist(id, target_id, &rename, &edit.cover, Some(files))?;
+        Ok(())
+      });
+      let fresh = self.queries.tracks_by_ids(&ids).unwrap_or_default();
+      if written.is_ok() && let Err(error) = self.lyrics.refresh_missing_after_tag_edit(&previous, &fresh) {
+        eprintln!("could not refresh lyrics after changing artist {}: {error}", id.0);
+      }
+      (written, fresh)
+    })?;
+    for (source, target) in albums {
+      self.player.send(PlayerCommand::ContextMerged {
+        source: PlaybackContext::Album { id: source },
+        target: PlaybackContext::Album { id: target },
+      });
+    }
+    if let Some(target) = target_id {
+      self.player.send(PlayerCommand::ContextMerged {
+        source: PlaybackContext::Artist { id },
+        target: PlaybackContext::Artist { id: target },
+      });
+    }
+    Ok(ArtistEditOutcome::Saved { id: target_id.unwrap_or(id) })
   }
 
   fn plan(&self, track: &Track, tags: SongTags, cover: CoverChange, can_rehome_album: bool) -> AppResult<Rewrite> {

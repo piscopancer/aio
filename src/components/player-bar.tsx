@@ -45,9 +45,9 @@ import { cn } from '@/lib/utils'
 /** Bottom bar: the current track, transport controls with the seek bar, then queue and volume. */
 export function PlayerBar() {
   return (
-    <footer className="grid h-[4.5rem] grid-cols-[minmax(11rem,30%)_minmax(0,40%)_minmax(11rem,30%)] items-center px-2">
+    <footer className="grid h-22 grid-cols-[minmax(11rem,30%)_minmax(0,40%)_minmax(11rem,30%)] items-center px-2">
       <NowPlaying />
-      <Transport />
+      <Transport className="gap-2 pt-1.5" />
       <div className="flex items-center justify-end gap-2 pr-2">
         <PanelToggle panel="lyrics" label="Lyrics" keys={LYRICS_KEYS}>
           <MicVocalIcon />
@@ -105,7 +105,7 @@ const toggledClass =
   'text-primary hover:text-primary-hover after:absolute after:bottom-0 after:size-1 after:rounded-full after:bg-current'
 
 /** Shuffle, previous, play or pause, next and repeat, with the seek bar under them. */
-export function Transport() {
+export function Transport({ className }: Pick<ComponentProps<'div'>, 'className'>) {
   const hasTrack = usePlayer((state) => state.index !== null)
   const isPlaying = usePlayer((state) => state.isPlaying)
   const shuffle = usePlayer((state) => state.shuffle)
@@ -114,7 +114,7 @@ export function Transport() {
   const PlayPauseIcon = isPlaying ? PauseIcon : PlayIcon
 
   return (
-    <div className="flex flex-col items-center gap-1">
+    <div className={cn('flex flex-col items-center gap-1', className)}>
       <div className="flex items-center gap-4">
         <Hint label={shuffle ? 'Disable shuffle' : 'Enable shuffle'} keys={SHUFFLE_KEYS}>
           <Button

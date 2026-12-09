@@ -1,4 +1,4 @@
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import {
   ChevronDownIcon,
@@ -9,6 +9,7 @@ import {
   PauseIcon,
   PlayIcon,
   TriangleAlertIcon,
+  XIcon,
 } from 'lucide-react'
 import {
   type DragEvent,
@@ -22,25 +23,32 @@ import {
   useRef,
   useState,
 } from 'react'
-import type { PlaybackContext, Presence, Track, TrackId } from '@/bindings'
+import type { Album, DownloadView, PlaybackContext, Presence, Track, TrackId } from '@/bindings'
 import { ArtistLinks } from '@/components/artist-menu'
-import { Cover } from '@/components/cover'
+import { Cover, SourceCover } from '@/components/cover'
+import { downloadButtonPercent, isActive, stageLabel } from '@/components/downloads-button'
+import { Equalizer } from '@/components/equalizer'
 import { Hint } from '@/components/hint'
 import { Marquee } from '@/components/marquee'
-import { Equalizer } from '@/components/equalizer'
 import { RecycleTrackDialog, TrackMenu, copyTrackFiles } from '@/components/track-menu'
+import { trackRowCoverClass, trackRowHeight } from '@/components/track-row-layout'
 import { type TrackRowStatus, trackArtistText, trackTitleColor } from '@/components/track-text'
 import { startTrackDrag } from '@/lib/dnd'
 import { formatClock } from '@/lib/format'
 import { useLocateRequest } from '@/lib/locate'
 import { contextKey, currentItem, player, showOrder, useIsPlayingFrom, usePlayer } from '@/lib/player'
-import { mutations } from '@/lib/query'
-import { matchesFirst, trackMatcher } from '@/lib/search'
-import { type TrackSort, type TrackSortKey, cycleTrackSort, sortTracks, useTrackSorts } from '@/lib/track-sort'
+import { mutations, queries } from '@/lib/query'
+import { matcher, matchesFirst, trackMatcher } from '@/lib/search'
+import {
+  type TrackSort,
+  type TrackSortKey,
+  artistTrackOrder,
+  cycleTrackSort,
+  sortTracks,
+  useTrackSorts,
+} from '@/lib/track-sort'
 import { cn } from '@/lib/utils'
 import { useMainListVirtualizer } from '@/lib/virtual'
-
-const ROW_HEIGHT = 56
 
 /** Album pages drop the album column and the per-row artwork, every other view shows both. */
 const columns = {
@@ -52,6 +60,8 @@ type DropEdge = 'before' | 'after'
 
 type TrackTableProps = {
   tracks: Track[]
+  downloads?: readonly TrackDownload[]
+  artistAlbums?: readonly Album[]
   context: PlaybackContext
   query: string
 }
@@ -59,29 +69,93 @@ type TrackTableProps = {
 type Selection = { ids: ReadonlySet<TrackId>; anchor: TrackId | null }
 const emptySelection: Selection = { ids: new Set(), anchor: null }
 
+type TrackDownload = ReturnType<typeof trackDownload>
+const noDownloads: readonly TrackDownload[] = []
+
+function trackDownload({ id, title, artist, artists, album, albumArtists, year, durationMs, cover }: DownloadView) {
+  return {
+    kind: 'download' as const,
+    id,
+    title,
+    artist,
+    artists,
+    album,
+    albumArtists,
+    year,
+    durationMs,
+    cover,
+    discNo: null,
+    trackNo: null,
+  }
+}
+
+export function useTrackDownloads(includes: (download: DownloadView) => boolean) {
+  const { data = noDownloads } = useQuery({
+    ...queries.downloads(),
+    select: (downloads) =>
+      downloads.filter((download) => isActive(download.stage) && includes(download)).map(trackDownload),
+  })
+  return data
+}
+
 /** Virtualized track list of a view, sortable by its column headers; playing from it makes `context` the playback context, in the order shown. */
 export function TrackTable(props: TrackTableProps) {
   return <TrackTableView key={contextKey(props.context)} {...props} />
 }
 
-function TrackTableView({ tracks: pageTracks, context: pageContext, query }: TrackTableProps) {
+function TrackTableView({
+  tracks: pageTracks,
+  downloads = noDownloads,
+  artistAlbums,
+  context: pageContext,
+  query,
+}: TrackTableProps) {
   const key = contextKey(pageContext)
   // pages build a fresh context object on every render, which would defeat the memoized rows
   const context = useMemo(() => pageContext, [key])
   const layout = context.kind === 'album' ? 'album' : 'full'
   const sort = useTrackSorts((sorts) => sorts[context.kind])
   const tracks = useMemo(() => sortTracks(pageTracks, sort), [pageTracks, sort])
-  const rows = useMemo(() => matchesFirst(tracks, trackMatcher(query)), [tracks, query])
-  const grouped = rows[0]?.match === true && rows.at(-1)?.match === false
+  const trackRows = useMemo(() => matchesFirst(tracks, trackMatcher(query)), [tracks, query])
+  const rows = useMemo(() => {
+    if (downloads.length === 0) return trackRows
+    const items: (Track | TrackDownload)[] = [...pageTracks]
+    if (sort === undefined && layout === 'album') {
+      for (const download of downloads) {
+        const index = items.findIndex(
+          (item) => item.discNo !== null || item.trackNo !== null || item.title > download.title,
+        )
+        items.splice(index < 0 ? items.length : index, 0, download)
+      }
+    } else if (sort === undefined && artistAlbums !== undefined) {
+      const { orderOf, compare } = artistTrackOrder(artistAlbums)
+      const orders = items.map(orderOf)
+      for (const download of downloads) {
+        const order = orderOf(download)
+        const before = orders.findIndex((other) => compare(order, other) < 0)
+        const index = before < 0 ? items.length : before
+        items.splice(index, 0, download)
+        orders.splice(index, 0, order)
+      }
+    } else {
+      items.push(...downloads)
+    }
+    const matchesDownload = matcher(query)
+    const matchesTrack = trackMatcher(query)
+    return matchesFirst(sortTracks(items, sort), (item) =>
+      'kind' in item ? matchesDownload(item.title, [item.artist, item.album]) : matchesTrack(item),
+    )
+  }, [artistAlbums, downloads, layout, pageTracks, query, sort, trackRows])
+  const grouped = trackRows[0]?.match === true && trackRows.at(-1)?.match === false
   // the player follows the order of the visible table when the rows have been rearranged
   useEffect(() => {
     if (sort === undefined && !grouped) return undefined
     return showOrder(
       context,
-      rows.map(({ item }) => item.id),
+      trackRows.map(({ item }) => item.id),
     )
-  }, [context, sort, grouped, rows])
-  const { listRef, items, totalSize, scrollMargin, centerRow } = useMainListVirtualizer(rows.length, ROW_HEIGHT)
+  }, [context, sort, grouped, trackRows])
+  const { listRef, items, totalSize, scrollMargin, centerRow } = useMainListVirtualizer(rows.length, trackRowHeight)
   const currentId = usePlayer((state) => currentItem(state)?.track.id)
   const isPlaying = usePlayer((state) => state.isPlaying)
   const playingHere = useIsPlayingFrom(context)
@@ -89,8 +163,8 @@ function TrackTableView({ tracks: pageTracks, context: pageContext, query }: Tra
   const [recycling, setRecycling] = useState<readonly Track[] | null>(null)
   const { mutate: removeFromPlaylist } = useMutation(mutations.removeFromPlaylist())
   const selectedTracks = useMemo(
-    () => rows.flatMap(({ item }) => (selection.ids.has(item.id) ? [item] : [])),
-    [rows, selection.ids],
+    () => trackRows.flatMap(({ item }) => (selection.ids.has(item.id) ? [item] : [])),
+    [trackRows, selection.ids],
   )
 
   const selectRow = useCallback(
@@ -104,11 +178,11 @@ function TrackTableView({ tracks: pageTracks, context: pageContext, query }: Tra
           return previous.ids.has(id) ? previous : { ids: new Set([id]), anchor: id }
         }
         if (shiftKey) {
-          const anchor = rows.findIndex(({ item }) => item.id === previous.anchor)
-          const target = rows.findIndex(({ item }) => item.id === id)
+          const anchor = trackRows.findIndex(({ item }) => item.id === previous.anchor)
+          const target = trackRows.findIndex(({ item }) => item.id === id)
           if (anchor >= 0 && target >= 0) {
             const ids = new Set(toggle ? previous.ids : undefined)
-            for (const { item } of rows.slice(Math.min(anchor, target), Math.max(anchor, target) + 1)) {
+            for (const { item } of trackRows.slice(Math.min(anchor, target), Math.max(anchor, target) + 1)) {
               ids.add(item.id)
             }
             return { ids, anchor: previous.anchor }
@@ -123,7 +197,7 @@ function TrackTableView({ tracks: pageTracks, context: pageContext, query }: Tra
         return { ids: new Set([id]), anchor: id }
       })
     },
-    [listRef, rows],
+    [listRef, trackRows],
   )
 
   const handleSelectionKeys = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -132,7 +206,7 @@ function TrackTableView({ tracks: pageTracks, context: pageContext, query }: Tra
     const withControl = event.ctrlKey || event.metaKey
     if (withControl && event.code === 'KeyA') {
       event.preventDefault()
-      setSelection({ ids: new Set(rows.map(({ item }) => item.id)), anchor: rows[0]?.item.id ?? null })
+      setSelection({ ids: new Set(trackRows.map(({ item }) => item.id)), anchor: trackRows[0]?.item.id ?? null })
     } else if (withControl && event.code === 'KeyC' && selectedTracks.length > 0) {
       event.preventDefault()
       if (!event.repeat) copyTrackFiles(selectedTracks)
@@ -155,7 +229,7 @@ function TrackTableView({ tracks: pageTracks, context: pageContext, query }: Tra
   // a passive effect, so the song is centred after the main view has put back the scroll of the page it opened
   useEffect(() => {
     if (locate?.key !== key) return
-    const index = rows.findIndex(({ item }) => item.id === locate.trackId)
+    const index = rows.findIndex(({ item }) => !('kind' in item) && item.id === locate.trackId)
     if (index < 0) return
     useLocateRequest.setState({ request: null })
     setSelection({ ids: new Set([locate.trackId]), anchor: locate.trackId })
@@ -213,27 +287,31 @@ function TrackTableView({ tracks: pageTracks, context: pageContext, query }: Tra
           return (
             // scrolling only moves this wrapper; the memoized row inside renders again only when its own data changes
             <div
-              key={track.id}
+              key={'kind' in track ? `download-${track.id}` : track.id}
               className="absolute top-0 left-0 w-full"
               style={{
-                height: ROW_HEIGHT,
+                height: trackRowHeight,
                 transform: `translateY(${item.start - scrollMargin}px)`,
               }}
             >
-              <TrackRow
-                track={track}
-                context={context}
-                layout={layout}
-                position={layout === 'album' ? (track.trackNo ?? item.index + 1) : item.index + 1}
-                status={statusOf(track.id)}
-                selected={selection.ids.has(track.id)}
-                selection={selection.ids.has(track.id) && selectedTracks.length > 1 ? selectedTracks : undefined}
-                dimmed={!match}
-                dropEdge={reorder?.drop?.trackId === track.id ? reorder.drop.edge : undefined}
-                reorder={reorder?.handlers}
-                onSelect={selectRow}
-                onRecycle={setRecycling}
-              />
+              {'kind' in track ? (
+                <DownloadingTrackRow download={track} layout={layout} dimmed={!match} />
+              ) : (
+                <TrackRow
+                  track={track}
+                  context={context}
+                  layout={layout}
+                  position={layout === 'album' ? (track.trackNo ?? item.index + 1) : item.index + 1}
+                  status={statusOf(track.id)}
+                  selected={selection.ids.has(track.id)}
+                  selection={selection.ids.has(track.id) && selectedTracks.length > 1 ? selectedTracks : undefined}
+                  dimmed={!match}
+                  dropEdge={reorder?.drop?.trackId === track.id ? reorder.drop.edge : undefined}
+                  reorder={reorder?.handlers}
+                  onSelect={selectRow}
+                  onRecycle={setRecycling}
+                />
+              )}
             </div>
           )
         })}
@@ -248,6 +326,75 @@ function TrackTableView({ tracks: pageTracks, context: pageContext, query }: Tra
     </div>
   )
 }
+
+const DownloadingTrackRow = memo(function DownloadingTrackRow({
+  download,
+  layout,
+  dimmed,
+}: {
+  download: TrackDownload
+  layout: keyof typeof columns
+  dimmed: boolean
+}) {
+  const cancel = useMutation(mutations.cancelDownload())
+  const { data: stage } = useQuery({
+    ...queries.downloads(),
+    select: (downloads) => downloads.find(({ id }) => id === download.id)?.stage,
+  })
+  if (stage === undefined || !isActive(stage)) return null
+  const percent = downloadButtonPercent(stage)
+
+  return (
+    <div className={cn('size-full', dimmed && 'opacity-35')}>
+      <div className={cn('grid size-full items-center gap-4 rounded-md px-4 motion-safe:animate-pulse', columns[layout])}>
+        <Hint label={stageLabel(stage)}>
+          <button
+            type="button"
+            aria-label={`Cancel downloading ${download.title}`}
+            aria-disabled={cancel.isPending}
+            className="group/cancel relative grid size-6 cursor-pointer place-items-center justify-self-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+            onClick={() => {
+              if (!cancel.isPending) cancel.mutate(download.id)
+            }}
+          >
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="absolute inset-0 size-full -rotate-90">
+              <circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="2" className="text-foreground/20" />
+              {percent > 0 && (
+                <circle
+                  cx="12"
+                  cy="12"
+                  r="10"
+                  pathLength="100"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeDasharray={100}
+                  strokeDashoffset={100 - percent}
+                  className="text-primary motion-safe:transition-[stroke-dashoffset]"
+                />
+              )}
+            </svg>
+            <XIcon
+              aria-hidden="true"
+              className="size-3 opacity-0 group-focus-visible/cancel:opacity-100 group-hover/cancel:opacity-100"
+            />
+          </button>
+        </Hint>
+        <div className="flex min-w-0 items-center gap-3">
+          {layout === 'full' && <SourceCover source={download.cover} className={trackRowCoverClass} />}
+          <div className="flex min-w-0 flex-col">
+            <Marquee className="text-base">{download.title}</Marquee>
+            {download.artist !== '' && <Marquee className={trackArtistText}>{download.artist}</Marquee>}
+          </div>
+        </div>
+        {layout === 'full' && <Marquee className="text-sm text-muted-foreground">{download.album}</Marquee>}
+        <span className="pr-4 text-right text-sm text-muted-foreground tabular-nums">
+          {download.durationMs === null ? null : formatClock(download.durationMs)}
+        </span>
+      </div>
+    </div>
+  )
+})
 
 /** One track of the table with its menus and links, the costly part of a frame while scrolling. */
 const TrackRow = memo(function TrackRow({
@@ -313,7 +460,7 @@ const TrackRow = memo(function TrackRow({
           <UnplayableMark presence={track.presence} />
         )}
         <div className="flex min-w-0 items-center gap-3">
-          {layout === 'full' && <Cover src={track.cover} kind="track" className="size-10 rounded-sm" />}
+          {layout === 'full' && <Cover src={track.cover} kind="track" className={trackRowCoverClass} />}
           <div className="flex min-w-0 flex-col">
             <Marquee className={cn('text-base', trackTitleColor[status])}>{track.title}</Marquee>
             <ArtistLinks artists={track.artists} className={trackArtistText} />

@@ -83,6 +83,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
       commands::track_tags,
       commands::edit_track,
       commands::edit_album,
+      commands::edit_artist,
       commands::rename_genre,
       commands::copy_track_files,
       commands::recycle_track_files,

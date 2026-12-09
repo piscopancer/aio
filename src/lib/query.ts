@@ -5,6 +5,7 @@ import { readText } from '@tauri-apps/plugin-clipboard-manager'
 import {
   type AlbumEdit,
   type AlbumId,
+  type ArtistEdit,
   type ArtistId,
   type DownloadId,
   type DownloadRequest,
@@ -28,13 +29,13 @@ import {
 import { toast } from 'sonner'
 import { reportError } from '@/lib/errors'
 import { plural } from '@/lib/format'
-import { type CommandError, commands, unwrap } from '@/lib/ipc'
+import { type CommandError, type LibraryDetailKind, commands, isMissingLibraryDetail, unwrap } from '@/lib/ipc'
 
 declare module '@tanstack/react-query' {
   interface Register {
     defaultError: CommandError
     /** `inline` queries show their error where they are used instead of as a toast. */
-    queryMeta: { inline?: boolean }
+    queryMeta: { inline?: boolean; redirectOnMissing?: LibraryDetailKind }
   }
 }
 
@@ -43,7 +44,8 @@ export const queryClient = new QueryClient({
   defaultOptions: { queries: { staleTime: Infinity, retry: false } },
   queryCache: new QueryCache({
     onError: (error, query) => {
-      if (query.meta?.inline !== true) reportError(error)
+      if (query.meta?.inline === true || isMissingLibraryDetail(error, query.meta?.redirectOnMissing)) return
+      reportError(error)
     },
   }),
   mutationCache: new MutationCache({ onError: (error) => reportError(error) }),
@@ -435,6 +437,13 @@ export const mutations = {
   editAlbum: () =>
     mutationOptions({
       mutationFn: ({ id, edit }: { id: AlbumId; edit: AlbumEdit }) => unwrap(commands.editAlbum(id, edit)),
+      onSettled: async (outcome) => {
+        if (outcome?.kind === 'saved') await refreshLyrics()
+      },
+    }),
+  editArtist: () =>
+    mutationOptions({
+      mutationFn: ({ id, edit }: { id: ArtistId; edit: ArtistEdit }) => unwrap(commands.editArtist(id, edit)),
       onSettled: async (outcome) => {
         if (outcome?.kind === 'saved') await refreshLyrics()
       },

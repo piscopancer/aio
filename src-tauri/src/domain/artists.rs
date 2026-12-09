@@ -1,7 +1,7 @@
 //! The artists credited on a song: an ordered list with the main artist first, as files and streaming sites name
 //! them, and the rule that splits one written-out credit like "A feat. B" into its names.
 
-use super::tags::TagError;
+use super::tags::{TagError, is_placeholder};
 
 /// Separator of the credit Aio writes into the plain artist tag for players that read only that one.
 const CREDIT_SEPARATOR: &str = ", ";
@@ -63,6 +63,46 @@ impl Artists {
   /// All names in one line, as written into the plain artist tag and shown where a list does not fit.
   pub fn credit(&self) -> String {
     self.0.join(CREDIT_SEPARATOR)
+  }
+}
+
+/// Replaces one indexed name wherever it occurs in a file's ordered credits.
+pub struct ArtistRename<'a> {
+  before: &'a str,
+  after: &'a str,
+}
+
+impl<'a> ArtistRename<'a> {
+  pub fn new(before: &'a str, after: &'a str) -> Result<Self, TagError> {
+    let after = after.trim();
+    if after.is_empty() || after.contains('\0') || is_placeholder(after) {
+      return Err(TagError::ArtistEmpty);
+    }
+    Ok(Self { before, after })
+  }
+
+  pub fn before(&self) -> &str {
+    self.before
+  }
+
+  pub fn after(&self) -> &str {
+    self.after
+  }
+
+  pub fn changed(&self) -> bool {
+    self.before != self.after
+  }
+
+  pub fn credit(&self, artists: Option<&Artists>) -> Option<Artists> {
+    let artists = artists?;
+    Artists::new(artists.names().iter().map(|name| {
+      if name.eq_ignore_ascii_case(self.before) {
+        self.after
+      } else {
+        name.as_str()
+      }
+    }))
+    .ok()
   }
 }
 

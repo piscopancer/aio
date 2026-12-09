@@ -29,8 +29,8 @@ function typosAllowed(word: string) {
   return word.length < 7 ? 1 : 2
 }
 
-/** Fewest edits (insert, delete, replace, swap of neighbours) turning `word` into the start of `target`. */
-function prefixDistance(word: string, target: string) {
+/** Fewest edits (insert, delete, replace, swap of neighbours) turning a word into the target or its prefix. */
+function editDistance(word: string, target: string, prefix: boolean) {
   const rows = [Array.from({ length: target.length + 1 }, (_, j) => j)]
   for (let i = 1; i <= word.length; i++) {
     const row = [i]
@@ -43,8 +43,18 @@ function prefixDistance(word: string, target: string) {
     }
     rows.push(row)
   }
-  // the last row holds the cost against every prefix of the target, the best of which is the answer
-  return Math.min(...(rows[word.length] ?? []))
+  const last = rows[word.length] ?? []
+  return prefix ? Math.min(...last) : (last[target.length] ?? Infinity)
+}
+
+export const searchNameKey = (name: Track['title']) => wordsOf(name).join('')
+
+/** Compares complete normalized names with the same typo limits as library search. */
+export function similarNameKeys(left: ReturnType<typeof searchNameKey>, right: ReturnType<typeof searchNameKey>) {
+  if (left === '' || right === '') return false
+  if (left === right) return true
+  const allowed = typosAllowed(left.length <= right.length ? left : right)
+  return allowed > 0 && Math.abs(left.length - right.length) <= allowed && editDistance(left, right, false) <= allowed
 }
 
 /** Cost of matching one query word against one word of an item, lower is better: 0 when the item word starts with it, 1 when it sits inside it, 2 and up per typo; null when it does not match. */
@@ -55,7 +65,7 @@ function wordCost(query: string, target: string) {
   if (allowed === 0) return null
   // a typo in the first letter is rare and lets far too much through
   if (query[0] !== target[0] && query[1] !== target[1]) return null
-  const typos = prefixDistance(query, target.slice(0, query.length + allowed))
+  const typos = editDistance(query, target.slice(0, query.length + allowed), true)
   return typos <= allowed ? 1 + typos : null
 }
 

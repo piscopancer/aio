@@ -1,5 +1,5 @@
-import { useSuspenseQuery } from '@tanstack/react-query'
-import { createFileRoute } from '@tanstack/react-router'
+import { queryOptions, useSuspenseQuery } from '@tanstack/react-query'
+import { Navigate, createFileRoute, redirect } from '@tanstack/react-router'
 import { DownloadIcon, EllipsisIcon, PencilIcon } from 'lucide-react'
 import { useState } from 'react'
 import type { AlbumId } from '@/bindings'
@@ -11,16 +11,27 @@ import { MetaStat, MetaStats, PageHeader } from '@/components/page-header'
 import { PinButton } from '@/components/pin-controls'
 import { PlayButton } from '@/components/play-button'
 import { TrackSearchActions, useTrackSearch } from '@/components/track-search-field'
-import { TrackTable } from '@/components/track-table'
+import { TrackTable, useTrackDownloads } from '@/components/track-table'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { downloadsIntoAlbum } from '@/lib/downloads'
 import { releaseLabel } from '@/lib/format'
+import { isMissingLibraryDetail } from '@/lib/ipc'
 import { idParam } from '@/lib/params'
 import { queries } from '@/lib/query'
 
+const albumPageQuery = (id: AlbumId) => queryOptions({ ...queries.album(id), meta: { redirectOnMissing: 'album' } })
+
 export const Route = createFileRoute('/albums/$albumId')({
   params: idParam('albumId'),
-  loader: ({ context, params }) => context.queryClient.ensureQueryData(queries.album(params.albumId)),
+  loader: async ({ context, params }) => {
+    try {
+      return await context.queryClient.fetchQuery(albumPageQuery(params.albumId))
+    } catch (error) {
+      if (isMissingLibraryDetail(error, 'album')) throw redirect({ to: '/', replace: true })
+      throw error
+    }
+  },
   component: AlbumPage,
 })
 
@@ -28,12 +39,16 @@ function AlbumPage() {
   const { albumId } = Route.useParams()
   const {
     data: { album, tracks },
-  } = useSuspenseQuery(queries.album(albumId))
+    error,
+  } = useSuspenseQuery(albumPageQuery(albumId))
   const [editing, setEditing] = useState<AlbumId | null>(null)
   const context = { kind: 'album', id: album.id } as const
+  const downloads = useTrackDownloads((download) => downloadsIntoAlbum(download, album))
   const [query, setQuery] = useTrackSearch(context)
   const downloadQuery = [...album.artists.map(({ name }) => name), album.title].join(' ')
   const openEditor = () => setEditing(album.id)
+
+  if (isMissingLibraryDetail(error, 'album')) return <Navigate to="/" replace />
 
   return (
     <>
@@ -89,7 +104,7 @@ function AlbumPage() {
           </DownloadDialog>
         </TrackSearchActions>
       </PageHeader>
-      <TrackTable tracks={tracks} context={context} query={query} />
+      <TrackTable tracks={tracks} downloads={downloads} context={context} query={query} />
       {editing === album.id && (
         <AlbumEditDialog
           key={album.id}

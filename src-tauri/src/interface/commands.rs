@@ -15,7 +15,7 @@ use crate::application::playback::{PlayerCommand, PlayerHandle};
 use crate::application::playlists::PlaylistService;
 use crate::application::ports::{LibraryQueries, WindowSettingsStore};
 use crate::application::tag_search::{TagSearchQuery, TagSearchService};
-use crate::application::tags::{AlbumEdit, AlbumEditOutcome, TagService, TrackEdit};
+use crate::application::tags::{AlbumEdit, AlbumEditOutcome, ArtistEdit, ArtistEditOutcome, TagService, TrackEdit};
 use crate::application::transcription::TranscriptionService;
 use crate::application::views::*;
 use crate::domain::ids::{AlbumId, ArtistId, DownloadId, FolderId, PlaylistId, TrackId};
@@ -374,6 +374,14 @@ pub async fn edit_album(state: Ctx<'_>, id: AlbumId, edit: AlbumEdit) -> AppResu
   let tags = state.tags.clone();
   let library = state.library.clone();
   blocking(move || library.while_not_scanning(|| tags.edit_album(id, edit))).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn edit_artist(state: Ctx<'_>, id: ArtistId, edit: ArtistEdit) -> AppResult<ArtistEditOutcome> {
+  let tags = state.tags.clone();
+  let library = state.library.clone();
+  blocking(move || library.while_not_scanning(|| tags.edit_artist(id, edit))).await
 }
 
 /// Renames a genre in each library audio file that contains it.

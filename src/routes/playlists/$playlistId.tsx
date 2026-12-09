@@ -11,7 +11,7 @@ import { PinButton } from '@/components/pin-controls'
 import { PlayButton } from '@/components/play-button'
 import { type PlaylistDialog, PlaylistDialogs } from '@/components/playlist-dialogs'
 import { TrackSearchActions, useTrackSearch } from '@/components/track-search-field'
-import { TrackTable } from '@/components/track-table'
+import { TrackTable, useTrackDownloads } from '@/components/track-table'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { idParam } from '@/lib/params'
@@ -30,6 +30,7 @@ function PlaylistPage() {
   } = useSuspenseQuery(queries.playlist(playlistId))
   const [dialog, setDialog] = useState<PlaylistDialog>(null)
   const context = { kind: 'playlist', id: playlist.id } as const
+  const downloads = useTrackDownloads((download) => download.playlistIds.includes(playlist.id))
   const [query, setQuery] = useTrackSearch(context)
 
   return (
@@ -78,10 +79,10 @@ function PlaylistPage() {
           </DownloadDialog>
         </TrackSearchActions>
       </PageHeader>
-      {tracks.length === 0 ? (
+      {tracks.length === 0 && downloads.length === 0 ? (
         <EmptyState title="This playlist is empty">Add songs from your library or download a new song.</EmptyState>
       ) : (
-        <TrackTable tracks={tracks} context={context} query={query} />
+        <TrackTable tracks={tracks} downloads={downloads} context={context} query={query} />
       )}
       <PlaylistDialogs playlist={playlist} open={dialog} onClose={() => setDialog(null)} />
     </>

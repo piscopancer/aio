@@ -1,6 +1,6 @@
 import { useMutation } from '@tanstack/react-query'
 import { open } from '@tauri-apps/plugin-dialog'
-import { ImageIcon, LoaderCircleIcon, XIcon } from 'lucide-react'
+import { LoaderCircleIcon, XIcon } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { mutations } from '@/lib/query'
@@ -12,7 +12,6 @@ const IMAGE_EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp']
 /** Square artwork that picks an image file on click and stores a cropped copy, with a cross that drops the image. */
 export function CoverPicker({
   animated = false,
-  label = 'Choose image',
   removable,
   onPick,
   onRemove,
@@ -21,7 +20,6 @@ export function CoverPicker({
   children,
 }: {
   animated?: boolean
-  label?: string
   removable: boolean
   /** Receives the path of the stored square copy. */
   onPick: (path: string) => void
@@ -32,8 +30,9 @@ export function CoverPicker({
   children: ReactNode
 }) {
   const importCover = useMutation(mutations.importCover())
+  const label = 'Upload'
   return (
-    <div className={cn('group relative aspect-square shrink-0', className)}>
+    <div data-busy={importCover.isPending} className={cn('group relative aspect-square shrink-0', className)}>
       <button
         type="button"
         aria-label={label}
@@ -50,16 +49,14 @@ export function CoverPicker({
           }
         }}
       >
-        {children}
+        <div className="size-full transition-[filter] group-hover:brightness-40 group-has-focus-visible:brightness-40 group-data-[busy=true]:brightness-40">
+          {children}
+        </div>
         <span
-          data-busy={importCover.isPending}
-          className="absolute inset-0 flex flex-col items-center justify-center gap-2 rounded-md bg-black/60 text-sm font-semibold opacity-0 transition-opacity group-hover:opacity-100 group-has-focus-visible:opacity-100 data-[busy=true]:opacity-100"
+          aria-hidden="true"
+          className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-sm font-semibold opacity-0 transition-opacity group-hover:opacity-100 group-has-focus-visible:opacity-100 group-data-[busy=true]:opacity-100"
         >
-          {importCover.isPending ? (
-            <LoaderCircleIcon className="size-8 animate-spin" />
-          ) : (
-            <ImageIcon className="size-8" strokeWidth={1.5} />
-          )}
+          {importCover.isPending && <LoaderCircleIcon className="size-8 animate-spin" />}
           {label}
         </span>
       </button>

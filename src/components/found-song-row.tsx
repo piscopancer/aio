@@ -1,9 +1,11 @@
 import { LoaderCircleIcon, PauseIcon, PlayIcon } from 'lucide-react'
 import type { ComponentProps, ReactNode } from 'react'
-import type { DownloadView, FoundSong } from '@/bindings'
+import type { DownloadView, FoundSong, Track } from '@/bindings'
 import { SourceCover } from '@/components/cover'
+import { LibrarySongBadge, LibrarySongPreview, likelyLibraryRowClass } from '@/components/library-song-preview'
 import { SongDownloadButton } from '@/components/song-download-button'
 import { songResultLayout } from '@/components/song-result-skeletons'
+import { trackRowCoverClass, trackRowStyle } from '@/components/track-row-layout'
 import { formatClock } from '@/lib/format'
 import { type PreviewStatus, pausePreview, playPreview, usePreview } from '@/lib/preview'
 import { cn } from '@/lib/utils'
@@ -17,16 +19,24 @@ export function FoundSongRow({
   folder,
   playlistIds,
   compact = false,
+  matchLibraryRowSize = false,
   active,
   onHover,
+  libraryMatches,
+  showLibraryPreview = true,
+  onLocateMatch,
 }: Pick<ComponentProps<typeof SongDownloadButton>, 'folder' | 'playlistIds'> & {
   song: FoundSong
   download?: DownloadView | undefined
   downloadAction?: ReactNode
   onPick?: () => void
   compact?: boolean
+  matchLibraryRowSize?: boolean
   active?: boolean
   onHover?: () => void
+  libraryMatches?: readonly Track[]
+  showLibraryPreview?: boolean
+  onLocateMatch?: () => void
 }) {
   const source = compact ? 'search' : 'dialog'
   const status = usePreview((state) =>
@@ -46,22 +56,40 @@ export function FoundSongRow({
     </>
   )
 
+  const hoverMatches = showLibraryPreview && libraryMatches?.length ? libraryMatches : undefined
+  const action = downloadAction ?? (
+    <SongDownloadButton
+      song={song}
+      download={download}
+      showDownloadHint={hoverMatches === undefined}
+      {...(folder === undefined ? {} : { folder })}
+      {...(playlistIds === undefined ? {} : { playlistIds })}
+      className="relative z-10"
+    />
+  )
+  const badgedAction = <LibrarySongBadge>{action}</LibrarySongBadge>
+  const rowClass = matchLibraryRowSize ? songResultLayout.libraryRow : songResultLayout.dialogRow
   return (
     <div
       role={compact ? 'option' : undefined}
       aria-selected={active}
       data-active={active}
       onMouseMove={onHover}
+      style={!compact && matchLibraryRowSize ? trackRowStyle : undefined}
       className={cn(
-        compact ? songResultLayout.compactRow : songResultLayout.dialogRow,
+        compact ? songResultLayout.compactRow : rowClass,
         'group relative rounded-md',
         onPick === undefined ? 'bg-surface-hover' : 'hover:bg-surface-hover',
+        hoverMatches !== undefined && likelyLibraryRowClass,
         compact && 'data-[active=true]:bg-foreground/10',
         !compact && status !== null && 'sticky top-0 bottom-2 z-20 bg-secondary hover:bg-secondary',
       )}
     >
       <div className="relative z-10 shrink-0">
-        <FoundSongCover song={song} className={compact ? songResultLayout.compactCover : songResultLayout.dialogCover} />
+        <FoundSongCover
+          song={song}
+          className={compact || matchLibraryRowSize ? trackRowCoverClass : songResultLayout.dialogCover}
+        />
         <button
           type="button"
           data-song-preview
@@ -69,7 +97,8 @@ export function FoundSongRow({
           onClick={() => (status === 'playing' ? pausePreview() : void playPreview(song, source))}
           className={cn(
             'absolute inset-0 flex cursor-pointer items-center justify-center bg-black/50 text-white opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 [&_svg]:size-5',
-            compact ? 'rounded-sm group-data-[active=true]:opacity-100' : 'rounded-md',
+            compact || matchLibraryRowSize ? 'rounded-sm' : 'rounded-md',
+            compact && 'group-data-[active=true]:opacity-100',
             status !== null && 'opacity-100',
           )}
         >
@@ -92,15 +121,11 @@ export function FoundSongRow({
         </button>
       )}
       <FoundSongColumns song={song} compact={compact} />
-      {downloadAction ?? (
-        <SongDownloadButton
-          song={song}
-          download={download}
-          {...(folder === undefined ? {} : { folder })}
-          {...(playlistIds === undefined ? {} : { playlistIds })}
-          className="relative z-10"
-        />
-      )}
+      {hoverMatches !== undefined ? (
+        <LibrarySongPreview anchorToDownload tracks={hoverMatches} onLocate={onLocateMatch}>
+          {badgedAction}
+        </LibrarySongPreview>
+      ) : libraryMatches?.length ? badgedAction : action}
     </div>
   )
 }

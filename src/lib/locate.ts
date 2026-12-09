@@ -1,4 +1,4 @@
-import { linkOptions, useNavigate } from '@tanstack/react-router'
+import { type NavigateOptions, linkOptions, useNavigate } from '@tanstack/react-router'
 import { create } from 'zustand'
 import type { Folder, PlaybackContext, Track, TrackId } from '@/bindings'
 import { contextKey, currentItem, songsContext, usePlayer } from '@/lib/player'
@@ -47,9 +47,9 @@ export const useLocateRequest = create<{ request: { key: string; trackId: TrackI
 /** Opens a track table and asks it to select and centre the song. */
 export function useLocateTrack() {
   const navigate = useNavigate()
-  return (context: PlaybackContext, trackId: TrackId) => {
+  return (context: PlaybackContext, trackId: TrackId, options?: Pick<NavigateOptions, 'replace'>) => {
     useLocateRequest.setState({ request: { key: contextKey(context), trackId } })
-    void navigate(contextLink(context))
+    void navigate({ ...contextLink(context), ...options })
   }
 }
 

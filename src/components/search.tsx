@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { MicVocalIcon, XIcon } from 'lucide-react'
-import { type KeyboardEvent, type ReactNode, memo, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
+import { type KeyboardEvent, type ReactNode, memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import type { Album, Artist, DownloadView, FoundSong, Genre, Playlist, Track } from '@/bindings'
 import { ArtistCounts } from '@/components/count'
 import { AlbumCover, Cover } from '@/components/cover'
@@ -21,6 +21,7 @@ import { SearchInput } from '@/components/ui/search-input'
 import { Shortcut } from '@/components/ui/shortcut'
 import { useDebounced } from '@/lib/debounce'
 import { credit, plural } from '@/lib/format'
+import { useLibrarySongMatches } from '@/lib/library-song-matches'
 import { player, songsContext } from '@/lib/player'
 import { stopPreview } from '@/lib/preview'
 import { queries } from '@/lib/query'
@@ -53,7 +54,14 @@ type LibraryRow = {
 
 type Row =
   | LibraryRow
-  | { key: string; section: 'online'; song: FoundSong; download: DownloadView | undefined; activate: () => void }
+  | {
+      key: string
+      section: 'online'
+      song: FoundSong
+      download: DownloadView | undefined
+      libraryMatches: readonly Track[]
+      activate: () => void
+    }
 
 const sectionTitles = {
   songs: 'Songs',
@@ -97,11 +105,11 @@ export function Search({
     setOpen(true)
   }
   // matching runs a render behind the keystrokes, so typing stays smooth on a large library
-  const finish = () => {
+  const finish = useCallback(() => {
     setOpen(false)
     setQuery('')
     inputRef.current?.blur()
-  }
+  }, [])
   const deferredQuery = useDeferredValue(query)
   const searchText = query.trim()
   const searching = searchText !== ''
@@ -132,14 +140,20 @@ export function Search({
   const online = useQuery({ ...queries.downloadSearch(onlineQuery), enabled: searchOnline })
   const { data: downloads = [] } = useQuery(queries.downloads())
   const activeDownloads = new Map(downloads.filter((download) => isActive(download.stage)).map((d) => [d.videoUrl, d]))
-  const songs = searchOnline && online.data ? [...online.data.songs, ...online.data.videos] : []
+  const libraryMatchesFor = useLibrarySongMatches(searchOnline)
+  const songResults = useMemo(() => {
+    if (!searchOnline || !online.data) return []
+    const songs = new Map([...online.data.songs, ...online.data.videos].map((song) => [song.videoUrl, song]))
+    return Array.from(songs.values(), (song) => ({ song, libraryMatches: libraryMatchesFor(song) }))
+  }, [libraryMatchesFor, online.data, searchOnline])
   const rows: Row[] = [
     ...local,
-    ...Array.from(new Map(songs.map((song) => [song.videoUrl, song])).values(), (song): Row => {
+    ...songResults.map(({ song, libraryMatches }): Row => {
       return {
         key: song.videoUrl,
         section: 'online',
         song,
+        libraryMatches,
         activate: () => downloadSearch(onlineQuery, song),
         download: activeDownloads.get(song.videoUrl),
       }
@@ -153,6 +167,7 @@ export function Search({
       index={index}
       active={index === Math.min(active, rows.length - 1)}
       onHover={setActive}
+      onLocateMatch={finish}
     />
   )
 
@@ -217,7 +232,7 @@ export function Search({
               if (
                 !contentRef.current?.contains(next) &&
                 !anchorRef.current?.contains(next) &&
-                !(next instanceof Element && next.closest('[role=menu]'))
+                !(next instanceof Element && next.closest('[role=menu], [data-library-song-preview]'))
               ) {
                 setOpen(false)
               }
@@ -326,7 +341,7 @@ export function Search({
                     </Button>
                   </Hint>
                 </SearchSectionHeading>
-                {songs.length > 0 ? (
+                {songResults.length > 0 ? (
                   <div role="listbox" aria-label={sectionTitles.online} className="px-2">
                     {rows.slice(local.length).map((row, index) => renderRow(row, local.length + index))}
                   </div>
@@ -371,11 +386,13 @@ const SearchRow = memo(function SearchRow({
   index,
   active,
   onHover,
+  onLocateMatch,
 }: {
   row: Row
   index: number
   active: boolean
   onHover: (index: number) => void
+  onLocateMatch: () => void
 }) {
   const recent = row.section === 'recent' ? row.entry : undefined
   const item = row.section === 'online' ? (
@@ -385,6 +402,8 @@ const SearchRow = memo(function SearchRow({
       onHover={() => onHover(index)}
       song={row.song}
       download={row.download}
+      libraryMatches={row.libraryMatches}
+      onLocateMatch={onLocateMatch}
       onPick={row.activate}
     />
   ) : (

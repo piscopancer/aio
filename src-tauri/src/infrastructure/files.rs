@@ -15,7 +15,7 @@ use super::covers::CoverStore;
 use crate::application::error::{AppError, AppResult, Missing};
 use crate::application::ports::{AlbumShare, AudioFile, AudioFiles, CoverChange, ScannedTrack, SongFiles};
 use crate::application::views::TrackTags;
-use crate::domain::artists::{Artists, distinct};
+use crate::domain::artists::{ArtistRename, Artists, distinct};
 use crate::domain::library::FolderPath;
 use crate::domain::tags::{AlbumTrackTags, ReleaseType, SongTags, is_placeholder};
 
@@ -43,7 +43,7 @@ impl LocalAudioFiles {
     Some(path.to_string_lossy().into_owned())
   }
 
-  fn rewrite_album_files(
+  fn rewrite_files(
     &self,
     paths: &[String],
     mut edit: impl FnMut(usize, &Path) -> AppResult<()>,
@@ -201,7 +201,7 @@ impl SongFiles for LocalAudioFiles {
     share: &AlbumShare,
     index: &mut dyn FnMut(&[AudioFile]) -> AppResult<()>,
   ) -> AppResult<()> {
-    self.rewrite_album_files(
+    self.rewrite_files(
       paths,
       |position, file| {
         if position == 0 {
@@ -225,7 +225,7 @@ impl SongFiles for LocalAudioFiles {
       CoverChange::Set { path } => Some(read_cover(path)?),
       _ => None,
     };
-    self.rewrite_album_files(
+    self.rewrite_files(
       paths,
       |_, file| {
         rewrite(file, |tag| {
@@ -263,6 +263,47 @@ impl SongFiles for LocalAudioFiles {
           || tags.year.is_some_and(|year| tag.and_then(|tag| tag.date()).map(|date| date.year) != year)
           || tags.release_type.is_some_and(|release_type| text.release_type != release_type)
           || !cover_saved
+        {
+          return Err(unchangeable(file, "the format cannot hold tags"));
+        }
+        Ok(())
+      },
+      index,
+    )
+  }
+
+  fn write_artist_credits(
+    &self,
+    paths: &[String],
+    rename: &ArtistRename<'_>,
+    index: &mut dyn FnMut(&[AudioFile]) -> AppResult<()>,
+  ) -> AppResult<()> {
+    self.rewrite_files(
+      paths,
+      |_, file| {
+        let before = lofty::read_from_path(file).map_err(|error| unchangeable(file, error))?;
+        let tag = before.primary_tag().or_else(|| before.first_tag());
+        let track = tag.and_then(|tag| credited(tag, Credit::TRACK));
+        let album = tag.and_then(|tag| credited(tag, Credit::ALBUM));
+        let next_track = rename.credit(track.as_ref());
+        let next_album = rename.credit(album.as_ref());
+        if track == next_track && album == next_album {
+          return Ok(());
+        }
+
+        rewrite(file, |tag| {
+          if track != next_track {
+            set_credit(tag, Credit::TRACK, next_track.as_ref());
+          }
+          if album != next_album {
+            set_credit(tag, Credit::ALBUM, next_album.as_ref());
+          }
+          Ok(())
+        })?;
+        let saved = lofty::read_from_path(file).map_err(|error| unchangeable(file, error))?;
+        let tag = saved.primary_tag().or_else(|| saved.first_tag());
+        if tag.and_then(|tag| credited(tag, Credit::TRACK)) != next_track
+          || tag.and_then(|tag| credited(tag, Credit::ALBUM)) != next_album
         {
           return Err(unchangeable(file, "the format cannot hold tags"));
         }
@@ -564,13 +605,15 @@ fn set_values<S: AsRef<str>>(tag: &mut Tag, key: ItemKey, values: impl IntoItera
   }
 }
 
-/// Writes `artists` as one line, and name by name as well when there are several; nobody removes both.
+/// Writes a plain credit and also a list when the plain credit cannot round-trip the names.
 fn set_credit(tag: &mut Tag, credit: Credit, artists: Option<&Artists>) {
   tag.remove_key(credit.list);
   match artists {
     Some(artists) => {
-      tag.insert_text(credit.line, artists.credit());
-      if artists.names().len() > 1 {
+      let line = artists.credit();
+      let needs_list = artists.names().len() > 1 || Artists::parse(&line).as_ref() != Ok(artists);
+      tag.insert_text(credit.line, line);
+      if needs_list {
         set_values(tag, credit.list, artists.names());
       }
     }

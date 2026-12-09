@@ -47,6 +47,12 @@ export class CommandError extends Error {
   }
 }
 
+export type LibraryDetailKind = Extract<Missing['kind'], 'artist' | 'album'>
+
+export function isMissingLibraryDetail(error: unknown, kind: LibraryDetailKind | undefined) {
+  return error instanceof CommandError && error.error.type === 'notFound' && error.error.reason.kind === kind
+}
+
 /** Result shape tauri-specta wraps around every fallible command. */
 type CommandResult = { status: 'ok'; data: unknown } | { status: 'error'; error: AppError }
 
@@ -188,6 +194,7 @@ export function errorMessage(error: AppError) {
     case 'clipboard':
       return error.reason
     case 'fetch':
+    case 'youtubeDownloadBlocked':
       return error.reason
     case 'notFound':
       return missingMessage(error.reason)

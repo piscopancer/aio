@@ -53,6 +53,7 @@ export const commands = {
   editTrack: (id: TrackId, edit: TrackEdit) => typedError<null, AppError>(__TAURI_INVOKE("edit_track", { id, edit })),
   /**  Rewrites an album's tags after any merge has been confirmed. */
   editAlbum: (id: AlbumId, edit: AlbumEdit) => typedError<AlbumEditOutcome, AppError>(__TAURI_INVOKE("edit_album", { id, edit })),
+  editArtist: (id: ArtistId, edit: ArtistEdit) => typedError<ArtistEditOutcome, AppError>(__TAURI_INVOKE("edit_artist", { id, edit })),
   /**  Renames a genre in each library audio file that contains it. */
   renameGenre: (name: string, newName: string) => typedError<null, AppError>(__TAURI_INVOKE("rename_genre", { name, newName })),
   /**  Puts the available song files on the clipboard in one file list. */
@@ -207,7 +208,7 @@ export type AppError = { type: "library"; reason: LibraryError } | { type: "play
 /**  A song file cannot be read or rewritten. */
 { type: "songFile"; reason: string } | { type: "clipboard"; reason: string } | 
 /**  A download tool, the network or the media site failed. */
-{ type: "fetch"; reason: string };
+{ type: "fetch"; reason: string } | { type: "youtubeDownloadBlocked"; reason: string };
 
 export type Artist = {
   id: ArtistId,
@@ -227,6 +228,14 @@ export type ArtistDetail = {
   /**  Every song that credits the artist, theirs or a guest spot. */
   tracks: Track[],
 };
+
+export type ArtistEdit = {
+  name: string,
+  cover: CoverChange,
+  mergeInto: ArtistId | null,
+};
+
+export type ArtistEditOutcome = { kind: "saved"; id: ArtistId } | { kind: "needsMerge"; artist: Artist };
 
 /**  An artist, either of tracks or of albums. */
 export type ArtistId = number;
@@ -276,6 +285,7 @@ export type DownloadRequest = {
   title: string,
   artists: string[],
   album: string | null,
+  durationMs: number | null,
   year: number | null,
   quality: AudioQuality,
   /**  A folder for this download only; null uses the folder from the settings. */
@@ -299,6 +309,12 @@ export type DownloadView = {
   videoUrl: string,
   title: string,
   artist: string,
+  artists: string[],
+  album: string | null,
+  albumArtists: string[],
+  year: number | null,
+  durationMs: number | null,
+  playlistIds: PlaylistId[],
   cover: CoverSource | null,
   folder: string,
   stage: DownloadStage,

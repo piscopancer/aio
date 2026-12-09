@@ -1,11 +1,10 @@
 import { useIsMutating, useMutation } from '@tanstack/react-query'
-import { CheckIcon, CircleAlertIcon, LoaderCircleIcon } from 'lucide-react'
+import { LoaderCircleIcon } from 'lucide-react'
 import type { DownloadRequest, DownloadView, FoundSong } from '@/bindings'
 import { DownloadButton, DownloadProgressButton, downloadButtonSize } from '@/components/download-progress-button'
 import { downloadButtonPercent, isActive, stageLabel } from '@/components/downloads-button'
 import { Hint } from '@/components/hint'
 import { foundDownloadRequest } from '@/lib/downloads'
-import { errorMessage } from '@/lib/ipc'
 import { mutations } from '@/lib/query'
 import { cn } from '@/lib/utils'
 
@@ -17,12 +16,14 @@ export function SongDownloadButton({
   download,
   folder,
   playlistIds,
+  showDownloadHint = true,
   className,
 }: {
   song: FoundSong
   download: DownloadView | undefined
   folder?: DownloadRequest['folder']
   playlistIds?: DownloadRequest['playlistIds']
+  showDownloadHint?: boolean
   className?: string
 }) {
   const options = mutations.startDownload(song.videoUrl, { resolveMissingArtists: true })
@@ -42,42 +43,24 @@ export function SongDownloadButton({
       />
     )
   }
-  const done = stage?.kind === 'done'
-  const failed = stage?.kind === 'failed'
-  const label = starting
-    ? 'Starting download…'
-    : done
-      ? 'Downloaded'
-      : failed
-        ? `${errorMessage(stage.error)}. Click to try again`
-        : 'Download song'
+  const idleHint = showDownloadHint ? 'Download song' : undefined
+  const label = starting ? 'Starting download…' : idleHint
 
-  return (
-    <Hint label={label}>
-      <DownloadButton
-        data-song-download
-        aria-label={done ? `${song.title} downloaded` : `Download ${song.title}`}
-        aria-disabled={starting || done}
-        className={cn(
-          starting && 'bg-primary hover:bg-primary',
-          done && 'cursor-default hover:bg-foreground/10',
-          className,
-        )}
-        onClick={(event) => {
-          event.stopPropagation()
-          if (!starting && !done) {
-            start.mutate(foundDownloadRequest(song, folder, playlistIds))
-          }
-        }}
-      >
-        {starting ? (
-          <LoaderCircleIcon className="animate-spin" />
-        ) : done ? (
-          <CheckIcon className="text-primary" />
-        ) : failed ? (
-          <CircleAlertIcon className="text-destructive" />
-        ) : null}
-      </DownloadButton>
-    </Hint>
+  const button = (
+    <DownloadButton
+      data-song-download
+      aria-label={`Download ${song.title}`}
+      aria-disabled={starting}
+      className={cn(starting && 'bg-primary hover:bg-primary', className)}
+      onClick={(event) => {
+        event.stopPropagation()
+        if (!starting) {
+          start.mutate(foundDownloadRequest(song, folder, playlistIds))
+        }
+      }}
+    >
+      {starting ? <LoaderCircleIcon className="animate-spin" /> : null}
+    </DownloadButton>
   )
+  return label === undefined ? button : <Hint label={label}>{button}</Hint>
 }

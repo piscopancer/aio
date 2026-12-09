@@ -9,6 +9,8 @@ use crate::domain::playback::PlaybackError;
 use crate::domain::playlist::PlaylistError;
 use crate::domain::tags::TagError;
 
+const YOUTUBE_DOWNLOAD_BLOCKED: &str = "YouTube blocked this download. Try again later.";
+
 /// Every failure a use case can report; domain rejections keep their own typed reasons.
 #[derive(Debug, Clone, thiserror::Error, Serialize, Type)]
 #[serde(tag = "type", content = "reason", rename_all = "camelCase")]
@@ -43,6 +45,23 @@ pub enum AppError {
   /// A download tool, the network or the media site failed.
   #[error("{0}")]
   Fetch(String),
+  #[error("{0}")]
+  YoutubeDownloadBlocked(&'static str),
+}
+
+impl AppError {
+  pub fn from_download_failure(reason: String) -> Self {
+    let diagnostic = reason.to_ascii_lowercase();
+    if reason == YOUTUBE_DOWNLOAD_BLOCKED
+      || (diagnostic.starts_with("[youtube]")
+        && diagnostic.contains("sign in to confirm")
+        && diagnostic.contains("not a bot"))
+    {
+      Self::YoutubeDownloadBlocked(YOUTUBE_DOWNLOAD_BLOCKED)
+    } else {
+      Self::Fetch(reason)
+    }
+  }
 }
 
 pub type AppResult<T> = Result<T, AppError>;

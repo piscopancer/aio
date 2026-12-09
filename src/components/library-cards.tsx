@@ -46,9 +46,7 @@ export const AlbumCard = memo(function AlbumCard({
       <span className="relative z-10">
         <ArtistLinkList artists={album.artists} />
       </span>
-    ) : (
-      releaseLabel(album)
-    )
+    ) : album.releaseType === null || album.releaseType === 'album' ? null : releaseLabel(album)
   return (
     <AlbumMenu albumId={album.id}>
       <MediaCard
@@ -61,7 +59,8 @@ export const AlbumCard = memo(function AlbumCard({
             credit
           ) : (
             <>
-              {album.year} • {credit}
+              {album.year}
+              {credit !== null && <> • {credit}</>}
             </>
           )
         }

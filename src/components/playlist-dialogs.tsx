@@ -18,6 +18,7 @@ import {
 import { TextField } from '@/components/ui/text-field'
 import { useNextPlaylistName } from '@/lib/playlists'
 import { mutations } from '@/lib/query'
+import { cn } from '@/lib/utils'
 
 /** Which playlist dialog is open, if any. */
 export type PlaylistDialog = 'edit' | 'delete' | null
@@ -62,10 +63,9 @@ function CreateForm({ onDone }: { onDone: () => void }) {
   const navigate = useNavigate()
   return (
     <DetailsForm
-      title="Create playlist"
+      mode="create"
       initial={{ name, ownCover: null }}
       fallbackCover={null}
-      submitLabel="Create"
       pending={create.isPending}
       onSubmit={(details) =>
         create.mutate(details, {
@@ -83,11 +83,10 @@ function EditForm({ playlist, onDone }: { playlist: Playlist; onDone: () => void
   const edit = useMutation(mutations.editPlaylist())
   return (
     <DetailsForm
-      title="Edit details"
+      mode="edit"
       initial={playlist}
       // the songs' art is only known while no image of its own hides it
       fallbackCover={playlist.ownCover === null ? playlist.cover : null}
-      submitLabel="Save"
       pending={edit.isPending}
       onSubmit={(details) => edit.mutate({ id: playlist.id, ...details }, { onSuccess: onDone })}
     />
@@ -96,26 +95,25 @@ function EditForm({ playlist, onDone }: { playlist: Playlist; onDone: () => void
 
 /** Cover picker and name field of a playlist, shared by the create and edit dialogs. */
 function DetailsForm({
-  title,
+  mode,
   initial,
   fallbackCover,
-  submitLabel,
   pending,
   onSubmit,
 }: {
-  title: string
+  mode: 'create' | 'edit'
   initial: Details
   fallbackCover: string | null
-  submitLabel: string
   pending: boolean
   onSubmit: (details: Details) => void
 }) {
   const [name, setName] = useState(initial.name)
   const [ownCover, setOwnCover] = useState(initial.ownCover)
+  const editing = mode === 'edit'
   return (
     <DialogContent className="max-w-lg">
       <DialogHeader>
-        <DialogTitle>{title}</DialogTitle>
+        <DialogTitle>{editing ? 'Edit details' : 'Create playlist'}</DialogTitle>
       </DialogHeader>
       <form
         className="flex min-h-0 flex-col"
@@ -124,13 +122,13 @@ function DetailsForm({
           onSubmit({ name, ownCover })
         }}
       >
-        <DialogBody className="flex-row items-start">
+        <DialogBody className={cn('flex-row items-start', editing && 'gap-3')}>
           <CoverPicker
             animated
             removable={ownCover !== null}
             onPick={setOwnCover}
             onRemove={() => setOwnCover(null)}
-            className="size-44"
+            className={editing ? 'size-32' : 'size-44'}
           >
             <Cover src={ownCover ?? fallbackCover} kind="playlist" className="size-full shadow-lg" />
           </CoverPicker>
@@ -152,7 +150,7 @@ function DetailsForm({
             </Button>
           </DialogClose>
           <Button type="submit" variant="light" disabled={name.trim() === '' || pending}>
-            {submitLabel}
+            {editing ? 'Save' : 'Create'}
           </Button>
         </DialogFooter>
       </form>

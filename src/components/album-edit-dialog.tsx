@@ -1,6 +1,6 @@
 import { useMutation } from '@tanstack/react-query'
 import { useNavigate, useRouter } from '@tanstack/react-router'
-import { ArrowRightIcon, TypeIcon } from 'lucide-react'
+import { TypeIcon } from 'lucide-react'
 import { useState } from 'react'
 import type { Album, AlbumId, CoverChange } from '@/bindings'
 import {
@@ -13,8 +13,7 @@ import {
   albumYearValid,
 } from '@/components/album-edit-section'
 import { AlbumCover } from '@/components/cover'
-import { Marquee } from '@/components/marquee'
-import { pageHeaderCoverSize } from '@/components/page-header'
+import { MergeDialogContent } from '@/components/merge-dialog-content'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -27,8 +26,6 @@ import {
 } from '@/components/ui/dialog'
 import { TextField } from '@/components/ui/text-field'
 import { invalidateLibrary, mutations, queries, queryClient } from '@/lib/query'
-
-const titleCapsuleClass = 'grid min-w-0 items-center rounded-full px-3'
 
 export function AlbumEditDialog({ album, onClose }: { album: Album; onClose: () => void }) {
   const [title, setTitle] = useState(album.title)
@@ -143,43 +140,17 @@ export function AlbumEditDialog({ album, onClose }: { album: Album; onClose: () 
           </form>
         </DialogContent>
       ) : (
-        <DialogContent key="merge" aria-describedby={undefined} className="max-w-lg">
-          <DialogHeader>
-            <DialogTitle>Merge albums?</DialogTitle>
-          </DialogHeader>
-          <DialogBody>
-            <div className="grid w-full max-w-92 gap-y-3 self-center">
-              <div
-                className="grid max-w-full grid-cols-2 justify-self-center *:w-[120%] *:shadow-lg"
-                style={{ width: `calc(${pageHeaderCoverSize} / 0.6)` }}
-              >
-                <AlbumCover src={coverPath} albumId={album.id} />
-                <AlbumCover src={target.cover} albumId={target.id} className="justify-self-end" />
-              </div>
-              <div className="grid h-10 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] text-center font-semibold">
-                <div className={`${titleCapsuleClass} bg-secondary`}>
-                  <Marquee className="text-muted-foreground">{album.title}</Marquee>
-                </div>
-                <div className="grid w-10 place-items-center">
-                  <ArrowRightIcon aria-hidden="true" className="size-5 text-muted-foreground" />
-                </div>
-                <div className={`${titleCapsuleClass} bg-accent`}>
-                  <Marquee>{target.title}</Marquee>
-                </div>
-              </div>
-            </div>
-          </DialogBody>
-          <DialogFooter>
-            <DialogClose asChild>
-              <Button variant="ghost" disabled={save.isPending}>
-                Cancel
-              </Button>
-            </DialogClose>
-            <Button variant="light" disabled={save.isPending} onClick={() => submit(target.id)}>
-              Merge
-            </Button>
-          </DialogFooter>
-        </DialogContent>
+        <MergeDialogContent
+          key="merge"
+          title="Merge albums?"
+          source={{ title: album.title, artwork: <AlbumCover src={coverPath} albumId={album.id} /> }}
+          target={{
+            title: target.title,
+            artwork: <AlbumCover src={target.cover} albumId={target.id} className="justify-self-end" />,
+          }}
+          pending={save.isPending}
+          onMerge={() => submit(target.id)}
+        />
       )}
     </Dialog>
   )

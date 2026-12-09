@@ -40,6 +40,7 @@ import { Cover, CoverBadge, SourceCover, coverIcons } from '@/components/cover'
 import { DownloadButton } from '@/components/download-progress-button'
 import { isActive } from '@/components/downloads-button'
 import { FoundSongColumns, FoundSongCover, FoundSongRow, PreviewIcon } from '@/components/found-song-row'
+import { LibrarySongPreview, likelyLibraryRowClass } from '@/components/library-song-preview'
 import { Marquee } from '@/components/marquee'
 import { MediaGrid } from '@/components/media-card'
 import { MetaStat, MetaStats, PageHeader } from '@/components/page-header'
@@ -74,6 +75,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useDebounced } from '@/lib/debounce'
 import { createDialogHistory } from '@/lib/dialog-history'
 import { formatBytes, formatClock, plural } from '@/lib/format'
+import { useLibrarySongMatches } from '@/lib/library-song-matches'
 import { useOrderedPlaylists } from '@/lib/playlists'
 import { pausePreview, playPreview, seekPreview, stopPreview, usePreview } from '@/lib/preview'
 import { mutations, prioritizePlaylistPreview, queries } from '@/lib/query'
@@ -434,7 +436,7 @@ function PlaylistDownload({
     return (
       <>
         <DialogBody className="gap-0.5 px-4 pt-0">
-          <SongResultSkeletons label="Loading playlist…" />
+          <SongResultSkeletons matchLibraryRowSize={found !== null} label="Loading playlist…" />
         </DialogBody>
         <PlaylistDownloadFooter fromSearch={found !== null} />
       </>
@@ -529,15 +531,7 @@ function PlaylistDownloadPreview({
           )}
           {found === null ? (
             <ol className="flex flex-col gap-1" aria-label="Playlist songs">
-              {preview.songs.map((song) => (
-                <li key={song.url} className="flex min-w-0 items-center gap-3 rounded-md px-2 py-1.5 odd:bg-secondary/50">
-                  <div className="flex min-w-0 flex-1 flex-col">
-                    <span className="truncate text-sm">{song.title}</span>
-                    <span className="truncate text-xs text-muted-foreground">{song.artists.join(', ')}</span>
-                  </div>
-                  <FoundSongColumns song={song} />
-                </li>
-              ))}
+              <LinkedPlaylistSongRows songs={preview.songs} />
             </ol>
           ) : (
             <div className="flex min-w-0 flex-col gap-0.5 px-4" role="group" aria-label="Playlist songs">
@@ -843,12 +837,12 @@ function SongSearchResults({
       className={cn('min-h-0 flex-1 transition-opacity', isPlaceholderData && 'opacity-60')}
     >
       <div className="flex min-w-0 flex-col gap-0.5 px-4 pb-6">
-        {search.isPending && <SongResultSkeletons />}
+        {search.isPending && <SongResultSkeletons matchLibraryRowSize />}
         {search.error !== null && !isFetchNextPageError && (
           <Status icon={<CircleAlertIcon className="text-destructive" />}>{search.error.message}</Status>
         )}
         <DownloadSongRows songs={songs} origin={origin} downloadsByUrl={downloadsByUrl} onPick={onPick} />
-        {search.isFetchingNextPage && <SongResultSkeletons label="Loading more results…" />}
+        {search.isFetchingNextPage && <SongResultSkeletons matchLibraryRowSize label="Loading more results…" />}
         {isFetchNextPageError && !search.isFetchingNextPage && (
           <div className="flex items-center justify-between gap-3 px-2 py-3">
             <Status icon={<CircleAlertIcon className="text-destructive" />}>{search.error?.message}</Status>
@@ -876,16 +870,53 @@ function DownloadSongRows({
 }) {
   const folder = originFolder(origin)
   const playlistIds = originPlaylists(origin)
-  return songs.map((song) => (
+  const libraryMatchesFor = useLibrarySongMatches()
+  const matches = useMemo(
+    () => songs.map((song) => ({ song, libraryMatches: libraryMatchesFor(song) })),
+    [libraryMatchesFor, songs],
+  )
+  return matches.map(({ song, libraryMatches }) => (
     <FoundSongRow
       key={song.videoUrl}
       song={song}
+      matchLibraryRowSize
       folder={folder}
       playlistIds={playlistIds}
       onPick={() => onPick(song)}
       download={downloadsByUrl.get(song.videoUrl)}
+      libraryMatches={libraryMatches}
     />
   ))
+}
+
+function LinkedPlaylistSongRows({ songs }: { songs: PlaylistPreview['songs'] }) {
+  const libraryMatchesFor = useLibrarySongMatches()
+  return useMemo(
+    () => songs.map((song) => {
+      const matches = libraryMatchesFor({ ...song, videoUrl: song.url })
+      const row = (
+        <li
+          key={song.url}
+          className={cn(
+            'flex min-w-0 items-center gap-3 rounded-md px-2 py-1.5',
+            matches.length > 0 ? likelyLibraryRowClass : 'odd:bg-secondary/50',
+          )}
+        >
+          <div className="flex min-w-0 flex-1 flex-col">
+            <span className="truncate text-sm">{song.title}</span>
+            <span className="truncate text-xs text-muted-foreground">{song.artists.join(', ')}</span>
+          </div>
+          <FoundSongColumns song={song} />
+        </li>
+      )
+      return matches.length === 0 ? row : (
+        <LibrarySongPreview key={song.url} tracks={matches}>
+          {row}
+        </LibrarySongPreview>
+      )
+    }),
+    [libraryMatchesFor, songs],
+  )
 }
 
 /** The dialog's player steps through the loaded results in their displayed order. */
@@ -995,7 +1026,7 @@ function ToolsSetupFeedback({
   if (preparing)
     return searching ? (
       <DialogBody className="gap-0.5 px-4 pt-0">
-        <SongResultSkeletons />
+        <SongResultSkeletons matchLibraryRowSize />
       </DialogBody>
     ) : null
   if (failed !== undefined)
@@ -1036,11 +1067,13 @@ function PreviewForm({
   onDone: () => void
 }) {
   const coverUrl = found?.cover?.full ?? preview.coverUrl
+  const durationMs = found?.durationMs ?? preview.durationMs
   const form: DownloadRequest = draft ?? {
     videoUrl: found?.videoUrl ?? preview.videoUrl,
     title: found?.title ?? preview.title,
     artists: found !== null && found.artists.length > 0 ? found.artists : preview.artists,
     album: found?.album ?? preview.album,
+    durationMs,
     year: preview.year,
     cover: coverUrl === null ? null : { kind: 'web', url: coverUrl },
     quality: 'original',
@@ -1065,9 +1098,10 @@ function PreviewForm({
     title,
     artists,
     album: form.album,
-    durationMs: found?.durationMs ?? preview.durationMs,
+    durationMs,
     cover: coverUrl === null ? null : { thumb: found?.cover?.thumb ?? coverUrl, full: coverUrl },
   }
+  const libraryMatchesFor = useLibrarySongMatches()
 
   return (
     <form
@@ -1081,6 +1115,8 @@ function PreviewForm({
       <div className="shrink-0 px-4 pb-4">
         <FoundSongRow
           song={song}
+          libraryMatches={libraryMatchesFor(song)}
+          showLibraryPreview={false}
           downloadAction={<DownloadButton type="submit" aria-label="Download" disabled={downloadDisabled} />}
         />
       </div>

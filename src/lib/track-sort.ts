@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
-import type { PlaybackContext, Track } from '@/bindings'
+import type { Album, DownloadView, PlaybackContext, Track } from '@/bindings'
+import { downloadsIntoAlbum, libraryTagKey } from '@/lib/downloads'
 
 /** Columns a song table can be sorted by. */
 export const TRACK_SORT_KEYS = ['title', 'album', 'duration'] as const
@@ -33,6 +34,10 @@ export function cycleTrackSort(kind: PageKind, key: TrackSortKey) {
 /** Text order that ignores case and accents and puts "2" before "10". */
 const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true })
 
+type TrackSortFields = Pick<Track, 'title' | 'album' | 'discNo' | 'trackNo'> & {
+  durationMs: Track['durationMs'] | null
+}
+
 /** Ascending order of two tracks by each column; an album keeps its songs in disc and track order. */
 const ascending = {
   title: (a, b) => collator.compare(a.title, b.title),
@@ -40,12 +45,52 @@ const ascending = {
     collator.compare(a.album ?? '', b.album ?? '') ||
     (a.discNo ?? 0) - (b.discNo ?? 0) ||
     (a.trackNo ?? 0) - (b.trackNo ?? 0),
-  duration: (a, b) => a.durationMs - b.durationMs,
-} satisfies Record<TrackSortKey, (a: Track, b: Track) => number>
+  duration: (a, b) => (a.durationMs ?? 0) - (b.durationMs ?? 0),
+} satisfies Record<TrackSortKey, (a: TrackSortFields, b: TrackSortFields) => number>
 
 /** The tracks in `sort`'s order, or as given when there is no sort; ties keep the page's own order. */
-export function sortTracks(tracks: Track[], sort: TrackSort | undefined) {
+export function sortTracks<const T extends TrackSortFields>(tracks: T[], sort: TrackSort | undefined) {
   if (sort === undefined) return tracks
   const sign = sort.direction === 'asc' ? 1 : -1
   return tracks.toSorted((a, b) => sign * ascending[sort.key](a, b))
+}
+
+type ArtistDownload = TrackSortFields & Pick<DownloadView, 'artists' | 'albumArtists' | 'year'>
+
+const compareText = (a: Track['title'], b: Track['title']) => (a === b ? 0 : a < b ? -1 : 1)
+
+/** The library's default order on artist pages, including downloads whose tracks have yet to be indexed. */
+export function artistTrackOrder(albums: readonly Album[]) {
+  const albumYears = new Map(albums.map(({ id, year }) => [id, year]))
+  const orderOf = (track: Track | ArtistDownload) => {
+    const mainCredit = track.artists[0]
+    const artist = typeof mainCredit === 'string' ? mainCredit : mainCredit?.name
+    const year =
+      'albumId' in track
+        ? track.albumId === null
+          ? null
+          : albumYears.get(track.albumId)
+        : track.album === null
+          ? null
+          : (albums.find((album) => downloadsIntoAlbum(track, album))?.year ?? track.year)
+    return {
+      artist: artist === undefined ? null : libraryTagKey(artist),
+      year: year ?? 0,
+      album: libraryTagKey(track.album ?? ''),
+      disc: track.discNo ?? 0,
+      position: track.trackNo ?? 0,
+      title: track.title,
+    }
+  }
+  type Order = ReturnType<typeof orderOf>
+  const compare = (a: Order, b: Order) =>
+    Number(a.artist === null) - Number(b.artist === null) ||
+    compareText(a.artist ?? '', b.artist ?? '') ||
+    a.year - b.year ||
+    compareText(a.album, b.album) ||
+    a.disc - b.disc ||
+    a.position - b.position ||
+    compareText(a.title, b.title)
+
+  return { orderOf, compare }
 }

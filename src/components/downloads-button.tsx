@@ -551,9 +551,7 @@ function DownloadRow({
           />
         ) : (
           <Hint label={stage.kind === 'failed' ? errorMessage(stage.error) : download.folder}>
-            <span
-              className={cn(trackArtistText, stage.kind === 'failed' && 'text-destructive group-hover:text-destructive')}
-            >
+            <span className={trackArtistText}>
               <Marquee>{download.artist}</Marquee>
             </span>
           </Hint>

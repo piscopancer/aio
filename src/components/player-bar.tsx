@@ -15,8 +15,9 @@ import {
   VolumeIcon,
   VolumeXIcon,
 } from 'lucide-react'
+import { type MotionStyle, motion, useReducedMotion } from 'motion/react'
 import { type ComponentProps, type ReactNode, useRef, useState } from 'react'
-import { VOLUME_MAX } from '@/bindings'
+import { type PlayerState, type Track, VOLUME_MAX } from '@/bindings'
 import { ArtistLinks } from '@/components/artist-menu'
 import { Cover } from '@/components/cover'
 import { Hint } from '@/components/hint'
@@ -155,20 +156,20 @@ export function Transport({ className }: Pick<ComponentProps<'div'>, 'className'
           </Button>
         </Hint>
       </div>
-      <SeekBar />
+      <PlaybackSeekBar />
     </div>
   )
 }
 
 /** Value shown while the user drags a slider, falling back to the backend value otherwise, and whether a drag is going on. */
-export function useDraft(value: number) {
+function useDraft(value: number) {
   const [draft, setDraft] = useState<number | null>(null)
   return [draft ?? value, setDraft, draft !== null] as const
 }
 
 /** Single-thumb slider reporting plain numbers; every slide that moved the value ends with `onSlideEnd`, even one that
  * came back to where it started, which Radix does not commit. */
-export function ValueSlider({
+function ValueSlider({
   value,
   onSlide,
   onSlideEnd,
@@ -203,31 +204,97 @@ export function ValueSlider({
   )
 }
 
-function SeekBar() {
-  const durationMs = usePlayer((state) => currentItem(state)?.track.durationMs)
-  const positionMs = usePlayer((state) => state.positionMs)
-  const [shown, setDraft] = useDraft(positionMs)
-  const clock = 'w-10 text-xs text-muted-foreground tabular-nums'
+const seekEase = [0.16, 1, 0.3, 1] as const
+const seekStyle: MotionStyle & { '--seek-ease': `cubic-bezier(${string})` } = {
+  '--seek-ease': `cubic-bezier(${seekEase.join(', ')})`,
+}
+
+/** Song position and duration with a seek range and thumb that animate together. */
+export function SeekBar({
+  'aria-label': label,
+  className,
+  durationMs,
+  positionMs,
+  onSeek,
+  disabled = durationMs === undefined,
+}: Pick<ComponentProps<typeof ValueSlider>, 'aria-label' | 'className' | 'disabled'> & {
+  durationMs: Track['durationMs'] | undefined
+  positionMs: PlayerState['positionMs']
+  onSeek: typeof player.seek
+}) {
+  const [shown, setDraft, hasDraft] = useDraft(positionMs)
+  const [pressed, setPressed] = useState(false)
+  const [dragging, setDragging] = useState(false)
+  const reducedMotion = useReducedMotion()
+  const duration = Math.max(durationMs ?? 0, 1)
+  const value = durationMs === undefined ? 0 : shown
+  const progress = Math.min(1, Math.max(0, value / duration))
+  const seekingByClick = pressed && hasDraft && !dragging
+  const animationDuration = seekingByClick ? 0.12 : 0.25
+  const clock = 'w-10 shrink-0 text-xs whitespace-nowrap text-muted-foreground tabular-nums'
 
   return (
-    <div className="flex w-full items-center gap-2">
-      <span className={cn(clock, 'text-right')}>{durationMs === undefined ? '-:--' : formatClock(shown)}</span>
+    <motion.div
+      data-slot="seek-slider"
+      data-pressed={pressed || undefined}
+      data-dragging={dragging || undefined}
+      className={cn('flex w-full items-center gap-2', className)}
+      style={seekStyle}
+      initial={false}
+      animate={{ '--seek-progress': progress }}
+      transition={{
+        duration: dragging || reducedMotion ? 0 : animationDuration,
+        ease: seekingByClick ? seekEase : 'linear',
+      }}
+      onPointerMoveCapture={(event) => {
+        if (pressed && event.target instanceof Element && event.target.hasPointerCapture(event.pointerId)) {
+          setDragging(true)
+        }
+      }}
+      onLostPointerCapture={() => {
+        setPressed(false)
+        setDragging(false)
+      }}
+    >
+      <span className={cn(clock, 'flex justify-end')}>{durationMs === undefined ? '-:--' : formatClock(shown)}</span>
       <ValueSlider
-        aria-label="Seek"
-        disabled={durationMs === undefined}
-        max={durationMs ?? 1}
+        aria-label={label}
+        className="min-w-0 flex-1"
+        disabled={disabled}
+        max={duration}
         step={1000}
-        value={durationMs === undefined ? 0 : shown}
+        value={value}
+        onPointerDown={(event) => {
+          if (!disabled && event.button === 0) setPressed(true)
+        }}
         onSlide={setDraft}
         onSlideEnd={(position) => {
           setDraft(null)
-          // show the new position at once instead of waiting for the next progress event
-          usePlayer.setState({ positionMs: position })
-          player.seek(position)
+          onSeek(position)
         }}
       />
       <span className={clock}>{durationMs === undefined ? '-:--' : formatClock(durationMs)}</span>
-    </div>
+    </motion.div>
+  )
+}
+
+function PlaybackSeekBar() {
+  const durationMs = usePlayer((state) => currentItem(state)?.track.durationMs)
+  const queueKey = usePlayer((state) => currentItem(state)?.key)
+  const positionMs = usePlayer((state) => state.positionMs)
+
+  return (
+    <SeekBar
+      key={queueKey}
+      aria-label="Seek"
+      durationMs={durationMs}
+      positionMs={positionMs}
+      onSeek={(position) => {
+        // show the new position at once instead of waiting for the next progress event
+        usePlayer.setState({ positionMs: position })
+        player.seek(position)
+      }}
+    />
   )
 }
 

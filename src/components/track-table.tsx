@@ -36,7 +36,7 @@ import { type TrackRowStatus, trackArtistText, trackTitleColor } from '@/compone
 import { startTrackDrag } from '@/lib/dnd'
 import { formatClock } from '@/lib/format'
 import { useLocateRequest } from '@/lib/locate'
-import { contextKey, currentItem, player, showOrder, useIsPlayingFrom, usePlayer } from '@/lib/player'
+import { contextKey, currentItem, player, sameContext, showOrder, usePlayer } from '@/lib/player'
 import { mutations, queries } from '@/lib/query'
 import { matcher, matchesFirst, trackMatcher } from '@/lib/search'
 import {
@@ -141,9 +141,9 @@ function TrackTableView({
       items.push(...downloads)
     }
     const matchesDownload = matcher(query)
-    const matchesTrack = trackMatcher(query)
+    const matchesByTrack = new Map(trackRows.map(({ item, match }) => [item, match]))
     return matchesFirst(sortTracks(items, sort), (item) =>
-      'kind' in item ? matchesDownload(item.title, [item.artist, item.album]) : matchesTrack(item),
+      'kind' in item ? matchesDownload(item.title, [item.artist, item.album]) : matchesByTrack.get(item) === true,
     )
   }, [artistAlbums, downloads, layout, pageTracks, query, sort, trackRows])
   const grouped = trackRows[0]?.match === true && trackRows.at(-1)?.match === false
@@ -156,9 +156,6 @@ function TrackTableView({
     )
   }, [context, sort, grouped, trackRows])
   const { listRef, items, totalSize, scrollMargin, centerRow } = useMainListVirtualizer(rows.length, trackRowHeight)
-  const currentId = usePlayer((state) => currentItem(state)?.track.id)
-  const isPlaying = usePlayer((state) => state.isPlaying)
-  const playingHere = useIsPlayingFrom(context)
   const [selection, setSelection] = useState(emptySelection)
   const [recycling, setRecycling] = useState<readonly Track[] | null>(null)
   const { mutate: removeFromPlaylist } = useMutation(mutations.removeFromPlaylist())
@@ -225,7 +222,7 @@ function TrackTableView({
     }
   }
 
-  const locate = useLocateRequest((state) => state.request)
+  const locate = useLocateRequest((state) => (state.request?.key === key ? state.request : null))
   // a passive effect, so the song is centred after the main view has put back the scroll of the page it opened
   useEffect(() => {
     if (locate?.key !== key) return
@@ -238,12 +235,6 @@ function TrackTableView({
   const playlistReorder = usePlaylistReorder(context, tracks)
   // drag positions refer to the playlist's own order, so pause reordering while the table groups matches
   const reorder = sort === undefined && !grouped ? playlistReorder : undefined
-
-  const statusOf = (id: TrackId): TrackRowStatus => {
-    if (id !== currentId) return 'idle'
-    if (!playingHere) return 'elsewhere'
-    return isPlaying ? 'playing' : 'paused'
-  }
 
   return (
     <div className="px-6 pb-10">
@@ -302,7 +293,6 @@ function TrackTableView({
                   context={context}
                   layout={layout}
                   position={layout === 'album' ? (track.trackNo ?? item.index + 1) : item.index + 1}
-                  status={statusOf(track.id)}
                   selected={selection.ids.has(track.id)}
                   selection={selection.ids.has(track.id) && selectedTracks.length > 1 ? selectedTracks : undefined}
                   dimmed={!match}
@@ -402,7 +392,6 @@ const TrackRow = memo(function TrackRow({
   context,
   layout,
   position,
-  status,
   selected,
   selection,
   dimmed,
@@ -415,7 +404,6 @@ const TrackRow = memo(function TrackRow({
   context: PlaybackContext
   layout: keyof typeof columns
   position: number
-  status: TrackRowStatus
   selected: boolean
   selection: readonly Track[] | undefined
   dimmed: boolean
@@ -424,6 +412,11 @@ const TrackRow = memo(function TrackRow({
   onSelect: (id: TrackId, event: MouseEvent<HTMLDivElement>) => void
   onRecycle: (tracks: readonly Track[]) => void
 }) {
+  const status = usePlayer((state): TrackRowStatus => {
+    if (currentItem(state)?.track.id !== track.id) return 'idle'
+    if (state.context === null || !sameContext(state.context, context)) return 'elsewhere'
+    return state.isPlaying ? 'playing' : 'paused'
+  })
   return (
     <TrackMenu track={track} context={context} selection={selection} onRecycle={onRecycle}>
       <div

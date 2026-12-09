@@ -27,7 +27,6 @@ import type {
   AudioQuality,
   DownloadPreview,
   DownloadRequest,
-  DownloadView,
   FolderCheck,
   FoundPlaylist,
   FoundSong,
@@ -36,7 +35,7 @@ import type {
   SongSearchPage,
 } from '@/bindings'
 import { ChipLabel } from '@/components/chip-label'
-import { Cover, CoverBadge, SourceCover, coverIcons } from '@/components/cover'
+import { Cover, CoverBadge, PlaylistArtwork, SourceCover, coverIcons } from '@/components/cover'
 import { DownloadButton } from '@/components/download-progress-button'
 import { isActive } from '@/components/downloads-button'
 import { FoundSongColumns, FoundSongCover, FoundSongRow, PreviewIcon } from '@/components/found-song-row'
@@ -55,7 +54,7 @@ import {
 } from '@/components/service-icon'
 import { PinMarker } from '@/components/pin-controls'
 import { SongResultSkeletons } from '@/components/song-result-skeletons'
-import { ValueSlider, VolumeControl, useDraft } from '@/components/player-bar'
+import { SeekBar, VolumeControl } from '@/components/player-bar'
 import { Button } from '@/components/ui/button'
 import { ClearButton } from '@/components/ui/clear-button'
 import {
@@ -74,7 +73,7 @@ import { ActiveTabPill, tabPillClass, tabPillListClass, tabPillTrackClass } from
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useDebounced } from '@/lib/debounce'
 import { createDialogHistory } from '@/lib/dialog-history'
-import { formatBytes, formatClock, plural } from '@/lib/format'
+import { formatBytes, plural } from '@/lib/format'
 import { useLibrarySongMatches } from '@/lib/library-song-matches'
 import { useOrderedPlaylists } from '@/lib/playlists'
 import { pausePreview, playPreview, seekPreview, stopPreview, usePreview } from '@/lib/preview'
@@ -469,10 +468,11 @@ function PlaylistDownloadPreview({
   const options = mutations.startPlaylistDownload(link)
   const start = useMutation(options)
   const starting = useIsMutating({ mutationKey: options.mutationKey }) > 0
-  const { data: downloads = [] } = useQuery(queries.downloads())
   const urls = new Set(preview.songs.map((song) => song.url))
-  const active = downloads.some((download) => urls.has(download.videoUrl) && isActive(download.stage))
-  const downloadsByUrl = new Map(downloads.map((download) => [download.videoUrl, download]))
+  const { data: active = false } = useQuery({
+    ...queries.downloads(),
+    select: (downloads) => downloads.some((download) => urls.has(download.videoUrl) && isActive(download.stage)),
+  })
   const destination = 'playlistId' in origin ? origin.playlistId : null
   const count = preview.songs.length
   const durationMs = preview.songs.reduce<number | null>(
@@ -536,12 +536,7 @@ function PlaylistDownloadPreview({
           ) : (
             <div className="flex min-w-0 flex-col gap-0.5 px-4" role="group" aria-label="Playlist songs">
               {limitNotice && <div className="px-2">{limitNotice}</div>}
-              <DownloadSongRows
-                songs={found.songs}
-                origin={origin}
-                downloadsByUrl={downloadsByUrl}
-                onPick={found.onPick}
-              />
+              <DownloadSongRows songs={found.songs} origin={origin} onPick={found.onPick} />
             </div>
           )}
         </div>
@@ -806,8 +801,6 @@ function SongSearchResults({
   origin: Origin
   onPick: (found: FoundSong) => void
 }) {
-  const { data: downloads = [] } = useQuery(queries.downloads())
-  const downloadsByUrl = new Map(downloads.map((download) => [download.videoUrl, download]))
   const viewportRef = useRef<HTMLDivElement>(null)
   const endRef = useRef<HTMLDivElement>(null)
   const { fetchNextPage, hasNextPage, isFetching, isFetchNextPageError, isPlaceholderData } = search
@@ -841,7 +834,7 @@ function SongSearchResults({
         {search.error !== null && !isFetchNextPageError && (
           <Status icon={<CircleAlertIcon className="text-destructive" />}>{search.error.message}</Status>
         )}
-        <DownloadSongRows songs={songs} origin={origin} downloadsByUrl={downloadsByUrl} onPick={onPick} />
+        <DownloadSongRows songs={songs} origin={origin} onPick={onPick} />
         {search.isFetchingNextPage && <SongResultSkeletons matchLibraryRowSize label="Loading more results…" />}
         {isFetchNextPageError && !search.isFetchingNextPage && (
           <div className="flex items-center justify-between gap-3 px-2 py-3">
@@ -860,12 +853,10 @@ function SongSearchResults({
 function DownloadSongRows({
   songs,
   origin,
-  downloadsByUrl,
   onPick,
 }: {
   songs: FoundSong[]
   origin: Origin
-  downloadsByUrl: ReadonlyMap<string, DownloadView>
   onPick: (song: FoundSong) => void
 }) {
   const folder = originFolder(origin)
@@ -883,7 +874,6 @@ function DownloadSongRows({
       folder={folder}
       playlistIds={playlistIds}
       onPick={() => onPick(song)}
-      download={downloadsByUrl.get(song.videoUrl)}
       libraryMatches={libraryMatches}
     />
   ))
@@ -976,7 +966,7 @@ function PreviewBar({ songs }: { songs: FoundSong[] }) {
             <SkipForwardIcon className="fill-current" />
           </Button>
         </div>
-        <PreviewSeek />
+        <PreviewSeek key={song.videoUrl} />
       </div>
       <div className="flex justify-end">
         <VolumeControl />
@@ -989,25 +979,15 @@ function PreviewBar({ songs }: { songs: FoundSong[] }) {
 function PreviewSeek() {
   const positionMs = usePreview((state) => state.positionMs)
   const durationMs = usePreview((state) => state.durationMs)
-  const [shown, setDraft] = useDraft(positionMs)
-  const clock = 'w-10 text-xs text-muted-foreground tabular-nums'
   return (
-    <div className="flex w-full min-w-0 items-center gap-2">
-      <span className={cn(clock, 'text-right')}>{formatClock(shown)}</span>
-      <ValueSlider
-        aria-label="Preview position"
-        disabled={durationMs === 0}
-        max={Math.max(durationMs, 1)}
-        step={1000}
-        value={shown}
-        onSlide={setDraft}
-        onSlideEnd={(position) => {
-          setDraft(null)
-          seekPreview(position)
-        }}
-      />
-      <span className={clock}>{formatClock(durationMs)}</span>
-    </div>
+    <SeekBar
+      aria-label="Preview position"
+      className="min-w-0"
+      disabled={durationMs === 0}
+      durationMs={durationMs}
+      positionMs={positionMs}
+      onSeek={seekPreview}
+    />
   )
 }
 
@@ -1086,10 +1066,11 @@ function PreviewForm({
   const options = mutations.startDownload(form.videoUrl)
   const start = useMutation(options)
   const starting = useIsMutating({ mutationKey: options.mutationKey }) > 0
-  const { data: downloads = [] } = useQuery(queries.downloads())
-  const downloading = downloads.some(
-    (d) => (d.videoUrl === form.videoUrl || d.videoUrl === preview.videoUrl) && isActive(d.stage),
-  )
+  const { data: downloading = false } = useQuery({
+    ...queries.downloads(),
+    select: (downloads) =>
+      downloads.some((d) => (d.videoUrl === form.videoUrl || d.videoUrl === preview.videoUrl) && isActive(d.stage)),
+  })
   const { data: check } = useQuery(queries.downloadFolder(folder))
   const blocked = title.trim() === '' || check === undefined || check.kind === 'overlaps'
   const downloadDisabled = blocked || starting || downloading
@@ -1227,7 +1208,7 @@ function PlaylistPicker({ selected, onChange }: { selected: PlaylistId[]; onChan
               }
               className="group flex min-w-0 cursor-pointer flex-col gap-2 rounded-lg p-2 text-left text-sm outline-1 -outline-offset-1 outline-transparent transition-[outline-color] hover:bg-surface-hover focus-visible:bg-surface-hover aria-pressed:outline-primary"
             >
-              <Cover src={playlist.cover} kind="playlist" className="w-full" />
+              <PlaylistArtwork playlist={playlist} className="w-full" />
               <span className="truncate font-medium group-aria-pressed:text-primary">{playlist.name}</span>
             </button>
           )

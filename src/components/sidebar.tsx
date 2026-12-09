@@ -11,7 +11,7 @@ import {
 import { useRef, useState } from 'react'
 import type { PlaybackContext, Playlist } from '@/bindings'
 import { Count, Counts } from '@/components/count'
-import { Cover } from '@/components/cover'
+import { PlaylistArtwork } from '@/components/cover'
 import { Hint } from '@/components/hint'
 import { tabClass } from '@/components/library-tabs'
 import { Marquee } from '@/components/marquee'
@@ -273,14 +273,14 @@ function PlaylistLink({
           {compact ? (
             <Hint label={playlist.name} side="right">
               <span className="relative block rounded-md">
-                <Cover src={playlist.cover} kind="playlist" pinned={pinned} className="size-12" />
+                <PlaylistArtwork playlist={playlist} pinned={pinned} className="size-12" />
                 {pinned && <PinBadge size="row" />}
               </span>
             </Hint>
           ) : (
             <>
               <span className="relative shrink-0">
-                <Cover src={playlist.cover} kind="playlist" pinned={pinned} className="size-12" />
+                <PlaylistArtwork playlist={playlist} pinned={pinned} className="size-12" />
                 {pinned && <PinBadge size="row" />}
               </span>
               <div className="flex min-w-0 flex-col">

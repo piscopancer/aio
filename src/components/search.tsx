@@ -2,10 +2,10 @@ import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { MicVocalIcon, XIcon } from 'lucide-react'
 import { type KeyboardEvent, type ReactNode, memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
-import type { Album, Artist, DownloadView, FoundSong, Genre, Playlist, Track } from '@/bindings'
+import type { Album, Artist, FoundSong, Genre, Playlist, Track } from '@/bindings'
 import { ArtistCounts } from '@/components/count'
-import { AlbumCover, Cover } from '@/components/cover'
-import { downloadMoreButtonStyle, isActive } from '@/components/downloads-button'
+import { AlbumCover, Cover, PlaylistArtwork } from '@/components/cover'
+import { downloadMoreButtonStyle } from '@/components/downloads-button'
 import { FoundSongRow } from '@/components/found-song-row'
 import { GenreArtwork } from '@/components/genre-artwork'
 import { Hint } from '@/components/hint'
@@ -58,7 +58,6 @@ type Row =
       key: string
       section: 'online'
       song: FoundSong
-      download: DownloadView | undefined
       libraryMatches: readonly Track[]
       activate: () => void
     }
@@ -82,6 +81,8 @@ const kindLabels = {
   genres: 'Genre',
 } as const satisfies Record<RecentEntry['kind'], string>
 
+const noLibraryResults: never[] = []
+
 /** Library search in the toolbar; as you type, the best matches of each kind open in a popover under the field, and an empty field shows the results picked recently. */
 export function Search({
   onDownloadSearch,
@@ -104,12 +105,12 @@ export function Search({
     setActive(0)
     setOpen(true)
   }
-  // matching runs a render behind the keystrokes, so typing stays smooth on a large library
   const finish = useCallback(() => {
     setOpen(false)
     setQuery('')
     inputRef.current?.blur()
   }, [])
+  // matching runs a render behind the keystrokes, so typing stays smooth on a large library
   const deferredQuery = useDeferredValue(query)
   const searchText = query.trim()
   const searching = searchText !== ''
@@ -138,27 +139,19 @@ export function Search({
   }
   const searchOnline = open && searching && onlineQuery === searchText
   const online = useQuery({ ...queries.downloadSearch(onlineQuery), enabled: searchOnline })
-  const { data: downloads = [] } = useQuery(queries.downloads())
-  const activeDownloads = new Map(downloads.filter((download) => isActive(download.stage)).map((d) => [d.videoUrl, d]))
-  const libraryMatchesFor = useLibrarySongMatches(searchOnline)
+  const libraryMatchesFor = useLibrarySongMatches(searchOnline && online.data !== undefined)
   const songResults = useMemo(() => {
     if (!searchOnline || !online.data) return []
     const songs = new Map([...online.data.songs, ...online.data.videos].map((song) => [song.videoUrl, song]))
-    return Array.from(songs.values(), (song) => ({ song, libraryMatches: libraryMatchesFor(song) }))
-  }, [libraryMatchesFor, online.data, searchOnline])
-  const rows: Row[] = [
-    ...local,
-    ...songResults.map(({ song, libraryMatches }): Row => {
-      return {
-        key: song.videoUrl,
-        section: 'online',
-        song,
-        libraryMatches,
-        activate: () => downloadSearch(onlineQuery, song),
-        download: activeDownloads.get(song.videoUrl),
-      }
-    }),
-  ]
+    return Array.from(songs.values(), (song): Extract<Row, { section: 'online' }> => ({
+      key: song.videoUrl,
+      section: 'online',
+      song,
+      libraryMatches: libraryMatchesFor(song),
+      activate: () => downloadSearch(onlineQuery, song),
+    }))
+  }, [downloadSearch, libraryMatchesFor, online.data, onlineQuery, searchOnline])
+  const rows: Row[] = [...local, ...songResults]
   const shown = open
   const renderRow = (row: Row, index: number) => (
     <SearchRow
@@ -401,7 +394,6 @@ const SearchRow = memo(function SearchRow({
       active={active}
       onHover={() => onHover(index)}
       song={row.song}
-      download={row.download}
       libraryMatches={row.libraryMatches}
       onLocateMatch={onLocateMatch}
       onPick={row.activate}
@@ -454,11 +446,11 @@ const SearchRow = memo(function SearchRow({
 function useRows(query: string, done: () => void, open: boolean) {
   const navigate = useNavigate()
   const recent = useRecentSearches((state) => state.entries)
-  const { data: tracks = [] } = useQuery(queries.tracks())
-  const { data: albums = [] } = useQuery(queries.albums())
-  const { data: artists = [] } = useQuery(queries.artists())
-  const { data: playlists = [] } = useQuery(queries.playlists())
-  const { data: genres = [] } = useQuery(queries.genres())
+  const { data: tracks = noLibraryResults } = useQuery(queries.tracks())
+  const { data: albums = noLibraryResults } = useQuery(queries.albums())
+  const { data: artists = noLibraryResults } = useQuery(queries.artists())
+  const { data: playlists = noLibraryResults } = useQuery(queries.playlists())
+  const { data: genres = noLibraryResults } = useQuery(queries.genres())
   const { data: lyrics } = useQuery({ ...queries.searchLyrics(), enabled: open })
   const lyricsIndex = useMemo(() => (lyrics === undefined ? undefined : indexSearchLyrics(lyrics)), [lyrics])
 
@@ -519,7 +511,7 @@ function useRows(query: string, done: () => void, open: boolean) {
           key: `${section}:playlist:${playlist.id}`,
           section,
           entry,
-          cover: <Cover src={playlist.cover} kind="playlist" className="rounded-sm" />,
+          cover: <PlaylistArtwork playlist={playlist} className="rounded-sm" />,
           title: playlist.name,
           subtitle: plural(playlist.trackCount, 'song'),
           activate: choose(entry, () =>

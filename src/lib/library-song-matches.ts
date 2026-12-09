@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
 import type { DownloadView, FoundSong, Track } from '@/bindings'
 import { queries } from '@/lib/query'
-import { searchNameKey, similarNameKeys } from '@/lib/search'
+import { MAX_NAME_TYPOS, searchNameKey, similarNameKeys } from '@/lib/search'
 
 type SongMetadata = Pick<FoundSong, 'title' | 'artists' | 'durationMs'>
 type SongSource = Pick<FoundSong, 'videoUrl'> & SongMetadata
@@ -31,40 +31,91 @@ function durationMatches(a: SongMetadata['durationMs'], b: Track['durationMs']) 
 const completedSources = (downloads: DownloadView[]) =>
   downloads.flatMap(({ videoUrl, stage }) => (stage.kind === 'done' ? [{ videoUrl, trackId: stage.trackId }] : []))
 
+function indexTracks(tracks: readonly Track[]) {
+  type Title = ReturnType<typeof songTitle>
+  type ByLength = Map<Title['name']['length'], ReturnType<typeof candidate>[]>
+  const index = new Map<Title['version'], ByLength>()
+  function candidate(track: Track, title: Title['name'], order: number) {
+    return { track, title, order, artists: track.artists.map(({ name }) => searchNameKey(name)) }
+  }
+  for (const [order, track] of tracks.entries()) {
+    if (track.presence !== 'present') continue
+    const { name, version } = songTitle(track.title)
+    if (name === '') continue
+    const byLength: ByLength = index.get(version) ?? new Map()
+    const bucket = byLength.get(name.length) ?? []
+    bucket.push(candidate(track, name, order))
+    byLength.set(name.length, bucket)
+    index.set(version, byLength)
+  }
+  return index
+}
+
+const trackIndexes = new WeakMap<readonly Track[], ReturnType<typeof indexTracks>>()
+
+function trackIndex(tracks: readonly Track[]) {
+  const cached = trackIndexes.get(tracks)
+  if (cached !== undefined) return cached
+  const index = indexTracks(tracks)
+  trackIndexes.set(tracks, index)
+  return index
+}
+
+function indexCompletedSources(completed: ReturnType<typeof completedSources> | undefined) {
+  const byUrl = new Map<DownloadView['videoUrl'], Set<Track['id']>>()
+  for (const { videoUrl, trackId } of completed ?? []) {
+    const ids = byUrl.get(videoUrl) ?? new Set<Track['id']>()
+    ids.add(trackId)
+    byUrl.set(videoUrl, ids)
+  }
+  return byUrl
+}
+
 export function useLibrarySongMatches(enabled = true) {
   const { data: tracks = noTracks } = useQuery({ ...queries.tracks(), enabled })
   const { data: completed } = useQuery({ ...queries.downloads(), enabled, select: completedSources })
-  const indexed = useMemo(
-    () =>
-      tracks.filter((track) => track.presence === 'present').map((track) => ({
-        track,
-        title: songTitle(track.title),
-        artists: track.artists.map(({ name }) => searchNameKey(name)),
-      })),
-    [tracks],
-  )
 
   return useMemo(
-    () => (song: SongSource) => {
-      const title = songTitle(song.title)
-      const artists = song.artists.map(searchNameKey)
-      const exact = new Set(completed?.filter(({ videoUrl }) => videoUrl === song.videoUrl).map(({ trackId }) => trackId))
-      const preferred: Track[] = []
-      const inferred: Track[] = []
-      for (const candidate of indexed) {
-        if (
-          candidate.title.version !== title.version ||
-          !durationMatches(song.durationMs, candidate.track.durationMs) ||
-          !similarNameKeys(candidate.title.name, title.name) ||
-          !artists.some((artist) => candidate.artists.some((credit) => similarNameKeys(artist, credit)))
-        ) {
-          continue
+    () => {
+      if (!enabled) return () => noTracks
+      const indexed = trackIndex(tracks)
+      const completedByUrl = indexCompletedSources(completed)
+      const cachedMatches = new WeakMap<SongSource, readonly Track[]>()
+      const match = (song: SongSource) => {
+        const { name, version } = songTitle(song.title)
+        const byLength = indexed.get(version)
+        const artists = song.artists.map(searchNameKey).filter(Boolean)
+        if (byLength === undefined || name === '' || artists.length === 0) return noTracks
+
+        const exact = completedByUrl.get(song.videoUrl)
+        const matches = []
+        for (let length = Math.max(1, name.length - MAX_NAME_TYPOS); length <= name.length + MAX_NAME_TYPOS; length++) {
+          for (const candidate of byLength.get(length) ?? []) {
+            if (
+              durationMatches(song.durationMs, candidate.track.durationMs) &&
+              similarNameKeys(candidate.title, name) &&
+              artists.some((artist) => candidate.artists.some((credit) => similarNameKeys(artist, credit)))
+            ) {
+              matches.push({
+                track: candidate.track,
+                order: candidate.order,
+                preferred: exact?.has(candidate.track.id) === true,
+              })
+            }
+          }
         }
-        const matches = exact.has(candidate.track.id) ? preferred : inferred
-        matches.push(candidate.track)
+        return matches
+          .sort((a, b) => Number(b.preferred) - Number(a.preferred) || a.order - b.order)
+          .map(({ track }) => track)
       }
-      return [...preferred, ...inferred]
+      return (song: SongSource) => {
+        const cached = cachedMatches.get(song)
+        if (cached !== undefined) return cached
+        const matches = match(song)
+        cachedMatches.set(song, matches)
+        return matches
+      }
     },
-    [completed, indexed],
+    [completed, enabled, tracks],
   )
 }

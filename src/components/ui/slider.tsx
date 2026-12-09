@@ -12,19 +12,22 @@ function Slider({
   const thumb = (
     <SliderPrimitive.Thumb
       aria-label={props['aria-label']}
-      className="block size-3 rounded-full bg-foreground opacity-0 shadow-md outline-none group-hover:opacity-100 focus-visible:opacity-100"
+      className="block size-(--slider-thumb-size) rounded-full bg-foreground opacity-0 shadow-md outline-none group-hover:opacity-100 focus-visible:opacity-100"
     />
   )
   return (
     <SliderPrimitive.Root
       data-slot="slider"
       className={cn(
-        'group relative flex h-4 w-full touch-none items-center select-none data-[disabled]:opacity-50',
+        'group relative flex h-4 w-full touch-none items-center select-none [--slider-thumb-size:calc(var(--spacing)*3)] data-[disabled]:opacity-50',
         className,
       )}
       {...props}
     >
-      <SliderPrimitive.Track className="relative h-1 grow overflow-hidden rounded-full bg-foreground/30">
+      <SliderPrimitive.Track
+        data-slot="slider-track"
+        className="relative h-1 grow overflow-hidden rounded-full bg-foreground/30"
+      >
         <SliderPrimitive.Range
           data-slot="slider-range"
           className="absolute h-full rounded-full bg-foreground group-hover:bg-primary"

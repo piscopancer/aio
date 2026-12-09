@@ -3,7 +3,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { DownloadIcon, EllipsisIcon, PencilIcon, Trash2Icon } from 'lucide-react'
 import { useState } from 'react'
 import { AddPlaylistSongsDialog } from '@/components/add-playlist-songs-dialog'
-import { Cover } from '@/components/cover'
+import { PlaylistArtwork } from '@/components/cover'
 import { DownloadDialog } from '@/components/download-dialog'
 import { EmptyState } from '@/components/empty-state'
 import { MetaStat, MetaStats, PageHeader } from '@/components/page-header'
@@ -32,6 +32,7 @@ function PlaylistPage() {
   const context = { kind: 'playlist', id: playlist.id } as const
   const downloads = useTrackDownloads((download) => download.playlistIds.includes(playlist.id))
   const [query, setQuery] = useTrackSearch(context)
+  const openEditor = () => setDialog('edit')
 
   return (
     <>
@@ -39,8 +40,17 @@ function PlaylistPage() {
         eyebrow="Playlist"
         title={playlist.name}
         art={playlist.cover}
-        cover={<Cover src={playlist.cover} kind="playlist" />}
-        onTitleClick={() => setDialog('edit')}
+        cover={
+          <button
+            type="button"
+            aria-label="Edit playlist details"
+            className="block cursor-pointer rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+            onClick={openEditor}
+          >
+            <PlaylistArtwork playlist={playlist} className="size-full" />
+          </button>
+        }
+        onTitleClick={openEditor}
         meta={
           <>
             <MetaStats>
@@ -59,7 +69,7 @@ function PlaylistPage() {
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent>
-            <DropdownMenuItem onSelect={() => setDialog('edit')}>
+            <DropdownMenuItem onSelect={openEditor}>
               <PencilIcon />
               Edit details
             </DropdownMenuItem>

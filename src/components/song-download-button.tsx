@@ -1,26 +1,47 @@
-import { useIsMutating, useMutation } from '@tanstack/react-query'
+import { useIsMutating, useMutation, useQuery } from '@tanstack/react-query'
 import { LoaderCircleIcon } from 'lucide-react'
 import type { DownloadRequest, DownloadView, FoundSong } from '@/bindings'
 import { DownloadButton, DownloadProgressButton, downloadButtonSize } from '@/components/download-progress-button'
 import { downloadButtonPercent, isActive, stageLabel } from '@/components/downloads-button'
 import { Hint } from '@/components/hint'
 import { foundDownloadRequest } from '@/lib/downloads'
-import { mutations } from '@/lib/query'
+import { mutations, queries } from '@/lib/query'
 import { cn } from '@/lib/utils'
 
 export { downloadButtonSize as songDownloadButtonSize }
 
+function indexSongDownloads(downloads: readonly DownloadView[]) {
+  const latest = new Map<DownloadView['videoUrl'], DownloadView>()
+  const active = new Map<DownloadView['videoUrl'], DownloadView>()
+  for (const download of downloads) {
+    latest.set(download.videoUrl, download)
+    if (isActive(download.stage)) active.set(download.videoUrl, download)
+  }
+  return { latest, active }
+}
+
+const songDownloadIndexes = new WeakMap<readonly DownloadView[], ReturnType<typeof indexSongDownloads>>()
+
+/** Reuse the URL index across result buttons observing the same download snapshot. */
+function songDownloadIndex(downloads: readonly DownloadView[]) {
+  const cached = songDownloadIndexes.get(downloads)
+  if (cached !== undefined) return cached
+  const index = indexSongDownloads(downloads)
+  songDownloadIndexes.set(downloads, index)
+  return index
+}
+
 /** Starts a search result's download with its found tags and shows its progress in place. */
 export function SongDownloadButton({
   song,
-  download,
+  activeDownloadsOnly,
   folder,
   playlistIds,
   showDownloadHint = true,
   className,
 }: {
   song: FoundSong
-  download: DownloadView | undefined
+  activeDownloadsOnly: boolean
   folder?: DownloadRequest['folder']
   playlistIds?: DownloadRequest['playlistIds']
   showDownloadHint?: boolean
@@ -30,14 +51,23 @@ export function SongDownloadButton({
   const start = useMutation(options)
   const starting = useIsMutating({ mutationKey: options.mutationKey }) > 0
   const cancel = useMutation(mutations.cancelDownload())
-  const stage = download?.stage
-  if (download !== undefined && stage !== undefined && isActive(stage)) {
+  const { data: download } = useQuery({
+    ...queries.downloads(),
+    select: (downloads) => {
+      const { latest, active } = songDownloadIndex(downloads)
+      const match = (activeDownloadsOnly ? active : latest).get(song.videoUrl)
+      if (match !== undefined && isActive(match.stage)) return { id: match.id, stage: match.stage }
+      return undefined
+    },
+  })
+  if (download !== undefined) {
+    const { id, stage } = download
     return (
       <DownloadProgressButton
         title={song.title}
         label={stageLabel(stage)}
         percent={downloadButtonPercent(stage)}
-        onCancel={() => cancel.mutate(download.id)}
+        onCancel={() => cancel.mutate(id)}
         canceling={cancel.isPending}
         className={className}
       />

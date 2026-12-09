@@ -433,8 +433,18 @@ const isStepKey = (key: string): key is keyof typeof LINE_STEPS => key in LINE_S
 /** Lines away from the sung one at which the blur stops growing, so lines farther off look the same. */
 const LOOK_DISTANCE = 4
 
-/** Index of the line being sung at `ms`, or -1 before the first one. */
-const lineAt = (lines: readonly LyricLine[], ms: number) => lines.findLastIndex((line) => line.startMs <= ms)
+/** Index of the last line starting at or before `ms` in the LRC parser's timestamp order, or -1 before the first line. */
+function lineAt(lines: readonly LyricLine[], ms: LyricLine['startMs']) {
+  let start = 0
+  let end = lines.length
+  while (start < end) {
+    const middle = Math.floor((start + end) / 2)
+    const line = lines[middle]
+    if (line !== undefined && line.startMs <= ms) start = middle + 1
+    else end = middle
+  }
+  return start - 1
+}
 const lyricGraphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
 
 /** The sung line without word stamps fills white from the top down to `--fill`, from 0 to 1, over the dimmed rest as the unsung words of a stamped line are, glowing the more it fills. */
@@ -479,10 +489,14 @@ function SyncedLyrics({ lines, origin, size }: { lines: LyricLine[]; origin: Lyr
   // Update the current line's highlight directly from playback without rendering on each frame.
   useEffect(() => {
     let frame = 0
+    let previousIndex: ReturnType<typeof lineAt> | undefined
     const tick = () => {
       const ms = clock()
       const index = lineAt(lines, ms)
-      setActive(index)
+      if (index !== previousIndex) {
+        previousIndex = index
+        setActive(index)
+      }
       const current = scrollRef.current?.querySelector<HTMLElement>(`[data-current][data-index="${index}"]`)
       const line = lines[index]
       const wave = current?.querySelector<HTMLElement>('[data-letter-wave]')

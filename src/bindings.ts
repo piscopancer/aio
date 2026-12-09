@@ -482,6 +482,8 @@ export type Playlist = {
   cover: string | null,
   /**  The picked image alone, which the edit dialog changes. */
   ownCover: string | null,
+  /**  Up to four different covers from the playlist's songs, in playlist order. */
+  songCovers: string[],
   trackCount: number,
   durationMs: number,
   /**  Unix seconds when the playlist was made. */

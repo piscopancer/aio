@@ -9,6 +9,9 @@ import { cn } from '@/lib/utils'
 /** Image formats the picker offers, all of which the backend decodes. */
 const IMAGE_EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp']
 
+export const editCoverPickerSize = 'size-36'
+export const editCoverPickerGap = 'gap-4'
+
 /** Square artwork that picks an image file on click and stores a cropped copy, with a cross that drops the image. */
 export function CoverPicker({
   animated = false,

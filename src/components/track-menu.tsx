@@ -18,7 +18,7 @@ import {
 } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 import type { PlaybackContext, Track } from '@/bindings'
-import { Cover } from '@/components/cover'
+import { Cover, PlaylistArtwork } from '@/components/cover'
 import { Button } from '@/components/ui/button'
 import { Shortcut } from '@/components/ui/shortcut'
 import {
@@ -179,15 +179,15 @@ function TrackMenuItems({ track, context, onRecycle }: TrackMenuProps & { onRecy
             New playlist
           </ContextMenuItem>
           {playlists.length > 0 && <ContextMenuSeparator />}
-          {playlists.map(({ id, name, cover }) => (
+          {playlists.map((playlist) => (
             // a playlist that already holds the song is shown greyed out, as there is nothing to add
             <ContextMenuItem
-              key={id}
-              disabled={holding.includes(id)}
-              onSelect={() => addToPlaylist.mutate({ id, name, trackIds })}
+              key={playlist.id}
+              disabled={holding.includes(playlist.id)}
+              onSelect={() => addToPlaylist.mutate({ id: playlist.id, name: playlist.name, trackIds })}
             >
-              <Cover src={cover} kind="playlist" className="-my-1 size-7 rounded-sm" />
-              <span className="max-w-64 truncate">{name}</span>
+              <PlaylistArtwork playlist={playlist} className="-my-1 size-7 rounded-sm" />
+              <span className="max-w-64 truncate">{playlist.name}</span>
             </ContextMenuItem>
           ))}
         </ContextMenuSubContent>

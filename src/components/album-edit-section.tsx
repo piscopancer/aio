@@ -2,12 +2,13 @@ import { CalendarDaysIcon, Disc3Icon, ShapesIcon, UsersIcon } from 'lucide-react
 import { type ComponentProps, type ReactNode, useId } from 'react'
 import type { ReleaseType } from '@/bindings'
 import { AlbumCover } from '@/components/cover'
-import { CoverPicker } from '@/components/cover-picker'
+import { CoverPicker, editCoverPickerGap, editCoverPickerSize } from '@/components/cover-picker'
 import { ArtistsField } from '@/components/library-fields'
 import { YEAR_PATTERN, digitsOf } from '@/components/song-card'
 import { FieldLabel } from '@/components/ui/field-label'
 import { TextField } from '@/components/ui/text-field'
 import { RELEASE_TYPE_LABELS } from '@/lib/format'
+import { cn } from '@/lib/utils'
 
 export const ALBUM_TITLE_HINT =
   'The name of the album, kept in the album tag (`TALB`). Songs with the same album title and album artists make up one album.'
@@ -28,7 +29,7 @@ export function AlbumEditSection({
 }) {
   const headingId = useId()
   const fields = (
-    <div className="flex gap-4">
+    <div className={cn('flex', editCoverPickerGap)}>
       {artwork}
       <div className="grid min-w-0 flex-1 grid-cols-[4.5rem_1fr] content-start gap-3">{children}</div>
     </div>
@@ -54,7 +55,7 @@ export function AlbumEditCoverPicker({
 }: Pick<ComponentProps<typeof AlbumCover>, 'src' | 'albumId'> &
   Pick<ComponentProps<typeof CoverPicker>, 'onPick' | 'onRemove' | 'onImportingChange'>) {
   return (
-    <CoverPicker {...props} removable={src !== null} className="size-36">
+    <CoverPicker {...props} removable={src !== null} className={editCoverPickerSize}>
       <AlbumCover src={src} albumId={albumId} className="size-full shadow-lg" />
     </CoverPicker>
   )

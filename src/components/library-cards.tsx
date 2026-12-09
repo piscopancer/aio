@@ -4,7 +4,7 @@ import type { Album, Artist, PlaybackContext, Playlist, Track } from '@/bindings
 import { AlbumMenu } from '@/components/album-menu'
 import { ArtistLinkList, ArtistMenu } from '@/components/artist-menu'
 import { ArtistCounts, Count, Counts } from '@/components/count'
-import { AlbumCover, Cover, CoverBadge, coverIcons } from '@/components/cover'
+import { AlbumCover, Cover, CoverBadge, PlaylistArtwork, coverIcons } from '@/components/cover'
 import { Hint } from '@/components/hint'
 import { MediaCard, cardLinkClass } from '@/components/media-card'
 import { PlaylistMenu } from '@/components/playlist-menu'
@@ -92,7 +92,7 @@ export const PlaylistCard = memo(function PlaylistCard({
       <MediaCard
         {...props}
         pinned={playlist.pin !== null}
-        cover={<Cover src={playlist.cover} kind="playlist" pinned={playlist.pin !== null} />}
+        cover={<PlaylistArtwork playlist={playlist} pinned={playlist.pin !== null} />}
         title={playlist.name}
         subtitle={
           <Counts>

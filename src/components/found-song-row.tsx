@@ -1,6 +1,6 @@
 import { LoaderCircleIcon, PauseIcon, PlayIcon } from 'lucide-react'
 import type { ComponentProps, ReactNode } from 'react'
-import type { DownloadView, FoundSong, Track } from '@/bindings'
+import type { FoundSong, Track } from '@/bindings'
 import { SourceCover } from '@/components/cover'
 import { LibrarySongBadge, LibrarySongPreview, likelyLibraryRowClass } from '@/components/library-song-preview'
 import { SongDownloadButton } from '@/components/song-download-button'
@@ -13,7 +13,6 @@ import { cn } from '@/lib/utils'
 /** A found song with separate controls for listening, opening the download form, and downloading directly. */
 export function FoundSongRow({
   song,
-  download,
   downloadAction,
   onPick,
   folder,
@@ -27,7 +26,6 @@ export function FoundSongRow({
   onLocateMatch,
 }: Pick<ComponentProps<typeof SongDownloadButton>, 'folder' | 'playlistIds'> & {
   song: FoundSong
-  download?: DownloadView | undefined
   downloadAction?: ReactNode
   onPick?: () => void
   compact?: boolean
@@ -60,7 +58,7 @@ export function FoundSongRow({
   const action = downloadAction ?? (
     <SongDownloadButton
       song={song}
-      download={download}
+      activeDownloadsOnly={compact}
       showDownloadHint={hoverMatches === undefined}
       {...(folder === undefined ? {} : { folder })}
       {...(playlistIds === undefined ? {} : { playlistIds })}

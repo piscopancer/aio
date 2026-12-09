@@ -1,9 +1,10 @@
 import { useMutation } from '@tanstack/react-query'
 import { useNavigate, useRouter } from '@tanstack/react-router'
+import { TypeIcon } from 'lucide-react'
 import { useState } from 'react'
 import { PLAYLIST_NAME_MAX_CHARS, type Playlist } from '@/bindings'
-import { Cover } from '@/components/cover'
-import { CoverPicker } from '@/components/cover-picker'
+import { PlaylistArtwork } from '@/components/cover'
+import { CoverPicker, editCoverPickerGap, editCoverPickerSize } from '@/components/cover-picker'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -65,7 +66,7 @@ function CreateForm({ onDone }: { onDone: () => void }) {
     <DetailsForm
       mode="create"
       initial={{ name, ownCover: null }}
-      fallbackCover={null}
+      songCovers={[]}
       pending={create.isPending}
       onSubmit={(details) =>
         create.mutate(details, {
@@ -85,8 +86,7 @@ function EditForm({ playlist, onDone }: { playlist: Playlist; onDone: () => void
     <DetailsForm
       mode="edit"
       initial={playlist}
-      // the songs' art is only known while no image of its own hides it
-      fallbackCover={playlist.ownCover === null ? playlist.cover : null}
+      songCovers={playlist.songCovers}
       pending={edit.isPending}
       onSubmit={(details) => edit.mutate({ id: playlist.id, ...details }, { onSuccess: onDone })}
     />
@@ -97,13 +97,13 @@ function EditForm({ playlist, onDone }: { playlist: Playlist; onDone: () => void
 function DetailsForm({
   mode,
   initial,
-  fallbackCover,
+  songCovers,
   pending,
   onSubmit,
 }: {
   mode: 'create' | 'edit'
   initial: Details
-  fallbackCover: string | null
+  songCovers: Playlist['songCovers']
   pending: boolean
   onSubmit: (details: Details) => void
 }) {
@@ -122,26 +122,28 @@ function DetailsForm({
           onSubmit({ name, ownCover })
         }}
       >
-        <DialogBody className={cn('flex-row items-start', editing && 'gap-3')}>
+        <DialogBody className={cn('flex-row items-start', editCoverPickerGap)}>
           <CoverPicker
             animated
             removable={ownCover !== null}
             onPick={setOwnCover}
             onRemove={() => setOwnCover(null)}
-            className={editing ? 'size-32' : 'size-44'}
+            className={editCoverPickerSize}
           >
-            <Cover src={ownCover ?? fallbackCover} kind="playlist" className="size-full shadow-lg" />
+            <PlaylistArtwork playlist={{ ownCover, songCovers }} className="size-full shadow-lg" />
           </CoverPicker>
-          <div className="flex min-w-0 flex-1 flex-col">
-            <TextField
-              label="Name"
-              autoFocus
-              value={name}
-              maxLength={PLAYLIST_NAME_MAX_CHARS}
-              onChange={(event) => setName(event.target.value)}
-              onFocus={(event) => event.target.select()}
-            />
-          </div>
+          <TextField
+            label="Name"
+            icon={TypeIcon}
+            autoFocus
+            value={name}
+            placeholder={editing ? initial.name : undefined}
+            maxLength={PLAYLIST_NAME_MAX_CHARS}
+            onChange={(event) => setName(event.target.value)}
+            onClear={() => setName('')}
+            onFocus={(event) => event.target.select()}
+            className="min-w-0 flex-1"
+          />
         </DialogBody>
         <DialogFooter>
           <DialogClose asChild>

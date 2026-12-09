@@ -6,6 +6,7 @@ import { PinBadge } from '@/components/pin-controls'
 import { PlayButton } from '@/components/play-button'
 import { Button } from '@/components/ui/button'
 import { useIsPlayingFrom, usePlayer } from '@/lib/player'
+import { createScrollFade } from '@/lib/scroll-fade'
 import { cn } from '@/lib/utils'
 
 /** Grid card of an album, artist, playlist or, with `trackId`, of one song played from `context`; `link` is a
@@ -158,26 +159,7 @@ const ROW_FADE_PX = 200
  * shows sharp once nothing is left that way. */
 const ROW_FADE_RAMP_PX = 320
 
-/** Eases in and out, so a fade has no visible start or end. */
-const smoothstep = (t: number) => t * t * (3 - 2 * t)
-
-/** How many steps a faded end is drawn in; a plain gradient would start and stop with a visible edge. */
-const FADE_STEPS = 12
-
-/** The opacity of a faded end from the edge inwards, eased, as gradient stops spread over `length`. */
-const fadeStops = (length: string, toward: 'start' | 'end') =>
-  Array.from({ length: FADE_STEPS + 1 }, (_, step) => {
-    const t = step / FADE_STEPS
-    const offset = toward === 'start' ? `calc(${length} * ${t})` : `calc(100% - ${length} * ${1 - t})`
-    const opacity = smoothstep(toward === 'start' ? t : 1 - t)
-    return `rgb(0 0 0 / ${opacity.toFixed(3)}) ${offset}`
-  }).join(', ')
-
-/** Fades the ends of a `CardRow` out over the lengths its scroll sets. */
-const rowFadeMask = `linear-gradient(to right, ${fadeStops('var(--fade-before)', 'start')}, ${fadeStops('var(--fade-after)', 'end')})`
-
-/** How long an end fades over when the row is `distance` away from it. */
-const fadeLength = (distance: number) => ROW_FADE_PX * smoothstep(Math.min(distance / ROW_FADE_RAMP_PX, 1))
+const observeRowFade = createScrollFade('horizontal', ROW_FADE_PX, ROW_FADE_RAMP_PX)
 
 /** One row of cards that scrolls sideways under its `header`, each card as wide as the narrowest of a `MediaGrid`; its
  * ends fade out while there is more that way, and two arrows at the far end of the header move it by `CARDS_PER_CLICK` cards. */
@@ -200,26 +182,14 @@ export function CardRow({
   useEffect(() => {
     const row = viewport.current
     if (row === null || track.current === null) return
-    const measure = () => {
-      const before = Math.max(0, row.scrollLeft)
-      const after = Math.max(0, row.scrollWidth - row.clientWidth - row.scrollLeft)
-      // set on the element itself, so scrolling renders nothing
-      row.style.setProperty('--fade-before', `${fadeLength(before)}px`)
-      row.style.setProperty('--fade-after', `${fadeLength(after)}px`)
+    const stopObservingFade = observeRowFade(row, track.current, (before, after) => {
       const next = { [-1]: before > 1, [1]: after > 1 }
       setMore((current) => (current[-1] === next[-1] && current[1] === next[1] ? current : next))
-    }
-    measure()
-    // the window resizing changes what fits, the cards coming and going changes what there is
-    const observer = new ResizeObserver(measure)
-    observer.observe(row)
-    observer.observe(track.current)
-    row.addEventListener('scroll', measure, { passive: true })
+    })
     const disableMiddleMouseScroll = enableMiddleMouseScroll(row)
     return () => {
       disableMiddleMouseScroll()
-      observer.disconnect()
-      row.removeEventListener('scroll', measure)
+      stopObservingFade()
     }
   }, [])
 
@@ -255,7 +225,7 @@ export function CardRow({
         </div>
       </header>
       {/* scrolled by the arrows, the wheel and the touchpad, with no bar */}
-      <div ref={viewport} style={{ maskImage: rowFadeMask }} className="scrollbar-none overflow-x-auto">
+      <div ref={viewport} className="scrollbar-none overflow-x-auto">
         <div ref={track} className="grid w-max auto-cols-42 grid-flow-col gap-1 px-3">
           {children}
         </div>

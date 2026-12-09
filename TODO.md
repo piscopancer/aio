@@ -64,6 +64,10 @@ Long tracks such as hour-long DJ mixes or albums uploaded as one file are hard t
 
 The marks would show on the progress bar of the player as small ticks, with the name in a tooltip on hover, and clicking one would jump there. Keyboard shortcuts would jump to the previous and the next mark from the current position, so a mix can be skipped through part by part without touching the mouse. Adding a mark should be possible while the song plays, at the current moment, with the name typed right away, and marks should be renameable, movable and removable afterwards. The marks belong to the song, so they would be kept in the database by track and survive restarts and rescans. A first version with adding, showing and jumping would take two or three days.
 
+Call these named marks episodes. In the bottom player, place the Episodes button at the far right of the play/pause row, directly above the right edge of the progress bar. Clicking it opens a popover listing the current song's episodes. The popover also opens a larger dialog for entering and editing each episode's timecode and name.
+
+When a song has episodes, holding a modifier key while dragging the progress bar snaps the seek position to an episode timecode and shows the selected episode's name in a tooltip. Releasing the mouse hides the tooltip and starts playback exactly at the selected timecode. The modifier key (Ctrl, Shift or Alt) and the shortcuts for the previous and next episode are still to be chosen.
+
 ## Bug: a playlist will not play after its folder is shown again
 
 When the folder that holds the playing song is hidden with the eye button in the Folders settings, the song leaves the queue as it should. If the folder is then shown again and a playlist whose songs lie in that folder is played, for example from the play button on the playlist in the sidebar, nothing starts and a toast says "There is nothing to play", although the folder is visible again and its songs should be playable at once.

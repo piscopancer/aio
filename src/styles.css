@@ -6,6 +6,45 @@
 /* while a pinned item is dragged to a new place; see `PIN_DRAG_ATTRIBUTE` */
 @custom-variant pin-dragging (:root[data-pin-dragging] &);
 
+[data-slot='seek-slider'] [data-slot='slider-range'] {
+  inset-inline-end: calc((1 - var(--seek-progress)) * 100%) !important;
+}
+
+/* Radix positions the thumb's wrapper and keeps the thumb inside the track at both ends. */
+[data-slot='seek-slider'] [data-slot='slider'] > span:has(> [role='slider']) {
+  inset-inline-start: calc(var(--seek-progress) * (100% - var(--slider-thumb-size)) + var(--slider-thumb-size) / 2) !important;
+}
+
+[data-slot='seek-slider'] [role='slider'] {
+  scale: 0.75;
+}
+
+[data-slot='seek-slider'] :where([data-slot='slider']:hover) [role='slider'],
+[data-slot='seek-slider'] [role='slider']:focus-visible {
+  scale: 1;
+}
+
+[data-slot='seek-slider'][data-pressed] [role='slider'] {
+  opacity: 1;
+  scale: calc(7 / 6);
+}
+
+[data-slot='seek-slider'][data-dragging] [data-slot='slider-track'] {
+  height: calc(var(--spacing) * 1.5);
+}
+
+[data-slot='seek-slider'][data-pressed] [data-slot='slider-range'] {
+  background-color: var(--primary);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-slot='seek-slider'] :is([data-slot='slider-track'], [data-slot='slider-range'], [role='slider']) {
+    transition-property: height, background-color, opacity, scale;
+    transition-duration: 150ms;
+    transition-timing-function: var(--seek-ease);
+  }
+}
+
 @utility skeleton-pulse {
   @apply bg-foreground/10;
 

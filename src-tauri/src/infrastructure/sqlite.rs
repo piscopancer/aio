@@ -2,7 +2,6 @@
 
 use std::cmp::Reverse;
 use std::collections::HashMap;
-use std::hash::Hash;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
@@ -125,15 +124,6 @@ fn context_id(context: &PlaybackContext) -> Option<u32> {
 
 /// SQLite caps the bound parameters of one statement, so long id lists are sent in parts of this size.
 const CHUNK: usize = 500;
-
-/// First value per key, keeping the order in which rows arrive.
-fn first_per_key<K: Hash + Eq, V>(rows: Vec<(K, V)>) -> HashMap<K, V> {
-  let mut firsts = HashMap::with_capacity(rows.len());
-  for (key, value) in rows {
-    firsts.entry(key).or_insert(value);
-  }
-  firsts
-}
 
 /// Number of tracks and their total length, grouped by some owner id.
 #[derive(Debug, Clone, Copy, Default)]
@@ -604,33 +594,31 @@ impl SqliteStore {
         ))
         .load(conn)?,
     )?;
-    // the art of the first track that has any stands for the playlist: its album's, or its own when it is on none
-    let covers = first_per_key(
-      playlist_tracks::table
-        .inner_join(tracks::table.left_join(albums::table))
-        .order((playlist_tracks::playlist_id, playlist_tracks::position))
-        .select((
-          playlist_tracks::playlist_id,
-          tracks::album_id,
-          albums::cover.nullable(),
-          tracks::cover,
-        ))
-        .load::<(i32, Option<i32>, Option<String>, Option<String>)>(conn)?
-        .into_iter()
-        .filter_map(|(playlist, album, album_cover, own)| {
-          Some((playlist, if album.is_some() { album_cover } else { own }?))
-        })
-        .collect(),
-    );
+    let cover = case_when(tracks::album_id.is_not_null(), albums::cover.nullable()).otherwise(tracks::cover);
+    let artwork: Vec<(i32, String)> = playlist_tracks::table
+      .inner_join(tracks::table.left_join(albums::table))
+      .filter(cover.is_not_null())
+      .order((playlist_tracks::playlist_id, playlist_tracks::position))
+      .select((playlist_tracks::playlist_id, cover.assume_not_null()))
+      .load(conn)?;
+    let mut covers = HashMap::<i32, Vec<String>>::new();
+    for (id, cover) in artwork {
+      let song_covers = covers.entry(id).or_default();
+      if song_covers.len() < 4 && !song_covers.contains(&cover) {
+        song_covers.push(cover);
+      }
+    }
     rows
       .into_iter()
       .map(|(id, name, own_cover, created_at, played_at, pin)| {
         let Totals { tracks, duration_ms } = totals.get(&id).copied().unwrap_or_default();
+        let song_covers = covers.remove(&id).unwrap_or_default();
         Ok(Playlist {
           id: PlaylistId(stored(id)?),
           name,
-          cover: own_cover.clone().or_else(|| covers.get(&id).cloned()),
+          cover: own_cover.clone().or_else(|| song_covers.first().cloned()),
           own_cover,
+          song_covers,
           track_count: tracks,
           duration_ms,
           created_at: stored(created_at)?,

@@ -63,16 +63,10 @@ function ArtistPage() {
           <button
             type="button"
             aria-label="Edit artist details"
-            className="group relative block size-full cursor-pointer overflow-hidden rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+            className="block size-full cursor-pointer overflow-hidden rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
             onClick={openEditor}
           >
             <Cover src={artist.cover} kind="artist" className="size-full" />
-            <span
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 grid place-items-center bg-black/70 text-white opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100"
-            >
-              <PencilIcon className="size-7" />
-            </span>
           </button>
         }
         onTitleClick={openEditor}

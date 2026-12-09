@@ -157,6 +157,8 @@ pub struct Playlist {
   pub cover: Option<String>,
   /// The picked image alone, which the edit dialog changes.
   pub own_cover: Option<String>,
+  /// Up to four different covers from the playlist's songs, in playlist order.
+  pub song_covers: Vec<String>,
   pub track_count: u32,
   pub duration_ms: u32,
   /// Unix seconds when the playlist was made.

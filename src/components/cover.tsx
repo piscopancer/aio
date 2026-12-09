@@ -1,7 +1,7 @@
 import { Disc3Icon, FolderIcon, ListMusicIcon, MicVocalIcon, Music2Icon } from 'lucide-react'
 import { motion } from 'motion/react'
 import type { ComponentProps } from 'react'
-import type { AlbumId, CoverSource } from '@/bindings'
+import type { AlbumId, CoverSource, Playlist } from '@/bindings'
 import { useAlbumAngle } from '@/lib/album-rotation'
 import { coverSrc } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -64,6 +64,33 @@ export function Cover({
           className="size-full object-cover"
         />
       )}
+      {pinned && <span className={PINNED_GLOW} />}
+    </div>
+  )
+}
+
+/** A playlist's own image or a collage of artwork from its songs. */
+export function PlaylistArtwork({
+  playlist: { ownCover, songCovers },
+  pinned = false,
+  className,
+}: Pick<ComponentProps<typeof Cover>, 'pinned' | 'className'> & {
+  playlist: Pick<Playlist, 'ownCover' | 'songCovers'>
+}) {
+  if (ownCover !== null || songCovers.length === 0) {
+    return <Cover src={ownCover} kind="playlist" pinned={pinned} className={className} />
+  }
+
+  return (
+    <div
+      className={cn(
+        'relative grid aspect-square shrink-0 grid-cols-2 grid-rows-2 overflow-hidden rounded-md bg-black/50',
+        className,
+      )}
+    >
+      {songCovers.map((src) => (
+        <Cover key={src} src={src} kind="track" className="size-full min-h-0 min-w-0 rounded-none bg-transparent" />
+      ))}
       {pinned && <span className={PINNED_GLOW} />}
     </div>
   )

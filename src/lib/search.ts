@@ -23,10 +23,12 @@ function terms(query: string): Terms {
   return { whole: normalize(query.trim()), words: wordsOf(query) }
 }
 
+export const MAX_NAME_TYPOS = 2
+
 /** Typos a query word of this length may contain: none in short words, where any typo makes another word, then one, then two. */
 function typosAllowed(word: string) {
   if (/^\d+$/.test(word) || word.length < 4) return 0
-  return word.length < 7 ? 1 : 2
+  return word.length < 7 ? 1 : MAX_NAME_TYPOS
 }
 
 /** Fewest edits (insert, delete, replace, swap of neighbours) turning a word into the target or its prefix. */
@@ -149,8 +151,15 @@ export function trackMatcher(query: string) {
 }
 
 /** Promote matches while keeping the original order within both groups. */
-export function matchesFirst<T>(items: readonly T[], matches: (item: T) => boolean) {
-  return items.map((item) => ({ item, match: matches(item) })).sort((a, b) => Number(b.match) - Number(a.match))
+export function matchesFirst<const T>(items: readonly T[], matches: (item: T) => boolean) {
+  const matched: { item: T; match: boolean }[] = []
+  const unmatched: typeof matched = []
+  for (const item of items) {
+    const match = matches(item)
+    const group = match ? matched : unmatched
+    group.push({ item, match })
+  }
+  return unmatched.length === 0 ? matched : matched.concat(unmatched)
 }
 
 export type Library = { tracks: Track[]; albums: Album[]; artists: Artist[]; playlists: Playlist[]; genres: Genre[] }

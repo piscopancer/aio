@@ -328,15 +328,13 @@ export function DownloadsButton({
                   <DownloadRow
                     key={download.id}
                     download={download}
-                    actions={download.stage.kind === 'done' ? trackActions(download.stage.trackId) : undefined}
-                    aria-posinset={row.index + 1}
-                    aria-setsize={downloads.length}
-                    style={{
-                      position: 'absolute',
-                      inset: '0 0 auto',
-                      height: row.size,
-                      transform: `translateY(${row.start - scrollMargin}px)`,
-                    }}
+                    track={download.stage.kind === 'done' ? tracksById.get(download.stage.trackId) : undefined}
+                    folders={folders}
+                    close={close}
+                    position={row.index + 1}
+                    count={downloads.length}
+                    height={row.size}
+                    offset={row.start - scrollMargin}
                   />
                 )
               })}
@@ -508,15 +506,27 @@ function SystemDownloadRow({
 
 function DownloadRow({
   download,
-  actions,
-  ...rowProps
+  track,
+  folders,
+  close,
+  position,
+  count,
+  height,
+  offset,
 }: {
   download: DownloadView
-  actions?: DownloadTrackActions | undefined
-} & Pick<ComponentProps<'li'>, 'aria-posinset' | 'aria-setsize' | 'style'>) {
+  track: Track | undefined
+  folders: Parameters<typeof trackLocationContext>[1] | undefined
+  close: DownloadTrackActions['close']
+  position: number
+  count: number
+  height: number
+  offset: number
+}) {
   const dismiss = useMutation(mutations.dismissDownload())
   const locate = useLocateTrack()
   const { stage } = download
+  const actions = track && { track, context: trackLocationContext(track, folders ?? []), close }
   const status = usePlayer((state): TrackRowStatus => {
     if (!actions || currentItem(state)?.track.id !== actions.track.id) return 'idle'
     if (!state.context || !sameContext(state.context, actions.context)) return 'elsewhere'
@@ -524,7 +534,12 @@ function DownloadRow({
   })
   const title = <Marquee className={cn('text-base', trackTitleColor[status])}>{download.title}</Marquee>
   const row = (
-    <li className={actions ? actionableDownloadRowClass : downloadRowClass} {...rowProps}>
+    <li
+      className={actions ? actionableDownloadRowClass : downloadRowClass}
+      aria-posinset={position}
+      aria-setsize={count}
+      style={{ position: 'absolute', inset: '0 0 auto', height, transform: `translateY(${offset}px)` }}
+    >
       <DownloadTrackCover actions={actions}>
         <SourceCover source={download.cover} className="size-full rounded-sm" />
       </DownloadTrackCover>

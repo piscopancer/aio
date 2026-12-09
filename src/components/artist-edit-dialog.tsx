@@ -17,6 +17,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { FadedScrollArea } from '@/components/ui/faded-scroll-area'
 import { TextField } from '@/components/ui/text-field'
 import { invalidateLibrary, mutations, queries, queryClient } from '@/lib/query'
 import { cn } from '@/lib/utils'
@@ -162,30 +163,35 @@ function ArtistCoverSuggestions({
   if (suggestions.size === 0) return null
 
   return (
-    <ul aria-label="Album and track covers" className="col-start-1 grid grid-cols-2 gap-2">
-      {Array.from(suggestions, ([path, { title, albumId }]) => (
-        <li key={path} className="min-w-0">
-          <Hint label={title}>
-            <button
-              type="button"
-              aria-label={title}
-              aria-pressed={cover === path}
-              onClick={() => onChange(path)}
-              className={cn(
-                'block w-full cursor-pointer hover:bg-surface-hover',
-                albumId === null ? 'rounded-md' : 'rounded-full',
-                cover === path && 'bg-secondary ring-1 ring-primary',
-              )}
-            >
-              {albumId === null ? (
-                <Cover src={path} kind="track" className="w-full" />
-              ) : (
-                <AlbumCover src={path} albumId={albumId} className="w-full" />
-              )}
-            </button>
-          </Hint>
-        </li>
-      ))}
-    </ul>
+    <FadedScrollArea
+      className="@container col-start-1 m-[calc(-1*var(--cover-inset))] [--cover-gap:--spacing(2)] [--cover-inset:--spacing(0.5)]"
+      viewportClassName="[--cover-row:calc((100cqw-var(--cover-gap)-2*var(--cover-inset))/2)] max-h-[calc(2.5*var(--cover-row)+2*var(--cover-gap)+2*var(--cover-inset))]"
+    >
+      <ul aria-label="Album and track covers" className="grid grid-cols-2 gap-(--cover-gap) p-(--cover-inset)">
+        {Array.from(suggestions, ([path, { title, albumId }]) => (
+          <li key={path} className="min-w-0">
+            <Hint label={title}>
+              <button
+                type="button"
+                aria-label={title}
+                aria-pressed={cover === path}
+                onClick={() => onChange(path)}
+                className={cn(
+                  'block w-full cursor-pointer hover:bg-surface-hover',
+                  albumId === null ? 'rounded-md' : 'rounded-full',
+                  cover === path && 'bg-secondary ring-1 ring-primary',
+                )}
+              >
+                {albumId === null ? (
+                  <Cover src={path} kind="track" className="w-full" />
+                ) : (
+                  <AlbumCover src={path} albumId={albumId} className="w-full" />
+                )}
+              </button>
+            </Hint>
+          </li>
+        ))}
+      </ul>
+    </FadedScrollArea>
   )
 }

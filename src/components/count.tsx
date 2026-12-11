@@ -22,7 +22,7 @@ export function Count({ kind, value }: { kind: keyof typeof COUNTED; value: numb
 }
 
 /** A muted line of counts side by side, under a name. */
-export function Counts({ className, children }: { className?: string; children: ReactNode }) {
+export function Counts({ className, children }: { className?: string | undefined; children: ReactNode }) {
   return <span className={cn('flex items-center gap-3 text-sm text-muted-foreground', className)}>{children}</span>
 }
 

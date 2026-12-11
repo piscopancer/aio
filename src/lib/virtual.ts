@@ -3,6 +3,7 @@ import { createContext, use, useLayoutEffect, useRef, useState } from 'react'
 
 /** The scrolling main view, shared so long lists can virtualize against it. */
 export const ScrollContainerContext = createContext<HTMLElement | null>(null)
+export const ViewVisibilityContext = createContext(true)
 
 /** Space between the rows of a list, in pixels, so neighbouring highlighted rows never touch; `gap-1` in the lists that are not virtualized. */
 export const ROW_GAP = 4

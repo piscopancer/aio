@@ -1,5 +1,5 @@
 import { animate, useReducedMotion } from 'motion/react'
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createContext, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { cn } from '@/lib/utils'
 
 /** Seconds the text rests at its start before each run, so it can be read from the beginning. */
@@ -18,6 +18,9 @@ const overflows = (box: HTMLElement, text: HTMLElement | null = null) => {
 /** When the text runs: all the time, or only while the pointer is over the card or row it belongs to. */
 type MarqueePlay = 'always' | 'hover'
 
+/** Marks the repeated content so its links can stay out of the keyboard tab order. */
+export const MarqueeCopyContext = createContext(false)
+
 /**
  * One line of text that is cut with an ellipsis when it does not fit, and then runs as a marquee instead: it rests at
  * its start, moves left, and a copy of it follows after a gap, so the line keeps going forward round and round rather
@@ -29,10 +32,12 @@ export function Marquee({
   children,
   play = 'hover',
   className,
+  interactiveCopy = false,
 }: {
   children: ReactNode
   play?: MarqueePlay | undefined
   className?: string | undefined
+  interactiveCopy?: boolean | undefined
 }) {
   const boxRef = useRef<HTMLSpanElement>(null)
   const trackRef = useRef<HTMLSpanElement>(null)
@@ -100,9 +105,8 @@ export function Marquee({
       {running ? (
         <span ref={trackRef} className="inline-flex gap-12">
           <span ref={firstRef}>{children}</span>
-          {/* the copy that follows is only seen, never read out or clicked */}
-          <span aria-hidden inert>
-            {children}
+          <span aria-hidden inert={!interactiveCopy}>
+            <MarqueeCopyContext value>{children}</MarqueeCopyContext>
           </span>
         </span>
       ) : (

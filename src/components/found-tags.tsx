@@ -3,7 +3,13 @@ import { LoaderCircleIcon, XIcon } from 'lucide-react'
 import { useState } from 'react'
 import type { FoundCover, TagMatch, TagSearch, TagSource } from '@/bindings'
 import { ChipLabel } from '@/components/chip-label'
+import { AlbumDisc } from '@/components/cover'
+import { coverSuggestionsLayout } from '@/components/cover-picker'
+import { TumbleweedMessage } from '@/components/tumbleweed-message'
 import { Button } from '@/components/ui/button'
+import { dialogCloseButtonStyle } from '@/components/ui/dialog'
+import { FadedScrollArea } from '@/components/ui/faded-scroll-area'
+import { ScrollArea } from '@/components/ui/scroll-area'
 import { mutations } from '@/lib/query'
 
 /** How the databases the tag search asks are named to the user. */
@@ -22,6 +28,9 @@ const VARIANTS_MAX = 5
 
 /** How many found covers are offered at most. */
 const COVERS_MAX = 8
+
+const foundTagRow = 'flex items-center gap-3 rounded-md p-2'
+const foundTagCover = 'size-12 shrink-0 rounded-sm'
 
 /** Text compared the way a user reads it: case and surrounding spaces do not make two variants different. */
 const comparable = (text: string) => text.trim().toLocaleLowerCase()
@@ -81,36 +90,40 @@ export function CoverVariants({ matches, onPick }: { matches: readonly TagMatch[
     .slice(0, COVERS_MAX)
   if (covers.length === 0) return null
   return (
-    <div className="grid grid-cols-4 gap-1.5">
-      {covers.map((cover) => (
-        <button
-          key={cover.thumb}
-          type="button"
-          onClick={() => pick(cover)}
-          className="relative aspect-square cursor-pointer overflow-hidden rounded-sm bg-foreground/10 ring-primary transition-shadow hover:ring-1"
-        >
-          <img
-            src={cover.thumb}
-            alt=""
-            loading="lazy"
-            onError={() => setMissing((known) => new Set(known).add(cover.thumb))}
-            className="size-full object-cover"
-          />
-          {picking(cover) && (
-            <span className="absolute inset-0 flex items-center justify-center bg-black/60">
-              <LoaderCircleIcon className="size-4 animate-spin" />
-            </span>
-          )}
-        </button>
-      ))}
-    </div>
+    <FadedScrollArea className={coverSuggestionsLayout.area} viewportClassName={coverSuggestionsLayout.viewport}>
+      <div className={coverSuggestionsLayout.grid}>
+        {covers.map((cover) => (
+          <button
+            key={cover.thumb}
+            type="button"
+            onClick={() => pick(cover)}
+            className="relative aspect-square cursor-pointer overflow-hidden rounded-full ring-primary transition-shadow hover:ring-1"
+          >
+            <AlbumDisc className="size-full">
+              <img
+                src={cover.thumb}
+                alt=""
+                loading="lazy"
+                onError={() => setMissing((known) => new Set(known).add(cover.thumb))}
+                className="size-full object-cover"
+              />
+            </AlbumDisc>
+            {picking(cover) && (
+              <span className="absolute inset-0 flex items-center justify-center bg-black/60">
+                <LoaderCircleIcon className="size-4 animate-spin" />
+              </span>
+            )}
+          </button>
+        ))}
+      </div>
+    </FadedScrollArea>
   )
 }
 
 /** The side panel of the edit dialog listing what the online search found, each find with a button that takes all
  * its tags and its cover at once. */
 export function FoundPanel({
-  search,
+  search: result,
   pending,
   onApply,
   onCover,
@@ -123,70 +136,85 @@ export function FoundPanel({
   onClose: () => void
 }) {
   const { pick, picking } = useCoverPick(onCover)
+  const search = pending ? undefined : result
+  const empty = search?.matches.length === 0
   return (
     <aside data-found className="flex w-80 shrink-0 flex-col border-l">
-      <div className="flex items-center justify-between px-4 pt-4 pb-2">
-        <h3 className="flex items-center gap-2 text-sm font-semibold">
-          {pending ? 'Searching…' : `Found ${search?.matches.length ?? 0}`}
-          {pending && <LoaderCircleIcon className="size-4 animate-spin" />}
-        </h3>
-        <Button type="button" variant="ghost" size="icon-sm" aria-label="Close online tag results" onClick={onClose}>
+      <div className="flex shrink-0 justify-end px-4 pt-4 pb-2">
+        <Button type="button" {...dialogCloseButtonStyle} aria-label="Close online tag results" onClick={onClose}>
           <XIcon />
         </Button>
       </div>
-      <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto px-2 pb-4">
-        {search?.matches.map((match, index) => (
-          <div
-            // the same tags can come from two databases, so a find is told apart by its place
-            key={index}
-            className="relative flex items-center gap-3 rounded-md p-2 hover:bg-surface-hover"
-          >
-            <div className="relative size-12 shrink-0 overflow-hidden rounded-sm bg-foreground/10">
-              {match.cover !== null && (
-                <img
-                  src={match.cover.thumb}
-                  alt=""
-                  loading="lazy"
-                  onError={(event) => event.currentTarget.remove()}
-                  className="size-full object-cover"
-                />
-              )}
-              {match.cover !== null && picking(match.cover) && (
-                <span className="absolute inset-0 flex items-center justify-center bg-black/60">
-                  <LoaderCircleIcon className="size-4 animate-spin" />
-                </span>
-              )}
-            </div>
-            <div className="flex min-w-0 flex-1 flex-col text-sm">
-              <span className="truncate font-medium">{match.title}</span>
-              <span className="truncate text-muted-foreground">{match.artists.join(', ')}</span>
-              <span className="truncate text-xs text-subtle-foreground">
-                {[match.album, match.year, sourceNames[match.source]].filter((part) => part != null).join(' · ')}
-              </span>
-            </div>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="shrink-0 hover:bg-foreground/10 after:absolute after:inset-0 after:rounded-md"
-              onClick={() => {
-                onApply(match)
-                if (match.cover !== null) pick(match.cover)
-              }}
+      <ScrollArea
+        aria-busy={pending}
+        className="min-h-0 flex-1"
+        viewportClassName={empty ? '[&>div]:grid! [&>div]:min-h-full' : undefined}
+      >
+        <div className={empty ? 'grid place-items-center px-2 py-4' : 'flex flex-col gap-1 px-2 pb-4'}>
+          {pending &&
+            Array.from({ length: 3 }, (_, index) => (
+              <div key={index} aria-hidden="true" className={foundTagRow}>
+                <div className={`${foundTagCover} skeleton-pulse`} />
+                <div className="flex min-w-0 flex-1 flex-col text-sm">
+                  <div className="flex h-[1lh] items-center">
+                    <div className="skeleton-pulse h-[1em] w-3/5 rounded-sm" />
+                  </div>
+                  <div className="flex h-[1lh] items-center">
+                    <div className="skeleton-pulse h-[1em] w-2/5 rounded-sm" />
+                  </div>
+                  <div className="flex h-[1lh] items-center text-xs">
+                    <div className="skeleton-pulse h-[1em] w-1/2 rounded-sm" />
+                  </div>
+                </div>
+                <div className="skeleton-pulse h-8 w-14 shrink-0 rounded-full" />
+              </div>
+            ))}
+          {search?.matches.map((match, index) => (
+            <div
+              // the same tags can come from two databases, so a find is told apart by its place
+              key={index}
+              className={`${foundTagRow} relative hover:bg-surface-hover`}
             >
-              Use
-            </Button>
-          </div>
-        ))}
-        {search !== undefined && search.matches.length === 0 && (
-          <p className="px-2 py-4 text-sm text-muted-foreground">Nothing found for this song</p>
-        )}
-        {search !== undefined && search.failed.length > 0 && (
-          <p className="px-2 pt-2 text-xs text-subtle-foreground">
-            Could not reach {search.failed.map((source) => sourceNames[source]).join(', ')}
-          </p>
-        )}
-      </div>
+              <div className={`${foundTagCover} relative overflow-hidden bg-foreground/10`}>
+                {match.cover !== null && (
+                  <img
+                    src={match.cover.thumb}
+                    alt=""
+                    loading="lazy"
+                    onError={(event) => event.currentTarget.remove()}
+                    className="size-full object-cover"
+                  />
+                )}
+                {match.cover !== null && picking(match.cover) && (
+                  <span className="absolute inset-0 flex items-center justify-center bg-black/60">
+                    <LoaderCircleIcon className="size-4 animate-spin" />
+                  </span>
+                )}
+              </div>
+              <div className="flex min-w-0 flex-1 flex-col text-sm">
+                <span className="truncate font-medium">{match.title}</span>
+                <span className="truncate text-muted-foreground">{match.artists.join(', ')}</span>
+                <span className="truncate text-xs text-subtle-foreground">
+                  {[match.album, match.year, sourceNames[match.source]].filter((part) => part != null).join(' · ')}
+                </span>
+              </div>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="shrink-0 hover:bg-foreground/10 after:absolute after:inset-0 after:rounded-md"
+                onClick={() => {
+                  onApply(match)
+                  if (match.cover !== null) pick(match.cover)
+                }}
+              >
+                Use
+              </Button>
+            </div>
+          ))}
+          {empty && <TumbleweedMessage captionInFlow>Nothing found</TumbleweedMessage>}
+        </div>
+      </ScrollArea>
     </aside>
   )
 }

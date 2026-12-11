@@ -38,7 +38,8 @@ function Albums() {
               <AlbumCard
                 key={album.id}
                 album={album}
-                {...(album.pin !== null && dragProps(album.id))}
+                showReleaseDetails
+                {...(album.pin !== null && dragProps(album.id, album.trackCount > 0))}
                 className={cn(album.pin === null ? PIN_IDLE : pinDropMarks.grid, !match && 'opacity-35')}
               />
             ))}

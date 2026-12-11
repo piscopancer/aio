@@ -54,7 +54,8 @@ import {
 } from '@/components/service-icon'
 import { PinMarker } from '@/components/pin-controls'
 import { SongResultSkeletons } from '@/components/song-result-skeletons'
-import { SeekBar, VolumeControl } from '@/components/player-bar'
+import { VolumeControl } from '@/components/player-bar'
+import { SeekBar } from '@/components/seek-bar'
 import { Button } from '@/components/ui/button'
 import { ClearButton } from '@/components/ui/clear-button'
 import {
@@ -69,6 +70,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { RadioCard, RadioGroup } from '@/components/ui/radio-group'
 import { ScrollArea } from '@/components/ui/scroll-area'
+import { Shortcut } from '@/components/ui/shortcut'
 import { ActiveTabPill, tabPillClass, tabPillListClass, tabPillTrackClass } from '@/components/ui/tab-pills'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useDebounced } from '@/lib/debounce'
@@ -78,6 +80,7 @@ import { useLibrarySongMatches } from '@/lib/library-song-matches'
 import { useOrderedPlaylists } from '@/lib/playlists'
 import { pausePreview, playPreview, seekPreview, stopPreview, usePreview } from '@/lib/preview'
 import { mutations, prioritizePlaylistPreview, queries } from '@/lib/query'
+import { DOWNLOAD_SEARCH_INPUT_ID, SEARCH_KEYS } from '@/lib/shortcuts'
 import { cn } from '@/lib/utils'
 
 /** Pause after the last key press before a typed link is looked up or a typed name searched for; a pasted link is looked up at once. */
@@ -353,8 +356,10 @@ function DownloadForm({
             )}
             <Input
               ref={inputRef}
+              id={DOWNLOAD_SEARCH_INPUT_ID}
               autoFocus
               aria-label="Song name or link"
+              aria-keyshortcuts={`Control+${SEARCH_KEYS[1]}`}
               placeholder="Song name or link"
               value={text}
               readOnly={shown !== null || pickedPlaylist !== null}
@@ -371,6 +376,10 @@ function DownloadForm({
               )}
             />
           </label>
+          <Shortcut
+            keys={SEARCH_KEYS}
+            className="pointer-events-none shrink-0 group-has-[input:focus]/field:hidden"
+          />
           {text !== '' && (
             <ClearButton
               className="static shrink-0"
@@ -699,13 +708,6 @@ function SearchResults({
                   Searching for playlists…
                 </p>
               )}
-              {playlistSearch.isError && (
-                <div className="px-6">
-                  <Status icon={<CircleAlertIcon className="text-destructive" />}>
-                    {playlistSearch.error.message}
-                  </Status>
-                </div>
-              )}
               <MediaGrid>
                 {playlistSearch.isPending
                   ? [0, 1, 2, 3].map((card) => (
@@ -831,14 +833,10 @@ function SongSearchResults({
     >
       <div className="flex min-w-0 flex-col gap-0.5 px-4 pb-6">
         {search.isPending && <SongResultSkeletons matchLibraryRowSize />}
-        {search.error !== null && !isFetchNextPageError && (
-          <Status icon={<CircleAlertIcon className="text-destructive" />}>{search.error.message}</Status>
-        )}
         <DownloadSongRows songs={songs} origin={origin} onPick={onPick} />
         {search.isFetchingNextPage && <SongResultSkeletons matchLibraryRowSize label="Loading more results…" />}
         {isFetchNextPageError && !search.isFetchingNextPage && (
-          <div className="flex items-center justify-between gap-3 px-2 py-3">
-            <Status icon={<CircleAlertIcon className="text-destructive" />}>{search.error?.message}</Status>
+          <div className="flex items-center justify-end px-2 py-3">
             <Button type="button" variant="secondary" onClick={() => void fetchNextPage({ cancelRefetch: false })}>
               Retry
             </Button>
@@ -911,7 +909,7 @@ function LinkedPlaylistSongRows({ songs }: { songs: PlaylistPreview['songs'] }) 
 
 /** The dialog's player steps through the loaded results in their displayed order. */
 function PreviewBar({ songs }: { songs: FoundSong[] }) {
-  const song = usePreview((state) => (state.source === 'dialog' ? state.song : null))
+  const song = usePreview(({ selection }) => (selection?.source === 'dialog' ? selection.song : null))
   const status = usePreview((state) => state.status)
   if (song === null) return null
   // a song from an earlier search is no longer in the list, so the next one is the first

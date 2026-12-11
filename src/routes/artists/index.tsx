@@ -39,7 +39,8 @@ function Artists() {
               <ArtistCard
                 key={artist.id}
                 artist={artist}
-                {...(artist.pin !== null && dragProps(artist.id))}
+                showCountsOnCover
+                {...(artist.pin !== null && dragProps(artist.id, artist.trackCount > 0))}
                 className={cn(artist.pin === null ? PIN_IDLE : pinDropMarks.grid, !match && 'opacity-35')}
               />
             ))}

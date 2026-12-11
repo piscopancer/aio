@@ -37,8 +37,8 @@ export function FoundSongRow({
   onLocateMatch?: () => void
 }) {
   const source = compact ? 'search' : 'dialog'
-  const status = usePreview((state) =>
-    state.source === source && state.song?.videoUrl === song.videoUrl ? state.status : null,
+  const status = usePreview(({ selection, status }) =>
+    selection?.source === source && selection.song.videoUrl === song.videoUrl ? status : null,
   )
   const credits = [song.artists.join(', '), compact ? song.album : null]
     .filter((part) => part !== null && part !== '')

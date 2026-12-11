@@ -1,4 +1,12 @@
-import { MutationCache, QueryCache, QueryClient, infiniteQueryOptions, mutationOptions, queryOptions } from '@tanstack/react-query'
+import {
+  MutationCache,
+  QueryCache,
+  QueryClient,
+  infiniteQueryOptions,
+  mutationOptions,
+  queryOptions,
+  skipToken,
+} from '@tanstack/react-query'
 import { getVersion } from '@tauri-apps/api/app'
 import { disable, enable, isEnabled } from '@tauri-apps/plugin-autostart'
 import { readText } from '@tauri-apps/plugin-clipboard-manager'
@@ -126,7 +134,12 @@ export const queries = {
     queryOptions({ queryKey: [...roots.library, 'folders'], queryFn: () => unwrap(commands.listFolders()) }),
   folder: (id: FolderId) =>
     queryOptions({ queryKey: [...roots.library, 'folders', id], queryFn: () => unwrap(commands.getFolder(id)) }),
-  tracks: () => queryOptions({ queryKey: [...roots.library, 'tracks'], queryFn: () => unwrap(commands.listTracks()) }),
+  tracks: () => queryOptions({ queryKey: [...roots.library, 'tracks'], queryFn: () => unwrap(commands.listTracks(null)) }),
+  tracksWithFileCreationTimes: () =>
+    queryOptions({
+      queryKey: [...roots.library, 'tracks', 'file-creation-times'],
+      queryFn: () => unwrap(commands.listTracks(true)),
+    }),
   albums: () => queryOptions({ queryKey: [...roots.library, 'albums'], queryFn: () => unwrap(commands.listAlbums()) }),
   album: (id: AlbumId) =>
     queryOptions({ queryKey: [...roots.library, 'albums', id], queryFn: () => unwrap(commands.getAlbum(id)) }),
@@ -243,6 +256,24 @@ export const queries = {
       staleTime: 0,
       meta: { inline: true },
     }),
+  trackFileInfo: (id: TrackId) =>
+    queryOptions({
+      queryKey: [...roots.library, 'file-info', id],
+      queryFn: () => unwrap(commands.trackFileInfo(id)),
+      staleTime: 0,
+    }),
+  trackChapters: (id: TrackId | undefined) =>
+    queryOptions({
+      queryKey: [...roots.library, 'chapters', id],
+      queryFn:
+        id === undefined
+          ? skipToken
+          : ({ signal }) => {
+              signal.throwIfAborted()
+              return unwrap(commands.trackChapters(id))
+            },
+      meta: { inline: true },
+    }),
   downloadPreview: (link: string) =>
     queryOptions({
       queryKey: [...roots.downloads, 'preview', link],
@@ -261,7 +292,6 @@ export const queries = {
       queryKey: [...roots.downloads, 'playlist-search', query],
       queryFn: () => unwrap(commands.searchDownloadPlaylists(query)),
       staleTime: SEARCH_FRESH_MS,
-      meta: { inline: true },
     }),
   /** Songs and videos on YouTube Music found by a typed name for the download dialog; kept a while, so going back to the results shows them at once. */
   downloadSearch: (query: string) =>
@@ -278,7 +308,6 @@ export const queries = {
       initialPageParam: null as SongSearchCursor | null,
       getNextPageParam: (page) => page.next,
       staleTime: SEARCH_FRESH_MS,
-      meta: { inline: true },
     }),
   /** Direct address of a found song's audio to listen to before downloading; the address expires after a few hours, so it is kept for one. */
   downloadStream: (link: string) =>

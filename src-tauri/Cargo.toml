@@ -1,6 +1,6 @@
 [package]
 name = "aio"
-version = "0.9.0"
+version = "0.10.0"
 description = "Local music player"
 authors = ["piscopancer <piscopancer@gmail.com>"]
 edition = "2024"
@@ -28,6 +28,7 @@ thiserror = "2"
 clap = { version = "4", features = ["derive"] }
 rodio = { version = "0.23", default-features = false, features = ["playback", "symphonia-all"] }
 lofty = "0.25"
+mp4ameta = "0.13"
 walkdir = "2"
 rand = "0.9"
 blake3 = "1"
@@ -75,8 +76,13 @@ windows = { version = "0.62", features = [
   "Win32_Foundation",
   "Win32_Graphics_Gdi",
   "Win32_System_Com",
+  "Win32_System_Com_StructuredStorage",
+  "Win32_System_Memory",
+  "Win32_System_Ole",
   "Win32_System_WinRT",
+  "Win32_UI_Input_KeyboardAndMouse",
   "Win32_UI_Shell",
+  "Win32_UI_Shell_Common",
   "Win32_UI_WindowsAndMessaging",
 ] }
 resvg = { version = "0.45", default-features = false }

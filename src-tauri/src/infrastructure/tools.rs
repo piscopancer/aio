@@ -172,6 +172,19 @@ impl ToolKit {
     self.ffmpeg_dir().join(exe("ffmpeg"))
   }
 
+  pub fn ffprobe(&self) -> Option<PathBuf> {
+    let name = exe("ffprobe");
+    let managed = self.ffmpeg_dir().join(&name);
+    if managed.is_file() {
+      return Some(managed);
+    }
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+      .filter(|dir| dir.is_absolute())
+      .map(|dir| dir.join(&name))
+      .find(|path| path.is_file())
+  }
+
   pub fn ffmpeg_dir(&self) -> PathBuf {
     self.download_tool_dir(Tool::Ffmpeg)
   }

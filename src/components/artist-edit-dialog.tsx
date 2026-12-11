@@ -4,7 +4,7 @@ import { TypeIcon } from 'lucide-react'
 import { useState } from 'react'
 import type { Album, AlbumId, Artist, ArtistId, CoverChange, Track } from '@/bindings'
 import { AlbumCover, Cover } from '@/components/cover'
-import { CoverPicker } from '@/components/cover-picker'
+import { CoverPicker, coverSuggestionsLayout } from '@/components/cover-picker'
 import { Hint } from '@/components/hint'
 import { MergeDialogContent } from '@/components/merge-dialog-content'
 import { Button } from '@/components/ui/button'
@@ -164,10 +164,10 @@ function ArtistCoverSuggestions({
 
   return (
     <FadedScrollArea
-      className="@container col-start-1 m-[calc(-1*var(--cover-inset))] [--cover-gap:--spacing(2)] [--cover-inset:--spacing(0.5)]"
-      viewportClassName="[--cover-row:calc((100cqw-var(--cover-gap)-2*var(--cover-inset))/2)] max-h-[calc(2.5*var(--cover-row)+2*var(--cover-gap)+2*var(--cover-inset))]"
+      className={cn('col-start-1', coverSuggestionsLayout.area)}
+      viewportClassName={coverSuggestionsLayout.viewport}
     >
-      <ul aria-label="Album and track covers" className="grid grid-cols-2 gap-(--cover-gap) p-(--cover-inset)">
+      <ul aria-label="Album and track covers" className={coverSuggestionsLayout.grid}>
         {Array.from(suggestions, ([path, { title, albumId }]) => (
           <li key={path} className="min-w-0">
             <Hint label={title}>

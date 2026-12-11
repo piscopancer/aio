@@ -3,14 +3,15 @@ import { createFileRoute, Link } from '@tanstack/react-router'
 import { ArrowDownAZIcon, ArrowDownWideNarrowIcon, Music2Icon } from 'lucide-react'
 import { useState } from 'react'
 import type { Folder, HomeEntry, PlaybackContext } from '@/bindings'
-import { Count, Counts } from '@/components/count'
+import { Count } from '@/components/count'
 import { EmptyLibrary } from '@/components/empty-state'
 import { GenreArtwork } from '@/components/genre-artwork'
-import { AlbumCard, ArtistCard, PlaylistCard, TrackCard } from '@/components/library-cards'
+import { AlbumCard, ArtistCard, CardCoverDetail, PlaylistCard, TrackCard } from '@/components/library-cards'
 import { LibrarySearchField } from '@/components/library-search-field'
 import { CardRow, MediaCard, cardLinkClass } from '@/components/media-card'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { collectionDragProps } from '@/lib/dnd'
 import { trackLocationContext } from '@/lib/locate'
 import { queries } from '@/lib/query'
 import { matcher, matchesFirst } from '@/lib/search'
@@ -113,23 +114,28 @@ function HomeGenres() {
           </div>
         }
       >
-        {cards.map(({ item: { name, trackCount, covers }, match }) => (
-          <MediaCard
-            key={name}
-            className={cn(!match && 'opacity-35')}
-            context={{ kind: 'genre', name }}
-            title={name}
-            cover={<GenreArtwork covers={covers} />}
-            subtitle={
-              <Counts>
-                <Count kind="songs" value={trackCount} />
-              </Counts>
-            }
-            link={
-              <Link to="/genres/$genreName" params={{ genreName: name }} aria-label={name} className={cardLinkClass} />
-            }
-          />
-        ))}
+        {cards.map(({ item: { name, trackCount, covers }, match }) => {
+          const context = { kind: 'genre', name } as const satisfies PlaybackContext
+          return (
+            <MediaCard
+              key={name}
+              {...collectionDragProps(context, trackCount > 0)}
+              className={cn(!match && 'opacity-35')}
+              context={context}
+              title={name}
+              cover={<GenreArtwork covers={covers} />}
+              subtitle={null}
+              coverDetails={
+                <CardCoverDetail position="top">
+                  <Count kind="songs" value={trackCount} />
+                </CardCoverDetail>
+              }
+              link={
+                <Link to="/genres/$genreName" params={{ genreName: name }} aria-label={name} className={cardLinkClass} />
+              }
+            />
+          )
+        })}
       </CardRow>
     </section>
   )

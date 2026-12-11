@@ -23,7 +23,7 @@ import { Button } from '@/components/ui/button'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from '@/components/ui/context-menu'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Shortcut } from '@/components/ui/shortcut'
-import { carriesTrack, droppedTrack } from '@/lib/dnd'
+import { carriesTrack, collectionDragProps, droppedTrack } from '@/lib/dnd'
 import {
   CREATE_PLAYLIST_KEYS,
   PLAYLIST_ORDERS,
@@ -171,7 +171,7 @@ function PlaylistRows({
           key={playlist.id}
           playlist={playlist}
           compact={compact}
-          pinDrag={reorderable ? dragProps(playlist.id) : undefined}
+          pinDrag={reorderable ? dragProps(playlist.id, playlist.trackCount > 0) : undefined}
         />
       ))}
       {rest.map((playlist) => (
@@ -238,9 +238,8 @@ function PlaylistLink({
         <Link
           to="/playlists/$playlistId"
           params={{ playlistId: playlist.id }}
-          draggable={pinDrag?.draggable}
+          {...collectionDragProps(context, playlist.trackCount > 0, pinDrag)}
           data-pin-drop={pinDrag?.['data-pin-drop']}
-          onDragStart={pinDrag?.onDragStart}
           onDragEnd={pinDrag?.onDragEnd}
           onDragOver={(event) => {
             if (!carriesTrack(event)) return pinDrag?.onDragOver(event)

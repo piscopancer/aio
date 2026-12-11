@@ -1,11 +1,12 @@
+import { PlayerSlider, useSliderDraft } from '@/components/player-slider'
 import { RowField, SwitchField } from '@/components/settings-field'
-import { Slider } from '@/components/ui/slider'
 import { CROSSFADE_MAX, player, usePlayer } from '@/lib/player'
 
 /** How songs fade as they start, stop, pause and resume, and how far one song plays over the next. */
 export function PlaybackSettings() {
   const fades = usePlayer((state) => state.fades)
   const crossfade = usePlayer((state) => state.crossfade)
+  const [shown, setDraft, sliding] = useSliderDraft(crossfade)
   return (
     <>
       <SwitchField
@@ -19,16 +20,20 @@ export function PlaybackSettings() {
         hint="The next song starts while the current one fades out, so the music never stops between them. Songs of one album follow each other without it, as such albums are often meant to play without gaps."
       >
         <div className="flex items-center gap-4">
-          <Slider
+          <PlayerSlider
             aria-label="Crossfade"
-            min={0}
+            className="w-full"
             max={CROSSFADE_MAX}
             step={1}
-            value={[crossfade]}
-            onValueChange={([seconds]) => seconds !== undefined && player.setCrossfade(seconds)}
+            value={shown}
+            thumbHint={sliding ? String(shown) : null}
+            onDraftChange={setDraft}
+            onApply={player.setCrossfade}
+            applyWhileDragging
+            animateWhileDragging
           />
           <span className="w-10 text-sm text-muted-foreground tabular-nums">
-            {crossfade === 0 ? 'Off' : `${crossfade} s`}
+            {shown === 0 ? 'Off' : `${shown} s`}
           </span>
         </div>
       </RowField>

@@ -1,6 +1,7 @@
-import { useLayoutEffect, useRef } from 'react'
+import { use, useLayoutEffect, useRef } from 'react'
 import { type Scene, createScene, playbackClock, runScene, useStill } from '@/lib/shader'
 import { cn } from '@/lib/utils'
+import { ViewVisibilityContext } from '@/lib/virtual'
 
 /** CSS pixels between the centres of neighbouring dots. */
 const PITCH = 8
@@ -87,11 +88,12 @@ function sharedHalftone() {
 export function Halftone({ className, isolated = false }: { className?: string; isolated?: boolean }) {
   const slotRef = useRef<HTMLDivElement>(null)
   const still = useStill()
+  const visible = use(ViewVisibilityContext)
 
   // before the browser paints, so the page never shows its colours without the dots over them
   useLayoutEffect(() => {
     const slot = slotRef.current
-    if (slot === null) return undefined
+    if (!visible || slot === null) return undefined
     const halftone = isolated ? createHalftone() : sharedHalftone()
     const { canvas, scene, clock } = halftone
     if (scene === null) return undefined
@@ -116,7 +118,7 @@ export function Halftone({ className, isolated = false }: { className?: string; 
       // a header that mounted meanwhile has taken the canvas over, and keeps it
       if (halftone.owner === owner) halftone.owner = null
     }
-  }, [isolated, still])
+  }, [isolated, still, visible])
 
   return <div ref={slotRef} className={cn('pointer-events-none absolute inset-0 -z-10 text-surface', className)} />
 }

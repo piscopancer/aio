@@ -45,7 +45,7 @@ dependencies = [
 
 [[package]]
 name = "aio"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "arboard",
  "base64 0.22.1",
@@ -58,6 +58,7 @@ dependencies = [
  "image",
  "libsqlite3-sys",
  "lofty",
+ "mp4ameta",
  "opus-pure",
  "qwen3-aligner-wgpu",
  "qwen3-asr-wgpu",
@@ -1501,7 +1502,7 @@ version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ab8ecd87370524b461f8557c119c405552c396ed91fc0a8eec68679eab26f94a"
 dependencies = [
- "libloading 0.7.4",
+ "libloading 0.8.9",
 ]
 
 [[package]]
@@ -3570,6 +3571,12 @@ dependencies = [
  "num-traits",
  "pxfm",
 ]
+
+[[package]]
+name = "mp4ameta"
+version = "0.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "453e991b2efe96c288cbc2d03a19e353504294559ecb6c03067fff5bd824616d"
 
 [[package]]
 name = "muda"

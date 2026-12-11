@@ -5,6 +5,7 @@ import { CoverGradient } from '@/components/cover-gradient'
 import { Halftone } from '@/components/halftone'
 import { Hint } from '@/components/hint'
 import { Marquee } from '@/components/marquee'
+import { type DragCollection, collectionDragProps } from '@/lib/dnd'
 import { formatLength, plural } from '@/lib/format'
 import { neutralTint } from '@/lib/tint'
 
@@ -15,6 +16,7 @@ export function PageHeader({
   eyebrow,
   title,
   cover,
+  dragCollection,
   art = null,
   remoteArt = null,
   meta,
@@ -27,6 +29,7 @@ export function PageHeader({
   eyebrow: ReactNode
   title: string
   cover: ReactNode
+  dragCollection?: DragCollection | undefined
   /** Path of the cover image, whose palette flows behind the header as it does behind the lyrics. */
   art?: string | null
   /** Artwork already loaded from an online catalog, used as a wash behind the header. */
@@ -61,6 +64,7 @@ export function PageHeader({
         <div
           className="shrink-0 [&>*]:size-full [&>*]:shadow-2xl [&>*]:shadow-black/50"
           style={{ width: pageHeaderCoverSize, height: pageHeaderCoverSize }}
+          {...(dragCollection === undefined ? {} : collectionDragProps(dragCollection, true))}
         >
           {cover}
         </div>

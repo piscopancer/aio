@@ -38,6 +38,9 @@ pub struct Track {
   pub track_no: Option<u32>,
   pub disc_no: Option<u32>,
   pub duration_ms: u32,
+  /// File creation time in Unix seconds, when requested and available on disk.
+  #[specta(type = Option<f64>)]
+  pub file_created_at: Option<i64>,
   pub presence: Presence,
 }
 
@@ -107,6 +110,53 @@ pub struct TrackTags {
   pub format: String,
   pub bitrate_kbps: Option<u32>,
   pub duration_ms: u32,
+}
+
+/// Audio properties read from the local song file.
+#[derive(Debug, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackFileInfo {
+  pub extension: Option<String>,
+  /// The exact byte count as decimal text, so JSON consumers can preserve its precision.
+  pub size_bytes: String,
+  pub duration_ms: u32,
+  pub bitrate_kbps: Option<u32>,
+  pub sample_rate_hz: Option<u32>,
+  pub channels: Option<u8>,
+  pub bit_depth: Option<u8>,
+  pub container: Option<String>,
+  pub codec: Option<String>,
+  pub codec_profile: Option<String>,
+  pub compression: Option<AudioCompression>,
+  pub bitrate_mode: Option<AudioBitrateMode>,
+  pub channel_layout: Option<String>,
+  pub encoder: Option<String>,
+  pub embedded_cover: Option<EmbeddedCoverInfo>,
+  pub audio_stream_count: Option<u32>,
+  pub chapter_count: Option<u32>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum AudioCompression {
+  Lossy,
+  Lossless,
+  Uncompressed,
+}
+
+#[derive(Debug, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum AudioBitrateMode {
+  Constant,
+  Variable,
+}
+
+#[derive(Debug, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct EmbeddedCoverInfo {
+  pub format: Option<String>,
+  pub dimensions: Option<(u32, u32)>,
+  pub size_bytes: String,
 }
 
 #[derive(Debug, Clone, Serialize, Type)]
@@ -230,6 +280,8 @@ pub struct PlayerState {
   pub queue: Vec<QueueItem>,
   pub index: Option<u32>,
   pub is_playing: bool,
+  /// Whether the main output is held silent for online preview playback.
+  pub preview_active: bool,
   pub position_ms: u32,
   /// Percent from 0 to 100; it keeps the level while muted.
   pub volume: u8,

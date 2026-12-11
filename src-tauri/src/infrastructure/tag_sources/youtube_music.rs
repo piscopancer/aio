@@ -354,7 +354,7 @@ impl TagFinder for YoutubeMusic {
     let mut found: Vec<TagMatch> = self.search(&words, SONGS, song)?.into_iter().map(tag_match).collect();
     let answered = found.iter().any(|found| {
       answers_title(&found.title, song_asked.title)
-        && song_asked.artist.is_none_or(|artist| credits(&found.artists, artist))
+        && song_asked.artists.iter().all(|artist| credits(&found.artists, artist))
     });
     if !answered {
       found.extend(self.search(&words, VIDEOS, video)?.into_iter().map(tag_match));

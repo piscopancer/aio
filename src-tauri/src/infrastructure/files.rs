@@ -1,6 +1,7 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::UNIX_EPOCH;
 
 use lofty::config::WriteOptions;
@@ -12,26 +13,30 @@ use tempfile::NamedTempFile;
 use walkdir::WalkDir;
 
 use super::covers::CoverStore;
+use super::{audio_file_info, tools::ToolKit};
 use crate::application::error::{AppError, AppResult, Missing};
 use crate::application::ports::{AlbumShare, AudioFile, AudioFiles, CoverChange, ScannedTrack, SongFiles};
-use crate::application::views::TrackTags;
+use crate::application::views::{TrackFileInfo, TrackTags};
 use crate::domain::artists::{ArtistRename, Artists, distinct};
+use crate::domain::chapters::{Chapters, TrackChapter};
 use crate::domain::library::FolderPath;
 use crate::domain::tags::{AlbumTrackTags, ReleaseType, SongTags, is_placeholder};
 
 const AUDIO_EXTENSIONS: &[&str] = &[
-  "mp3", "flac", "ogg", "oga", "opus", "m4a", "mp4", "aac", "wav", "aif", "aiff", "wv", "ape",
+  "mp3", "flac", "ogg", "oga", "opus", "m4a", "m4b", "mp4", "aac", "wav", "aif", "aiff", "wv", "ape",
 ];
 
 /// Audio files on the local disk, read with lofty; embedded covers are extracted into the cover store.
 pub struct LocalAudioFiles {
   covers: CoverStore,
+  tools: Arc<ToolKit>,
 }
 
 impl LocalAudioFiles {
-  pub fn new(covers_dir: PathBuf) -> Self {
+  pub fn new(covers_dir: PathBuf, tools: Arc<ToolKit>) -> Self {
     Self {
       covers: CoverStore::new(covers_dir),
+      tools,
     }
   }
 
@@ -96,6 +101,12 @@ impl LocalAudioFiles {
 }
 
 impl AudioFiles for LocalAudioFiles {
+  fn creation_time(&self, path: &Path) -> Option<i64> {
+    let metadata = fs::metadata(path).ok()?;
+    let since_epoch = metadata.created().ok()?.duration_since(UNIX_EPOCH).ok()?;
+    i64::try_from(since_epoch.as_secs()).ok()
+  }
+
   fn list(&self, folder: &FolderPath) -> Vec<AudioFile> {
     WalkDir::new(folder.as_path())
       .follow_links(true)
@@ -168,12 +179,21 @@ impl SongFiles for LocalAudioFiles {
       lyricists: text.lyricists,
       comment: text.comment,
       lyrics: tag.and_then(embedded_lyrics).filter(|text| !text.trim().is_empty()),
-      format: path
-        .extension()
-        .map_or_else(String::new, |ext| ext.to_string_lossy().to_uppercase()),
+      format: audio_extension(path).unwrap_or_default(),
       bitrate_kbps: tagged.properties().audio_bitrate(),
       duration_ms: duration_ms(&tagged),
     })
+  }
+
+  fn file_info(&self, path: &Path) -> AppResult<TrackFileInfo> {
+    let file = fs::File::open(path).map_err(|error| unchangeable(path, error))?;
+    let size_bytes = file.metadata().map_err(|error| unchangeable(path, error))?.len();
+    let tagged = lofty::probe::Probe::new(io::BufReader::new(file))
+      .guess_file_type()
+      .map_err(|error| unchangeable(path, error))?
+      .read()
+      .map_err(|error| unchangeable(path, error))?;
+    Ok(audio_file_info::describe(path, size_bytes, &tagged, &self.tools))
   }
 
   fn write_song(&self, path: &Path, tags: &SongTags, cover: &CoverChange) -> AppResult<()> {
@@ -181,6 +201,14 @@ impl SongFiles for LocalAudioFiles {
       set_song_tags(tag, tags);
       set_cover(tag, cover)
     })
+  }
+
+  fn chapters(&self, path: &Path) -> AppResult<Option<Vec<TrackChapter>>> {
+    super::chapters::read(path)
+  }
+
+  fn write_chapters(&self, path: &Path, chapters: &Chapters) -> AppResult<()> {
+    super::chapters::write(path, chapters)
   }
 
   fn write_album_art(&self, path: &Path, share: &AlbumShare) -> AppResult<()> {
@@ -473,11 +501,15 @@ fn names(artists: Option<&Artists>) -> Vec<String> {
   artists.map(|artists| artists.names().to_vec()).unwrap_or_default()
 }
 
-fn duration_ms(tagged: &TaggedFile) -> u32 {
+pub(super) fn duration_ms(tagged: &TaggedFile) -> u32 {
   u32::try_from(tagged.properties().duration().as_millis()).unwrap_or(u32::MAX)
 }
 
-fn unchangeable(path: &Path, error: impl std::fmt::Display) -> AppError {
+pub(super) fn audio_extension(path: &Path) -> Option<String> {
+  path.extension().map(|extension| extension.to_string_lossy().to_uppercase())
+}
+
+pub(super) fn unchangeable(path: &Path, error: impl std::fmt::Display) -> AppError {
   AppError::SongFile(format!("{}: {error}", path.display()))
 }
 
@@ -643,7 +675,7 @@ fn set_year(tag: &mut Tag, year: Option<u16>) {
   }
 }
 
-fn displayed_picture(tag: &Tag) -> Option<(usize, &Picture)> {
+pub(super) fn displayed_picture(tag: &Tag) -> Option<(usize, &Picture)> {
   let pictures = tag.pictures();
   pictures
     .iter()
@@ -731,7 +763,7 @@ mod tests {
     fs::create_dir_all(&dir).unwrap();
     let path = dir.join("song.mp3");
     silent_mp3(&path);
-    let files = LocalAudioFiles::new(dir.join("covers"));
+    let files = LocalAudioFiles::new(dir.join("covers"), Arc::new(ToolKit::new(dir.join("tools"))));
     rewrite(&path, |tag| {
       // a secondary type a tagger wrote stays behind the primary one
       tag.push(TagItem::new(

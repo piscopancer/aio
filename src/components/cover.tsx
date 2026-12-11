@@ -1,6 +1,6 @@
 import { Disc3Icon, FolderIcon, ListMusicIcon, MicVocalIcon, Music2Icon } from 'lucide-react'
 import { motion } from 'motion/react'
-import type { ComponentProps } from 'react'
+import type { ComponentProps, ReactElement } from 'react'
 import type { AlbumId, CoverSource, Playlist } from '@/bindings'
 import { useAlbumAngle } from '@/lib/album-rotation'
 import { coverSrc } from '@/lib/format'
@@ -23,7 +23,7 @@ export function CoverBadge({ className, ...props }: ComponentProps<'span'>) {
   return (
     <span
       className={cn(
-        'absolute flex items-center justify-center rounded-full bg-black/70 text-foreground shadow-md',
+        'absolute flex items-center justify-center rounded-full bg-surface text-foreground shadow-md',
         className,
       )}
       {...props}
@@ -56,6 +56,7 @@ export function Cover({
         <Fallback className="size-2/5" strokeWidth={1.5} />
       ) : (
         <img
+          crossOrigin="anonymous"
           src={coverSrc(src)}
           alt=""
           draggable={false}
@@ -108,15 +109,27 @@ export function AlbumCover({
   className?: string
 }) {
   return (
+    <AlbumDisc pinned={pinned} className={className}>
+      {src === null ? null : <AlbumArtwork key={albumId} src={src} albumId={albumId} />}
+    </AlbumDisc>
+  )
+}
+
+export function AlbumDisc({
+  children,
+  pinned = false,
+  className,
+}: Pick<ComponentProps<typeof Cover>, 'pinned' | 'className'> & { children: ReactElement | null }) {
+  return (
     <div className={cn('relative aspect-square shrink-0 overflow-hidden rounded-full', className)}>
       <div
         className={cn(
           'absolute inset-0 bg-secondary',
           'mask-[radial-gradient(circle_closest-side,transparent_12%,var(--disc-translucent)_12%_42%,black_42%_95%,var(--disc-translucent)_95%_100%,transparent_100%)]',
-          src === null ? '[--disc-translucent:black]' : '[--disc-translucent:rgb(0_0_0/50%)]',
+          children === null ? '[--disc-translucent:black]' : '[--disc-translucent:rgb(0_0_0/50%)]',
         )}
       >
-        {src !== null && <AlbumArtwork key={albumId} src={src} albumId={albumId} />}
+        {children}
         {pinned && <span className={PINNED_GLOW} />}
       </div>
     </div>
@@ -125,9 +138,12 @@ export function AlbumCover({
 
 function AlbumArtwork({ src, albumId }: { src: string; albumId: AlbumId | null }) {
   const angle = useAlbumAngle(albumId)
+  const artwork = <Cover src={src} kind="album" className="size-full rounded-none" />
+  if (angle === 0) return <div className="size-full">{artwork}</div>
+
   return (
     <motion.div className="size-full" style={{ rotate: angle }}>
-      <Cover src={src} kind="album" className="size-full rounded-none" />
+      {artwork}
     </motion.div>
   )
 }

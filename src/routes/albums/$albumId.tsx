@@ -10,6 +10,7 @@ import { DownloadDialog } from '@/components/download-dialog'
 import { MetaStat, MetaStats, PageHeader } from '@/components/page-header'
 import { PinButton } from '@/components/pin-controls'
 import { PlayButton } from '@/components/play-button'
+import { ShareTracksDropdown } from '@/components/track-menu'
 import { TrackSearchActions, useTrackSearch } from '@/components/track-search-field'
 import { TrackTable, useTrackDownloads } from '@/components/track-table'
 import { Button } from '@/components/ui/button'
@@ -53,6 +54,7 @@ function AlbumPage() {
   return (
     <>
       <PageHeader
+        dragCollection={tracks.length > 0 ? context : undefined}
         eyebrow={releaseLabel(album)}
         title={album.title}
         art={album.cover}
@@ -93,6 +95,7 @@ function AlbumPage() {
               <PencilIcon />
               Edit details
             </DropdownMenuItem>
+            <ShareTracksDropdown tracks={tracks} />
           </DropdownMenuContent>
         </DropdownMenu>
         <TrackSearchActions query={query} onQueryChange={setQuery}>

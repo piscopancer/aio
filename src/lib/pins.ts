@@ -1,7 +1,13 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { type DragEvent, useState } from 'react'
 import type { PinTarget } from '@/bindings'
-import { carriesPin, startPinDrag } from '@/lib/dnd'
+import {
+  carriesPin,
+  isNativePinDrag,
+  startCollectionDrag,
+  startPinDrag,
+  supportsFileDrag,
+} from '@/lib/dnd'
 import { mutations, queries } from '@/lib/query'
 
 type PinKind = PinTarget['kind']
@@ -71,29 +77,35 @@ export const PIN_IDLE = 'transition pin-dragging:pointer-events-none pin-draggin
 
 type DropEdge = 'before' | 'after'
 
-/** Drag-and-drop ordering of the pinned items `ids` of a list; spread `dragProps(id)` on each pinned item. */
+/** Drag-and-drop ordering of a list's pinned items, with file export from the same gesture for items with tracks. */
 export function usePinReorder(kind: PinKind, ids: readonly number[], axis: PinAxis) {
   const { mutate: move } = useMutation(mutations.movePin())
   const [dragged, setDragged] = useState<number | null>(null)
   const [drop, setDrop] = useState<{ id: number; edge: DropEdge } | null>(null)
+  const start = (id: number) => {
+    setDragged(id)
+    document.documentElement.setAttribute(PIN_DRAG_ATTRIBUTE, '')
+  }
   const end = () => {
     setDragged(null)
     setDrop(null)
     document.documentElement.removeAttribute(PIN_DRAG_ATTRIBUTE)
   }
 
-  return (id: number) => ({
-    draggable: true,
+  return (id: number, hasTracks: boolean) => ({
     'data-pin-drop': drop?.id === id ? drop.edge : undefined,
     onDragStart: (event: DragEvent<HTMLElement>) => {
-      startPinDrag(event)
-      setDragged(id)
-      document.documentElement.setAttribute(PIN_DRAG_ATTRIBUTE, '')
+      if (hasTracks && supportsFileDrag()) {
+        if (!startCollectionDrag(event, pinTarget(kind, id), end)) return
+      } else {
+        startPinDrag(event)
+      }
+      start(id)
     },
     onDragOver: (event: DragEvent<HTMLElement>) => {
       if (dragged === null || !carriesPin(event)) return
       event.preventDefault()
-      event.dataTransfer.dropEffect = 'move'
+      event.dataTransfer.dropEffect = isNativePinDrag(event) ? 'copy' : 'move'
       const { top, left, width, height } = event.currentTarget.getBoundingClientRect()
       const before = axis === 'list' ? event.clientY < top + height / 2 : event.clientX < left + width / 2
       const edge = before ? 'before' : 'after'

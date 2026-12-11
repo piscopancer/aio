@@ -1,25 +1,20 @@
-import { CatchBoundary, Outlet, useRouter, useRouterState } from '@tanstack/react-router'
-import { Activity, Suspense, use, useEffect, useLayoutEffect, useRef } from 'react'
+import { CatchBoundary, Outlet, useRouterState } from '@tanstack/react-router'
+import { Activity, type ReactNode, Suspense, useLayoutEffect, useState } from 'react'
 import { RouteError } from '@/components/route-error'
-import { ScrollContainerContext } from '@/lib/virtual'
+import { ScrollArea } from '@/components/ui/scroll-area'
+import { cn } from '@/lib/utils'
+import { ScrollContainerContext, ViewVisibilityContext } from '@/lib/virtual'
 import { Route as albumsRoute } from '@/routes/albums/index'
 import { Route as artistsRoute } from '@/routes/artists/index'
 import { Route as homeRoute } from '@/routes/index'
 import { Route as foldersRoute } from '@/routes/settings/folders'
 import { Route as songsRoute } from '@/routes/songs'
 
-/** Pages of the library tabs, which are heavy to build; they are all rendered from the start and only hidden while
- * another page is shown, so a tab switch shows its page at once, scrolled where it was left. */
 const tabRoutes = [homeRoute, foldersRoute, artistsRoute, albumsRoute, songsRoute] as const
 
-type TabRouteId = (typeof tabRoutes)[number]['id']
-
-// the pages' code is split from the route files; loaded up front, they render at once instead of suspending outside
-// the router, which only knows how to wait for them inside its own outlet
+// Load the code up front because the router only waits for lazy pages rendered inside its outlet.
 await Promise.all(tabRoutes.map((route) => route.options.component?.preload?.()))
 
-/** Each page as one element made once: switching tabs hands every `Activity` the very same children, so React skips
- * the pages entirely, the hidden ones included, instead of rebuilding hundreds of cards and rows on every switch. */
 const tabPages = tabRoutes.map((route) => {
   const Page = route.options.component
   return {
@@ -33,40 +28,55 @@ const tabPages = tabRoutes.map((route) => {
   }
 })
 
-/** The page of the current route inside the scrolling main view: a kept tab page, or else the router's outlet. */
-export function MainView() {
-  const router = useRouter()
-  const scrollElement = use(ScrollContainerContext)
-  const routeId = useRouterState({ select: (state) => state.matches.at(-1)?.routeId })
-  const pathname = useRouterState({ select: (state) => state.location.pathname })
-  const shownTab = tabRoutes.find((route) => route.id === routeId)?.id
-  const tabScroll = useRef(new Map<TabRouteId, number>())
+/** Prepares each tab in the background, then keeps its effects and scroll viewport mounted after the first visit. */
+function LibraryTabView({ visible, children }: { visible: boolean; children: ReactNode }) {
+  const [visited, setVisited] = useState(visible)
+  const [viewport, setViewport] = useState<HTMLDivElement | null>(null)
+  if (visible && !visited) setVisited(true)
 
-  // noted before the navigation hides the tab, since a hidden page has no height left to keep its scroll
-  useEffect(
-    () =>
-      router.subscribe('onBeforeNavigate', () => {
-        if (shownTab !== undefined && scrollElement !== null) {
-          tabScroll.current.set(shownTab, scrollElement.scrollTop)
-        }
-      }),
-    [router, scrollElement, shownTab],
+  return (
+    // Hide the entire layer immediately, even while a child transitions its inherited visibility.
+    <div inert={!visible} className={cn('absolute inset-0', !visible && 'invisible opacity-0')}>
+      <ScrollArea viewportRef={setViewport} className="h-full">
+        <ScrollContainerContext value={viewport}>
+          <ViewVisibilityContext value={visible}>
+            <Activity mode={visible || visited ? 'visible' : 'hidden'}>{children}</Activity>
+          </ViewVisibilityContext>
+        </ScrollContainerContext>
+      </ScrollArea>
+    </div>
   )
+}
 
-  // before paint, so a tab never flashes at the place of the page shown before it
+function DetailView() {
+  const [viewport, setViewport] = useState<HTMLDivElement | null>(null)
+  const pathname = useRouterState({ select: (state) => (state.resolvedLocation ?? state.location).pathname })
   useLayoutEffect(() => {
-    const top = shownTab === undefined ? 0 : (tabScroll.current.get(shownTab) ?? 0)
-    scrollElement?.scrollTo({ top })
-  }, [scrollElement, pathname, shownTab])
+    if (viewport !== null && viewport.scrollTop !== 0) viewport.scrollTo({ top: 0 })
+  }, [pathname, viewport])
 
+  return (
+    <div className="absolute inset-0">
+      <ScrollArea viewportRef={setViewport} className="h-full">
+        <ScrollContainerContext value={viewport}>
+          <Outlet />
+        </ScrollContainerContext>
+      </ScrollArea>
+    </div>
+  )
+}
+
+export function MainView() {
+  const routeId = useRouterState({ select: (state) => state.matches.at(-1)?.routeId })
+  const shownTab = tabRoutes.find((route) => route.id === routeId)?.id
   return (
     <>
       {tabPages.map(({ route, page }) => (
-        <Activity key={route.id} mode={route.id === shownTab ? 'visible' : 'hidden'}>
+        <LibraryTabView key={route.id} visible={route.id === shownTab}>
           {page}
-        </Activity>
+        </LibraryTabView>
       ))}
-      {shownTab === undefined && <Outlet />}
+      {shownTab === undefined && <DetailView />}
     </>
   )
 }

@@ -52,6 +52,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { ScrollArea } from '@/components/ui/scroll-area'
 import { TextAreaField } from '@/components/ui/text-area-field'
 import { TextField } from '@/components/ui/text-field'
 import { plural } from '@/lib/format'
@@ -242,177 +243,179 @@ function TagsForm({ track, tags }: { track: Track; tags: TrackTags }) {
       }}
     >
       <div ref={setPopoverBoundary} className="flex min-h-0 flex-1">
-        <DialogBody className="min-w-0 flex-1">
-          <SongCard>
-            {/* the song and its album side by side while the card is wide enough for both, one above the other once it is not */}
-            <div className="@container min-w-0 flex-1">
-              <div className="flex flex-col gap-4 @min-[52rem]:flex-row @min-[52rem]:items-start">
-                <div className="grid min-w-0 flex-1 grid-cols-2 content-start gap-3">
-                  <Field className="col-span-2" variants={found((match) => match.title, title)} onPick={setTitle}>
-                    <TextField
-                      label="Title"
-                      icon={TypeIcon}
-                      hint={HINTS.title}
-                      placeholder={tags.title}
-                      value={title}
-                      onChange={(e) => setTitle(e.target.value)}
-                      onClear={() => setTitle('')}
-                    />
-                  </Field>
-                  <Field
-                    className="col-span-2"
-                    variants={foundNames((match) => match.artists, artists)}
-                    onPick={addTo(artists, setArtists)}
-                  >
-                    <ArtistsField
-                      hint={HINTS.artists}
-                      placeholder={tags.artists.join(', ')}
-                      value={artists}
-                      onValueChange={setArtists}
-                    />
-                  </Field>
-                  <Field
-                    className="col-span-2"
-                    variants={foundNames((match) => (match.genre === null ? [] : [match.genre]), genres)}
-                    onPick={addGenre}
-                  >
-                    <GenresField hint={HINTS.genres} value={genres} onValueChange={setGenres} />
-                  </Field>
-                  <div className="col-span-2 grid grid-cols-2 gap-3">
-                    <Field
-                      variants={foundNames((match) => match.composers, composers)}
-                      onPick={addTo(composers, setComposers)}
-                    >
-                      <ArtistsField
-                        label="Composers"
-                        icon={PianoIcon}
-                        hint={HINTS.composers}
-                        value={composers}
-                        onValueChange={setComposers}
-                      />
-                    </Field>
-                    <Field
-                      variants={foundNames((match) => match.lyricists, lyricists)}
-                      onPick={addTo(lyricists, setLyricists)}
-                    >
-                      <ArtistsField
-                        label="Lyricists"
-                        icon={PenLineIcon}
-                        hint={HINTS.lyricists}
-                        value={lyricists}
-                        onValueChange={setLyricists}
-                      />
-                    </Field>
-                  </div>
-                  <LrcField
-                    trackId={track.id}
-                    popoverBoundary={popoverBoundary}
-                    openTranscription={openTranscription}
-                    label="Lyrics"
-                    icon={ScrollTextIcon}
-                    hint={HINTS.lyrics}
-                    value={lyrics}
-                    onChange={setLyrics}
-                    className="col-span-2"
-                  />
-                  <TextAreaField
-                    label="Comment"
-                    icon={MessageSquareTextIcon}
-                    hint={HINTS.comment}
-                    value={comment}
-                    onChange={(e) => setComment(e.target.value)}
-                    className="col-span-2"
-                  />
-                </div>
-                <div className="flex min-w-0 flex-1 flex-col gap-4">
-                  <AlbumEditSection
-                    artwork={
-                      <div className="flex w-36 shrink-0 flex-col gap-2">
-                        <AlbumEditCoverPicker
-                          key={destination?.id}
-                          src={coverNow}
-                          albumId={destination?.id ?? null}
-                          onPick={setFoundCover}
-                          onRemove={() => setCover({ kind: 'remove' })}
-                        />
-                        <CoverVariants matches={matches} onPick={setFoundCover} />
-                      </div>
-                    }
-                  >
-                    <Field className="col-span-2" variants={found((match) => match.album, album)} onPick={setAlbum}>
-                      <AlbumField
+        <ScrollArea className="min-h-0 min-w-0 flex-1">
+          <DialogBody className="overflow-visible">
+            <SongCard>
+              {/* the song and its album side by side while the card is wide enough for both, one above the other once it is not */}
+              <div className="@container min-w-0 flex-1">
+                <div className="flex flex-col gap-4 @min-[52rem]:flex-row @min-[52rem]:items-start">
+                  <div className="grid min-w-0 flex-1 grid-cols-2 content-start gap-3">
+                    <Field className="col-span-2" variants={found((match) => match.title, title)} onPick={setTitle}>
+                      <TextField
                         label="Title"
                         icon={TypeIcon}
-                        hint={ALBUM_TITLE_HINT}
-                        placeholder={tags.album ?? undefined}
-                        value={album}
-                        onValueChange={setAlbum}
-                        owners={owners}
-                        onPick={(picked) => {
-                          setKeepSourceAlbum(true)
-                          const names = picked.artists.map((artist) => artist.name)
-                          setAlbumArtists(names)
-                          // a song filed under its main artist follows the picked album's one artist as its lead
-                          if (ownOwners.length === 0 && names.length <= 1)
-                            setArtists(leading(names[0] ?? null, artists))
-                        }}
+                        hint={HINTS.title}
+                        placeholder={tags.title}
+                        value={title}
+                        onChange={(e) => setTitle(e.target.value)}
+                        onClear={() => setTitle('')}
                       />
                     </Field>
-                    <AlbumArtistsField
-                      placeholder={main ?? undefined}
-                      value={albumArtists}
-                      onValueChange={setAlbumArtists}
+                    <Field
+                      className="col-span-2"
+                      variants={foundNames((match) => match.artists, artists)}
+                      onPick={addTo(artists, setArtists)}
+                    >
+                      <ArtistsField
+                        hint={HINTS.artists}
+                        placeholder={tags.artists.join(', ')}
+                        value={artists}
+                        onValueChange={setArtists}
+                      />
+                    </Field>
+                    <Field
+                      className="col-span-2"
+                      variants={foundNames((match) => (match.genre === null ? [] : [match.genre]), genres)}
+                      onPick={addGenre}
+                    >
+                      <GenresField hint={HINTS.genres} value={genres} onValueChange={setGenres} />
+                    </Field>
+                    <div className="col-span-2 grid grid-cols-2 gap-3">
+                      <Field
+                        variants={foundNames((match) => match.composers, composers)}
+                        onPick={addTo(composers, setComposers)}
+                      >
+                        <ArtistsField
+                          label="Composers"
+                          icon={PianoIcon}
+                          hint={HINTS.composers}
+                          value={composers}
+                          onValueChange={setComposers}
+                        />
+                      </Field>
+                      <Field
+                        variants={foundNames((match) => match.lyricists, lyricists)}
+                        onPick={addTo(lyricists, setLyricists)}
+                      >
+                        <ArtistsField
+                          label="Lyricists"
+                          icon={PenLineIcon}
+                          hint={HINTS.lyricists}
+                          value={lyricists}
+                          onValueChange={setLyricists}
+                        />
+                      </Field>
+                    </div>
+                    <LrcField
+                      trackId={track.id}
+                      popoverBoundary={popoverBoundary}
+                      openTranscription={openTranscription}
+                      label="Lyrics"
+                      icon={ScrollTextIcon}
+                      hint={HINTS.lyrics}
+                      value={lyrics}
+                      onChange={setLyrics}
+                      className="col-span-2"
                     />
-                    <Field variants={found((match) => match.year, year)} onPick={setYear}>
-                      <AlbumYearField
-                        placeholder={albumYear}
-                        value={year}
-                        valid={yearValid}
-                        onValueChange={setYear}
+                    <TextAreaField
+                      label="Comment"
+                      icon={MessageSquareTextIcon}
+                      hint={HINTS.comment}
+                      value={comment}
+                      onChange={(e) => setComment(e.target.value)}
+                      className="col-span-2"
+                    />
+                  </div>
+                  <div className="flex min-w-0 flex-1 flex-col gap-4">
+                    <AlbumEditSection
+                      artwork={
+                        <div className="flex w-36 shrink-0 flex-col gap-2">
+                          <AlbumEditCoverPicker
+                            key={destination?.id}
+                            src={coverNow}
+                            albumId={destination?.id ?? null}
+                            onPick={setFoundCover}
+                            onRemove={() => setCover({ kind: 'remove' })}
+                          />
+                          <CoverVariants matches={matches} onPick={setFoundCover} />
+                        </div>
+                      }
+                    >
+                      <Field className="col-span-2" variants={found((match) => match.album, album)} onPick={setAlbum}>
+                        <AlbumField
+                          label="Title"
+                          icon={TypeIcon}
+                          hint={ALBUM_TITLE_HINT}
+                          placeholder={tags.album ?? undefined}
+                          value={album}
+                          onValueChange={setAlbum}
+                          owners={owners}
+                          onPick={(picked) => {
+                            setKeepSourceAlbum(true)
+                            const names = picked.artists.map((artist) => artist.name)
+                            setAlbumArtists(names)
+                            // a song filed under its main artist follows the picked album's one artist as its lead
+                            if (ownOwners.length === 0 && names.length <= 1)
+                              setArtists(leading(names[0] ?? null, artists))
+                          }}
+                        />
+                      </Field>
+                      <AlbumArtistsField
+                        placeholder={main ?? undefined}
+                        value={albumArtists}
+                        onValueChange={setAlbumArtists}
                       />
-                    </Field>
-                    <ReleaseTypeField value={releaseType} onValueChange={setReleaseType} />
-                  </AlbumEditSection>
-                  <div className="grid grid-cols-2 gap-3">
-                    <Field variants={found((match) => match.discNo, discNo)} onPick={setDiscNo}>
-                      <TextField
-                        label="Disc"
-                        icon={DiscIcon}
-                        hint={HINTS.disc}
-                        placeholder={tags.discNo?.toString()}
-                        inputMode="numeric"
-                        maxLength={3}
-                        value={discNo}
-                        aria-invalid={!numberValid(discNo)}
-                        onChange={(e) => setDiscNo(digitsOf(e.target.value))}
-                        className="[&_input]:tabular-nums"
-                      />
-                    </Field>
-                    <Field variants={found((match) => match.trackNo, trackNo)} onPick={setTrackNo}>
-                      <TextField
-                        label="Track"
-                        icon={HashIcon}
-                        hint={HINTS.track}
-                        placeholder={tags.trackNo?.toString()}
-                        inputMode="numeric"
-                        maxLength={3}
-                        value={trackNo}
-                        aria-invalid={!numberValid(trackNo)}
-                        onChange={(e) => setTrackNo(digitsOf(e.target.value))}
-                        className="[&_input]:tabular-nums"
-                      />
-                    </Field>
+                      <Field variants={found((match) => match.year, year)} onPick={setYear}>
+                        <AlbumYearField
+                          placeholder={albumYear}
+                          value={year}
+                          valid={yearValid}
+                          onValueChange={setYear}
+                        />
+                      </Field>
+                      <ReleaseTypeField value={releaseType} onValueChange={setReleaseType} />
+                    </AlbumEditSection>
+                    <div className="grid grid-cols-2 gap-3">
+                      <Field variants={found((match) => match.discNo, discNo)} onPick={setDiscNo}>
+                        <TextField
+                          label="Disc"
+                          icon={DiscIcon}
+                          hint={HINTS.disc}
+                          placeholder={tags.discNo?.toString()}
+                          inputMode="numeric"
+                          maxLength={3}
+                          value={discNo}
+                          aria-invalid={!numberValid(discNo)}
+                          onChange={(e) => setDiscNo(digitsOf(e.target.value))}
+                          className="[&_input]:tabular-nums"
+                        />
+                      </Field>
+                      <Field variants={found((match) => match.trackNo, trackNo)} onPick={setTrackNo}>
+                        <TextField
+                          label="Track"
+                          icon={HashIcon}
+                          hint={HINTS.track}
+                          placeholder={tags.trackNo?.toString()}
+                          inputMode="numeric"
+                          maxLength={3}
+                          value={trackNo}
+                          aria-invalid={!numberValid(trackNo)}
+                          onChange={(e) => setTrackNo(digitsOf(e.target.value))}
+                          className="[&_input]:tabular-nums"
+                        />
+                      </Field>
+                    </div>
                   </div>
                 </div>
               </div>
-            </div>
-          </SongCard>
-          {destination !== null && others > 0 && shared.length > 0 && (
-            <Note icon={<InfoIcon />}>
-              The new {CHANGES.format(shared)} also go to the other {plural(others, 'song')} of {destination.title}
-            </Note>
-          )}
-        </DialogBody>
+            </SongCard>
+            {destination !== null && others > 0 && shared.length > 0 && (
+              <Note icon={<InfoIcon />}>
+                The new {CHANGES.format(shared)} also go to the other {plural(others, 'song')} of {destination.title}
+              </Note>
+            )}
+          </DialogBody>
+        </ScrollArea>
         {showFound && searched && (
           <FoundPanel
             search={search.data}

@@ -5,6 +5,8 @@ pub mod commands;
 pub mod discord;
 pub mod events;
 #[cfg(windows)]
+mod file_drag_preview;
+#[cfg(windows)]
 mod icons;
 #[cfg(windows)]
 pub mod media_session;

@@ -11,6 +11,7 @@ use super::downloads::DownloadRequest;
 use super::error::AppResult;
 use super::views::*;
 use crate::domain::artists::{ArtistRename, Artists};
+use crate::domain::chapters::{Chapters, TrackChapter};
 use crate::domain::download::{AudioQuality, Candidate, VideoFacts};
 use crate::domain::ids::{AlbumId, ArtistId, DownloadId, FolderId, PlayId, PlaylistId, TrackId};
 use crate::domain::library::{FolderPath, LibraryFolders};
@@ -138,9 +139,12 @@ pub struct AlbumShare<'a> {
   pub cover: &'a CoverChange,
 }
 
-/// Reading and rewriting the tags of single song files.
+/// Reading song files and rewriting their tags.
 pub trait SongFiles: Send + Sync {
   fn tags(&self, path: &Path) -> AppResult<TrackTags>;
+  fn file_info(&self, path: &Path) -> AppResult<TrackFileInfo>;
+  fn chapters(&self, path: &Path) -> AppResult<Option<Vec<TrackChapter>>>;
+  fn write_chapters(&self, path: &Path, chapters: &Chapters) -> AppResult<()>;
   /// Writes every song tag and changes the cover.
   fn write_song(&self, path: &Path, tags: &SongTags, cover: &CoverChange) -> AppResult<()>;
   /// Writes only what belongs to the album, leaving the song's own tags alone.
@@ -175,6 +179,7 @@ pub trait SongFiles: Send + Sync {
 }
 
 pub trait AudioFiles: Send + Sync {
+  fn creation_time(&self, path: &Path) -> Option<i64>;
   fn list(&self, folder: &FolderPath) -> Vec<AudioFile>;
   fn read(&self, file: &AudioFile) -> Option<ScannedTrack>;
   /// The audio file at `path`, if it exists.
@@ -187,6 +192,10 @@ pub trait LibraryQueries: Send + Sync {
   fn folder(&self, id: FolderId) -> AppResult<FolderDetail>;
   fn tracks(&self) -> AppResult<Vec<Track>>;
   fn tracks_by_ids(&self, ids: &[TrackId]) -> AppResult<Vec<Track>>;
+  #[cfg(windows)]
+  fn track_paths_by_ids(&self, ids: &[TrackId]) -> AppResult<Vec<String>>;
+  #[cfg(windows)]
+  fn playlist_track_paths(&self, id: PlaylistId) -> AppResult<Vec<String>>;
   fn albums(&self) -> AppResult<Vec<Album>>;
   fn album(&self, id: AlbumId) -> AppResult<AlbumDetail>;
   fn artists(&self) -> AppResult<Vec<Artist>>;
@@ -526,21 +535,24 @@ pub trait LyricsStore: Send + Sync {
   fn forget_missing_lyrics(&self, track: TrackId) -> AppResult<()>;
 }
 
-/// What a song is looked up by in the online music databases: the title and main artist it is known by now, its file
-/// and its length. The album is left out, as a wrong one would hide the song from every search.
+/// A song's draft title and performers for text searches, and its path and duration for audio identification.
 pub struct SongLookup<'a> {
   pub title: &'a str,
-  pub artist: Option<&'a str>,
+  pub artists: &'a [&'a str],
   pub path: &'a Path,
   pub duration_ms: u32,
 }
 
 impl SongLookup<'_> {
-  /// The artist and title as the plain words of a search that takes them in one line.
+  /// The performers and title as plain words for a search that takes them in one line.
   pub fn words(&self) -> String {
-    self
-      .artist
-      .map_or_else(|| self.title.to_owned(), |artist| format!("{artist} {}", self.title))
+    let mut words = String::new();
+    for artist in self.artists {
+      words.push_str(artist);
+      words.push(' ');
+    }
+    words.push_str(self.title);
+    words
   }
 }
 

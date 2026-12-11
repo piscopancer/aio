@@ -16,7 +16,10 @@ export function PinMarker({ className }: { className?: string }) {
 
 /** Badge sizes: on a grid card cover, and on the small cover of a sidebar row. */
 const PIN_BADGE_SIZES = {
-  card: { badge: 'top-1.5 right-1.5 size-6', icon: 'size-3.5' },
+  card: {
+    badge: 'top-[var(--cover-control-inset,calc(var(--spacing)*1.5))] right-[var(--cover-control-inset,calc(var(--spacing)*1.5))] size-6',
+    icon: 'size-3.5',
+  },
   row: { badge: '-top-1 -right-1 size-4.5', icon: 'size-2.5' },
 } as const
 

@@ -27,11 +27,8 @@ import { stopPreview } from '@/lib/preview'
 import { queries } from '@/lib/query'
 import { type RecentEntry, clearSearches, forgetSearch, rememberSearch, useRecentSearches } from '@/lib/recent-searches'
 import { type SearchResults, indexSearchLyrics, searchLibrary } from '@/lib/search'
-import { DOWNLOAD_MORE_KEYS, SEARCH_INPUT_ID, isDownloadMoreShortcut } from '@/lib/shortcuts'
+import { DOWNLOAD_MORE_KEYS, SEARCH_INPUT_ID, SEARCH_KEYS, isDownloadMoreShortcut } from '@/lib/shortcuts'
 import { cn } from '@/lib/utils'
-
-/** Keys that focus the search, as `useAppShortcuts` handles them. */
-export const SEARCH_KEYS = ['Ctrl', 'F'] as const
 
 /** A section of the popover: the matches of one kind, or the recently picked results when the field is empty. */
 type LibrarySection = keyof SearchResults | 'recent'
@@ -231,31 +228,29 @@ export function Search({
               }
             }}
             className={cn(
-              'peer focus-visible:border-transparent',
-              clipboardLink !== null && (query === '' ? 'pr-44 focus:pr-28' : 'pr-36'),
-              clipboardLink === null && (query === '' ? 'pr-24 focus:pr-4' : 'pr-9'),
+              'focus-visible:border-transparent',
+              clipboardLink !== null && (query === '' ? 'pr-44 focus:pr-28' : 'pr-52 focus:pr-36'),
+              clipboardLink === null && (query === '' ? 'pr-24 focus:pr-4' : 'pr-28 focus:pr-9'),
             )}
           />
-          {clipboardLink !== null ? (
-            <div className="absolute right-1 flex items-center gap-1">
-              {query === '' ? (
-                <Shortcut keys={SEARCH_KEYS} className="pointer-events-none group-has-[input:focus]/search:hidden" />
-              ) : (
-                <ClearButton
-                  className="static"
-                  onClear={() => {
-                    updateQuery('')
-                    inputRef.current?.focus()
-                  }}
-                />
-              )}
-              <PasteDownloadLinkButton link={clipboardLink} onPaste={pasteLink} />
-            </div>
-          ) : query === '' ? (
-            <Shortcut keys={SEARCH_KEYS} className="pointer-events-none absolute right-3 peer-focus:hidden" />
-          ) : (
-            <ClearButton onClear={() => updateQuery('')} />
-          )}
+          <div
+            className={cn(
+              'pointer-events-none absolute flex items-center gap-1 [&_button]:pointer-events-auto',
+              clipboardLink !== null ? 'right-1' : query === '' ? 'right-3' : 'right-1.5',
+            )}
+          >
+            <Shortcut keys={SEARCH_KEYS} className="group-has-[input:focus]/search:hidden" />
+            {query !== '' && (
+              <ClearButton
+                className="static"
+                onClear={() => {
+                  updateQuery('')
+                  inputRef.current?.focus()
+                }}
+              />
+            )}
+            {clipboardLink !== null && <PasteDownloadLinkButton link={clipboardLink} onPaste={pasteLink} />}
+          </div>
         </div>
       </PopoverAnchor>
       <PopoverContent

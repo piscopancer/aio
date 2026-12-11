@@ -214,7 +214,7 @@ impl TagFinder for MusicBrainz {
 
   fn find(&self, song: &SongLookup<'_>) -> AppResult<Vec<TagMatch>> {
     let mut query = format!("recording:{}", phrase(song.title));
-    if let Some(artist) = song.artist {
+    for artist in song.artists {
       query.push_str(&format!(" AND artist:{}", phrase(artist)));
     }
     let search: Search = self.search(RECORDINGS_API, &query, RESULTS)?;

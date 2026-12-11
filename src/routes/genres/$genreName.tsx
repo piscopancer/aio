@@ -44,6 +44,7 @@ function GenrePage() {
   return (
     <>
       <PageHeader
+        dragCollection={tracks.length > 0 ? context : undefined}
         eyebrow="Genre"
         title={genreName}
         art={covers[0] ?? null}

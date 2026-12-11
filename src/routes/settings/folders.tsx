@@ -1,7 +1,7 @@
 import { useMutation, useSuspenseQuery } from '@tanstack/react-query'
 import { Link, createFileRoute } from '@tanstack/react-router'
 import { open } from '@tauri-apps/plugin-dialog'
-import { EyeIcon, EyeOffIcon, FolderPlusIcon, InfoIcon, RefreshCwIcon, Trash2Icon } from 'lucide-react'
+import { EyeIcon, EyeOffIcon, FolderPlusIcon, RefreshCwIcon, Trash2Icon } from 'lucide-react'
 import { useState } from 'react'
 import type { Folder } from '@/bindings'
 import { Count, Counts } from '@/components/count'
@@ -19,7 +19,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useScan } from '@/lib/backend'
 import { plural } from '@/lib/format'
 import { mutations, queries } from '@/lib/query'
@@ -45,18 +44,6 @@ function Folders() {
     <div className="flex min-w-0 flex-col gap-6 p-6">
       <header className="flex items-center gap-2 overflow-x-auto">
         <h1 className="text-3xl font-bold">Folders</h1>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button type="button" variant="ghost" size="icon" aria-label="About library folders">
-              <InfoIcon aria-hidden="true" />
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent side="bottom" className="max-w-[min(22rem,var(--radix-tooltip-content-available-width))] p-3">
-            Aio reads every audio file inside these folders and their subfolders. A folder cannot sit inside another one
-            that is already here. Your system Music folder always stays in the list. A hidden folder's songs leave the
-            library and the queue, while playlists keep showing them dimmed until the folder is shown again.
-          </TooltipContent>
-        </Tooltip>
         <Button
           className="ml-auto"
           disabled={busy}

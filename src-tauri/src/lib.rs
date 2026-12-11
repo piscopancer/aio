@@ -53,6 +53,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
     .constant("PLAYLIST_NAME_MAX_CHARS", PlaylistName::MAX_CHARS)
     .constant("VOLUME_MAX", Volume::MAX)
     .constant("TRACK_NUMBER_MAX", SongTags::MAX_NUMBER)
+    .constant("CHAPTER_EXTENSIONS", infrastructure::chapters::extensions())
     .commands(collect_commands![
       commands::get_scenario,
       commands::list_folders,
@@ -81,11 +82,17 @@ fn specta_builder() -> Builder<tauri::Wry> {
       commands::search_tags,
       commands::import_found_cover,
       commands::track_tags,
+      commands::track_file_info,
+      commands::track_chapters,
+      commands::chapter_preview_file,
+      commands::edit_track_chapters,
       commands::edit_track,
       commands::edit_album,
       commands::edit_artist,
       commands::rename_genre,
       commands::copy_track_files,
+      commands::prepare_track_drag,
+      commands::drag_track_files,
       commands::recycle_track_files,
       commands::delete_playlist,
       commands::pin,
@@ -100,6 +107,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
       commands::play_queue_entry,
       commands::remove_from_queue,
       commands::toggle_playback,
+      commands::set_playback_preview,
       commands::next_track,
       commands::previous_track,
       commands::seek,
@@ -256,7 +264,8 @@ pub fn run() {
       });
       let notifier = Arc::new(TauriNotifier(app.handle().clone()));
       let covers_dir = data_dir.join("covers");
-      let files = Arc::new(LocalAudioFiles::new(covers_dir.clone()));
+      let tools = Arc::new(ToolKit::new(data_dir.join("tools")));
+      let files = Arc::new(LocalAudioFiles::new(covers_dir.clone(), tools.clone()));
       // a scenario plays out on its own seeded library, without the user's music
       let system_folder = scenario
         .is_none()
@@ -274,7 +283,6 @@ pub fn run() {
       let pins = Arc::new(PinService::new(store.clone()));
       let cover_store = Arc::new(CoverStore::new(covers_dir));
       let covers = Arc::new(CoverService::new(cover_store.clone()));
-      let tools = Arc::new(ToolKit::new(data_dir.join("tools")));
       let music_dir = app.path().audio_dir().unwrap_or_else(|_| data_dir.join("downloads"));
       let downloads = Arc::new(DownloadService::new(
         Arc::new(YtDlpMedia::new(tools.clone())),
@@ -377,6 +385,8 @@ pub fn run() {
         player,
         window_settings: store,
         scenario,
+        #[cfg(windows)]
+        drag_preparation: Default::default(),
       });
       Ok(())
     })

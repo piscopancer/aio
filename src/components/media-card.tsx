@@ -13,8 +13,10 @@ import { cn } from '@/lib/utils'
  * full-card overlay link or button, the play button sits above it; other props go to the card, for menus and dragging. */
 export function MediaCard({
   cover,
+  coverDetails,
   title,
   subtitle,
+  interactiveSubtitle = false,
   context,
   trackId,
   link,
@@ -23,8 +25,10 @@ export function MediaCard({
   ...props
 }: Omit<ComponentProps<'div'>, 'title'> & {
   cover: ReactNode
+  coverDetails?: ReactNode
   title: string
   subtitle: ReactNode
+  interactiveSubtitle?: boolean
   context: PlaybackContext
   trackId?: TrackId | undefined
   link: ReactNode
@@ -40,20 +44,29 @@ export function MediaCard({
       )}
       {...props}
     >
-      <div className="relative">
+      <div className={cn('relative', coverDetails != null && '[--cover-control-inset:var(--spacing)]')}>
         <div className="*:w-full *:shadow-lg *:shadow-black/40">{cover}</div>
+        {coverDetails}
         {pinned && <PinBadge size="card" />}
         <PlayButton
           context={context}
           trackId={trackId}
           className={cn(
-            'absolute right-2 bottom-2 z-10 size-12 translate-y-2 opacity-0 transition-all group-hover:translate-y-0 group-hover:opacity-100',
+            'absolute right-[var(--cover-control-inset,calc(var(--spacing)*2))] bottom-[var(--cover-control-inset,calc(var(--spacing)*2))] z-10 size-12 translate-y-2 opacity-0 transition-all group-hover:translate-y-0 group-hover:opacity-100',
             isPlaying && 'translate-y-0 opacity-100',
           )}
         />
       </div>
       <Marquee className={cn('font-semibold', playingHere && 'text-primary')}>{title}</Marquee>
-      <Marquee className="-mt-2 text-sm text-muted-foreground">{subtitle}</Marquee>
+      <Marquee
+        className={cn(
+          '-mt-2 text-sm text-muted-foreground',
+          interactiveSubtitle && 'pointer-events-none relative z-10 [&_a]:pointer-events-auto',
+        )}
+        interactiveCopy={interactiveSubtitle}
+      >
+        {subtitle}
+      </Marquee>
       {link}
     </div>
   )

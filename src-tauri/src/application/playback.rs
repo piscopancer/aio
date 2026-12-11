@@ -33,6 +33,7 @@ pub enum PlayerCommand {
   },
   Jump(QueueKey),
   Toggle,
+  SetPreviewActive { active: bool, resume: bool, done: Sender<()> },
   Next,
   Previous,
   Seek(u32),
@@ -75,15 +76,20 @@ struct Listening {
   kept: Duration,
 }
 
+struct PlaybackRequest {
+  command: PlayerCommand,
+  published: Option<Sender<()>>,
+}
+
 /// Thread-safe handle the interface uses to drive the player and read its last published state.
 pub struct PlayerHandle {
-  commands: Sender<PlayerCommand>,
+  commands: Sender<PlaybackRequest>,
   state: Arc<Mutex<PlayerState>>,
 }
 
 /// The receiving end of a `PlayerHandle`, consumed by the `PlaybackService` on the audio thread.
 pub struct PlayerInbox {
-  commands: Receiver<PlayerCommand>,
+  commands: Receiver<PlaybackRequest>,
   state: Arc<Mutex<PlayerState>>,
 }
 
@@ -94,6 +100,7 @@ pub fn player_channel(settings: PlaybackSettings) -> (PlayerHandle, PlayerInbox)
     queue: Vec::new(),
     index: None,
     is_playing: false,
+    preview_active: false,
     position_ms: 0,
     volume: settings.volume.percent(),
     muted: false,
@@ -118,11 +125,25 @@ pub fn player_channel(settings: PlaybackSettings) -> (PlayerHandle, PlayerInbox)
 impl PlayerHandle {
   pub fn send(&self, command: PlayerCommand) {
     // the player only stops when the app exits, so a failed send has nobody left to tell
-    let _ = self.commands.send(command);
+    let _ = self.commands.send(PlaybackRequest { command, published: None });
   }
 
   pub fn state(&self) -> PlayerState {
     lock(&self.state).clone()
+  }
+
+  pub fn seek(&self, position_ms: u32) {
+    let (published, wait) = mpsc::channel();
+    let request = PlaybackRequest { command: PlayerCommand::Seek(position_ms), published: Some(published) };
+    if self.commands.send(request).is_ok() {
+      let _ = wait.recv();
+    }
+  }
+
+  pub fn set_preview_active(&self, active: bool, resume: bool) -> bool {
+    let (done, changed) = mpsc::channel();
+    self.send(PlayerCommand::SetPreviewActive { active, resume, done });
+    changed.recv().is_ok()
   }
 
   /// Runs `rewrite` on files while the player holds none of `paths`, then hands it the tracks as they are after.
@@ -182,6 +203,7 @@ pub struct PlaybackService<O: AudioOutput> {
   discord_status: bool,
   loaded: bool,
   playing: bool,
+  playing_before_preview: Option<bool>,
   suspended: Option<Suspended>,
   listening: Option<Listening>,
   /// When the time the loaded song was heard for was last taken.
@@ -219,6 +241,7 @@ impl<O: AudioOutput> PlaybackService<O> {
       discord_status: saved.discord_status,
       loaded: false,
       playing: false,
+      playing_before_preview: None,
       suspended: None,
       listening: None,
       heard_at: Instant::now(),
@@ -237,11 +260,14 @@ impl<O: AudioOutput> PlaybackService<O> {
       // the wait went by as the player was before the command changes it
       self.hear();
       match received {
-        Ok(command) => {
+        Ok(PlaybackRequest { command, published }) => {
           if let Err(error) = self.handle(command) {
             self.notifier.playback_failed(&error);
           }
           self.publish();
+          if let Some(done) = published {
+            let _ = done.send(());
+          }
           self.save_session();
         }
         Err(RecvTimeoutError::Timeout) => {}
@@ -302,6 +328,11 @@ impl<O: AudioOutput> PlaybackService<O> {
           self.output.play(self.fade());
           self.playing = true;
         }
+        Ok(())
+      }
+      PlayerCommand::SetPreviewActive { active, resume, done } => {
+        self.set_preview_active(active, resume);
+        let _ = done.send(());
         Ok(())
       }
       PlayerCommand::Next => self.next(Advance::Skipped),
@@ -568,9 +599,31 @@ impl<O: AudioOutput> PlaybackService<O> {
     self.save_settings()
   }
 
-  /// The level the output plays at: silence while muted, the set level otherwise.
+  fn set_preview_active(&mut self, active: bool, resume: bool) {
+    if active {
+      if self.playing_before_preview.is_none() {
+        self.playing_before_preview = Some(self.playing);
+        self.output.set_volume(self.audible());
+        self.output.pause(Duration::ZERO);
+        self.output.cut_leaving();
+        self.playing = false;
+      }
+    } else if let Some(was_playing) = self.playing_before_preview.take() {
+      self.output.set_volume(self.audible());
+      if resume && was_playing && self.loaded && !self.playing {
+        self.output.play(self.fade());
+        self.playing = true;
+      }
+    }
+  }
+
+  /// The preview owns the audio output until the WebView pauses it and completes the handoff.
   fn audible(&self) -> Volume {
-    if self.muted { Volume::SILENT } else { self.volume }
+    if self.muted || self.playing_before_preview.is_some() {
+      Volume::SILENT
+    } else {
+      self.volume
+    }
   }
 
   fn save_settings(&self) -> AppResult<()> {
@@ -649,6 +702,7 @@ impl<O: AudioOutput> PlaybackService<O> {
       queue: self.queue.entries().iter().map(queue_item).collect(),
       index: self.queue.current_index().and_then(|index| u32::try_from(index).ok()),
       is_playing: self.playing,
+      preview_active: self.playing_before_preview.is_some(),
       position_ms: self.position_ms(),
       volume: self.volume.percent(),
       muted: self.muted,

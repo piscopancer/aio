@@ -5,14 +5,16 @@ import { cn } from '@/lib/utils'
 
 /** Thin player slider: the range turns accent and the thumb appears on hover; `thumbHint`, when given, floats over the thumb and follows it. */
 function Slider({
+  children,
   className,
   thumbHint = null,
   ...props
 }: ComponentProps<typeof SliderPrimitive.Root> & { thumbHint?: string | null }) {
   const thumb = (
-    <SliderPrimitive.Thumb
-      aria-label={props['aria-label']}
-      className="block size-(--slider-thumb-size) rounded-full bg-foreground opacity-0 shadow-md outline-none group-hover:opacity-100 focus-visible:opacity-100"
+    <span
+      aria-hidden
+      data-slot="slider-thumb"
+      className="pointer-events-none absolute top-1/2 size-(--slider-thumb-size) -translate-x-1/2 -translate-y-1/2 rounded-full bg-foreground opacity-0 shadow-md group-hover:opacity-100 rtl:translate-x-1/2"
     />
   )
   return (
@@ -24,15 +26,19 @@ function Slider({
       )}
       {...props}
     >
-      <SliderPrimitive.Track
+      <div
         data-slot="slider-track"
         className="relative h-1 grow overflow-hidden rounded-full bg-foreground/30"
       >
-        <SliderPrimitive.Range
+        <div
           data-slot="slider-range"
           className="absolute h-full rounded-full bg-foreground group-hover:bg-primary"
         />
-      </SliderPrimitive.Track>
+      </div>
+      <SliderPrimitive.Thumb
+        aria-label={props['aria-label']}
+        className="block size-(--slider-thumb-size) opacity-0"
+      />
       <Tooltip open={thumbHint !== null}>
         <TooltipTrigger asChild>{thumb}</TooltipTrigger>
         {/* repositioned every frame, since the thumb moves without anything resizing */}
@@ -40,6 +46,7 @@ function Slider({
           {thumbHint}
         </TooltipContent>
       </Tooltip>
+      {children}
     </SliderPrimitive.Root>
   )
 }

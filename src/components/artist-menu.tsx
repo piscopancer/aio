@@ -1,8 +1,8 @@
 import { Link, useNavigate } from '@tanstack/react-router'
 import { ListEndIcon, MicVocalIcon, PlayIcon } from 'lucide-react'
-import { type ComponentProps, Fragment, type ReactNode } from 'react'
+import { type ComponentProps, Fragment, type ReactNode, useContext } from 'react'
 import type { ArtistId, ArtistName } from '@/bindings'
-import { Marquee } from '@/components/marquee'
+import { Marquee, MarqueeCopyContext } from '@/components/marquee'
 import { PinMenuItem } from '@/components/pin-controls'
 import {
   ContextMenu,
@@ -70,7 +70,7 @@ export function ArtistLinks({
 }) {
   if (artists.length === 0) return null
   return (
-    <Marquee play={play} className={className}>
+    <Marquee play={play} className={className} interactiveCopy>
       <ArtistLinkList artists={artists} onNavigate={onNavigate} />
     </Marquee>
   )
@@ -84,6 +84,7 @@ export function ArtistLinkList({
   artists: readonly ArtistName[]
   onNavigate?: (() => void) | undefined
 }) {
+  const repeated = useContext(MarqueeCopyContext)
   return artists.map((artist, index) => (
     <Fragment key={artist.id}>
       {index > 0 && ', '}
@@ -91,6 +92,7 @@ export function ArtistLinkList({
         <Link
           to="/artists/$artistId"
           params={{ artistId: artist.id }}
+          tabIndex={repeated ? -1 : undefined}
           className="hover:text-foreground hover:underline"
           onClick={onNavigate}
         >

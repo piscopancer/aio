@@ -10,6 +10,7 @@ import { MetaStat, MetaStats, PageHeader } from '@/components/page-header'
 import { PinButton } from '@/components/pin-controls'
 import { PlayButton } from '@/components/play-button'
 import { type PlaylistDialog, PlaylistDialogs } from '@/components/playlist-dialogs'
+import { ShareTracksDropdown } from '@/components/track-menu'
 import { TrackSearchActions, useTrackSearch } from '@/components/track-search-field'
 import { TrackTable, useTrackDownloads } from '@/components/track-table'
 import { Button } from '@/components/ui/button'
@@ -37,6 +38,7 @@ function PlaylistPage() {
   return (
     <>
       <PageHeader
+        dragCollection={tracks.length > 0 ? context : undefined}
         eyebrow="Playlist"
         title={playlist.name}
         art={playlist.cover}
@@ -73,6 +75,7 @@ function PlaylistPage() {
               <PencilIcon />
               Edit details
             </DropdownMenuItem>
+            <ShareTracksDropdown tracks={tracks} />
             <DropdownMenuItem onSelect={() => setDialog('delete')}>
               <Trash2Icon />
               Delete

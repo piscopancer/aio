@@ -7,8 +7,10 @@ import {
   Disc3Icon,
   FileAudioIcon,
   FolderOpenIcon,
+  InfoIcon,
   ListEndIcon,
   ListPlusIcon,
+  ListVideoIcon,
   MicVocalIcon,
   PencilIcon,
   PlayIcon,
@@ -19,6 +21,8 @@ import {
 import { type ReactNode, useState } from 'react'
 import type { PlaybackContext, Track } from '@/bindings'
 import { Cover, PlaylistArtwork } from '@/components/cover'
+import { TrackChaptersDialog } from '@/components/track-chapters-dialog'
+import { TrackInfoDialog } from '@/components/track-info-dialog'
 import { Button } from '@/components/ui/button'
 import { Shortcut } from '@/components/ui/shortcut'
 import {
@@ -41,6 +45,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import {
+  DropdownMenuItem,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+} from '@/components/ui/dropdown-menu'
+import { supportsChapters } from '@/lib/chapters'
 import { reportError } from '@/lib/errors'
 import { credit, plural } from '@/lib/format'
 import { commands, unwrap } from '@/lib/ipc'
@@ -50,6 +61,8 @@ import { EDIT_PLAYING_KEYS, editTrack } from '@/lib/track-editor'
 import { mutations, queries } from '@/lib/query'
 
 type TrackMenuProps = { track: Track; context: PlaybackContext }
+
+const submenuItemAlignOffset = -4
 
 /** Right-click menu of a track row. */
 export function TrackMenu({
@@ -63,6 +76,8 @@ export function TrackMenu({
   onRecycle?: (tracks: readonly Track[]) => void
 }) {
   const [confirming, setConfirming] = useState(false)
+  const [infoTrack, setInfoTrack] = useState<Track | null>(null)
+  const [chapterTrack, setChapterTrack] = useState<Track | null>(null)
   const recycle = (tracks: readonly Track[]) => {
     if (onRecycle === undefined) setConfirming(true)
     else onRecycle(tracks)
@@ -80,10 +95,17 @@ export function TrackMenu({
               onRecycle={() => recycle(selection.filter(isPresent))}
             />
           ) : (
-            <TrackMenuItems {...props} onRecycle={() => recycle([props.track])} />
+            <TrackMenuItems
+              {...props}
+              onInfo={() => setInfoTrack(props.track)}
+              onEditChapters={() => setChapterTrack(props.track)}
+              onRecycle={() => recycle([props.track])}
+            />
           )}
         </ContextMenuContent>
       </ContextMenu>
+      {infoTrack !== null && <TrackInfoDialog track={infoTrack} onClose={() => setInfoTrack(null)} />}
+      {chapterTrack !== null && <TrackChaptersDialog track={chapterTrack} onClose={() => setChapterTrack(null)} />}
       {confirming && <RecycleTrackDialog tracks={[props.track]} onClose={() => setConfirming(false)} />}
     </>
   )
@@ -121,7 +143,13 @@ function SelectedTrackMenuItems({
 }
 
 /** Mounted only while the menu is open, so closed rows run no queries. */
-function TrackMenuItems({ track, context, onRecycle }: TrackMenuProps & { onRecycle: () => void }) {
+function TrackMenuItems({
+  track,
+  context,
+  onInfo,
+  onEditChapters,
+  onRecycle,
+}: TrackMenuProps & { onInfo: () => void; onEditChapters: () => void; onRecycle: () => void }) {
   const { albumId } = track
   const navigate = useNavigate()
   // one artist is a plain item, several get a submenu to pick from
@@ -164,7 +192,7 @@ function TrackMenuItems({ track, context, onRecycle }: TrackMenuProps & { onRecy
           <ListPlusIcon />
           Add to playlist
         </ContextMenuSubTrigger>
-        <ContextMenuSubContent className="max-h-80">
+        <ContextMenuSubContent className="max-h-80" alignOffset={submenuItemAlignOffset}>
           <ContextMenuItem
             onSelect={async () => {
               const { id, name } = await createPlaylist()
@@ -244,12 +272,26 @@ function TrackMenuItems({ track, context, onRecycle }: TrackMenuProps & { onRecy
         <FolderOpenIcon />
         Show in Explorer
       </ContextMenuItem>
+      <ContextMenuItem onSelect={onInfo}>
+        <InfoIcon />
+        Info
+      </ContextMenuItem>
       <EditDetailsItem track={track} />
+      {supportsChapters(track.path) && <EditChaptersMenuItem onSelect={onEditChapters} />}
       <ContextMenuItem onSelect={onRecycle}>
         <Trash2Icon />
         Delete file
       </ContextMenuItem>
     </>
+  )
+}
+
+export function EditChaptersMenuItem({ onSelect }: { onSelect: () => void }) {
+  return (
+    <ContextMenuItem onSelect={onSelect}>
+      <ListVideoIcon />
+      Edit chapters
+    </ContextMenuItem>
   )
 }
 
@@ -312,7 +354,9 @@ export function copyTrackFiles(tracks: readonly Track[]) {
   )
 }
 
-function ShareTrackMenu({ tracks }: { tracks: readonly Track[] }) {
+type ShareTracksProps = { tracks: readonly Track[] }
+
+function ShareTrackItems({ tracks, Item }: ShareTracksProps & { Item: typeof ContextMenuItem | typeof DropdownMenuItem }) {
   const copyText = () => {
     const text = tracks
       .map((track) => {
@@ -325,22 +369,44 @@ function ShareTrackMenu({ tracks }: { tracks: readonly Track[] }) {
   }
 
   return (
+    <>
+      <Item disabled={tracks.length === 0} onSelect={copyText}>
+        <CopyIcon />
+        Copy title and artist
+      </Item>
+      <Item disabled={!tracks.some(isPresent)} onSelect={() => copyTrackFiles(tracks)}>
+        <FileAudioIcon />
+        Copy as file
+      </Item>
+    </>
+  )
+}
+
+function ShareTrackMenu({ tracks }: ShareTracksProps) {
+  return (
     <ContextMenuSub>
       <ContextMenuSubTrigger>
         <Share2Icon />
         Share
       </ContextMenuSubTrigger>
-      <ContextMenuSubContent>
-        <ContextMenuItem onSelect={copyText}>
-          <CopyIcon />
-          Copy title and artist
-        </ContextMenuItem>
-        <ContextMenuItem disabled={!tracks.some(isPresent)} onSelect={() => copyTrackFiles(tracks)}>
-          <FileAudioIcon />
-          Copy as file
-        </ContextMenuItem>
+      <ContextMenuSubContent alignOffset={submenuItemAlignOffset}>
+        <ShareTrackItems tracks={tracks} Item={ContextMenuItem} />
       </ContextMenuSubContent>
     </ContextMenuSub>
+  )
+}
+
+export function ShareTracksDropdown({ tracks }: ShareTracksProps) {
+  return (
+    <DropdownMenuSub>
+      <DropdownMenuSubTrigger>
+        <Share2Icon />
+        Share
+      </DropdownMenuSubTrigger>
+      <DropdownMenuSubContent>
+        <ShareTrackItems tracks={tracks} Item={DropdownMenuItem} />
+      </DropdownMenuSubContent>
+    </DropdownMenuSub>
   )
 }
 

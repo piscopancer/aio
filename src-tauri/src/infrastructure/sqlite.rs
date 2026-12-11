@@ -206,6 +206,7 @@ impl TrackRow {
       track_no: stored_opt(self.track_no)?,
       disc_no: stored_opt(self.disc_no)?,
       duration_ms: stored(self.duration_ms)?,
+      file_created_at: None,
       presence: if self.missing {
         Presence::Missing
       } else if self.hidden == Some(true) {
@@ -1451,6 +1452,36 @@ impl LibraryQueries for SqliteStore {
     }
     // keeps the requested order and repeats, skipping ids that no longer exist
     Ok(ids.iter().filter_map(|id| found.get(id).cloned()).collect())
+  }
+
+  #[cfg(windows)]
+  fn track_paths_by_ids(&self, ids: &[TrackId]) -> AppResult<Vec<String>> {
+    let keys = columns(ids, |id| id.0)?;
+    let mut found = HashMap::with_capacity(keys.len());
+    {
+      let conn = &mut *self.conn();
+      for part in keys.chunks(CHUNK) {
+        let rows = tracks::table
+          .filter(tracks::id.eq_any(part))
+          .filter(present())
+          .select((tracks::id, tracks::path))
+          .load::<(i32, String)>(conn)?;
+        found.extend(rows);
+      }
+    }
+    Ok(keys.iter().filter_map(|id| found.get(id).cloned()).collect())
+  }
+
+  #[cfg(windows)]
+  fn playlist_track_paths(&self, id: PlaylistId) -> AppResult<Vec<String>> {
+    let paths = playlist_tracks::table
+      .inner_join(tracks::table)
+      .filter(playlist_tracks::playlist_id.eq(column(id.0)?))
+      .filter(present())
+      .order(playlist_tracks::position)
+      .select(tracks::path)
+      .load(&mut *self.conn())?;
+    Ok(paths)
   }
 
   fn albums(&self) -> AppResult<Vec<Album>> {

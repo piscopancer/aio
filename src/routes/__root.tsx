@@ -1,6 +1,6 @@
 import type { QueryClient } from '@tanstack/react-query'
 import { Link, createRootRouteWithContext } from '@tanstack/react-router'
-import { useCallback, useState } from 'react'
+import { useCallback } from 'react'
 import { DownloadDialogWindow, useOpenDownloadDialog } from '@/components/download-dialog'
 import { LibraryTabs } from '@/components/library-tabs'
 import { PlayerBar } from '@/components/player-bar'
@@ -12,13 +12,11 @@ import { Sidebar } from '@/components/sidebar'
 import { Button } from '@/components/ui/button'
 import { Toolbar } from '@/components/toolbar'
 import { TrackEditDialog } from '@/components/track-edit-dialog'
-import { ScrollArea } from '@/components/ui/scroll-area'
 import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { useAlbumPlaybackRotation } from '@/lib/album-rotation'
 import { useLayout } from '@/lib/layout'
 import { useAppShortcuts } from '@/lib/shortcuts'
-import { ScrollContainerContext } from '@/lib/virtual'
 
 export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()({
   component: Shell,
@@ -27,7 +25,6 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
 
 /** Window layout: sidebar, scrolling main view and the optional queue on top, the player bar below. */
 function Shell() {
-  const [scrollElement, setScrollElement] = useState<HTMLElement | null>(null)
   const panel = useLayout((state) => state.panel)
   const lyricsView = useLayout((state) => (state.panel === 'lyrics' ? state.lyricsView : null))
   const openDownload = useOpenDownloadDialog()
@@ -50,12 +47,8 @@ function Shell() {
             <div className="relative flex min-w-0 flex-1 gap-2">
               <div className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-lg bg-surface">
                 <LibraryTabs />
-                <main className="min-h-0 flex-1">
-                  <ScrollArea viewportRef={setScrollElement} className="h-full">
-                    <ScrollContainerContext value={scrollElement}>
-                      <MainView />
-                    </ScrollContainerContext>
-                  </ScrollArea>
+                <main className="relative min-h-0 flex-1">
+                  <MainView />
                 </main>
               </div>
               {panel === 'queue' && <QueuePanel />}

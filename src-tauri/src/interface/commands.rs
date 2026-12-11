@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use tauri::State;
+use tauri::{AppHandle, Manager, State};
 
 use super::cli::Scenario;
 use crate::application::covers::CoverService;
@@ -18,6 +18,7 @@ use crate::application::tag_search::{TagSearchQuery, TagSearchService};
 use crate::application::tags::{AlbumEdit, AlbumEditOutcome, ArtistEdit, ArtistEditOutcome, TagService, TrackEdit};
 use crate::application::transcription::TranscriptionService;
 use crate::application::views::*;
+use crate::domain::chapters::TrackChapter;
 use crate::domain::ids::{AlbumId, ArtistId, DownloadId, FolderId, PlaylistId, TrackId};
 use crate::domain::pins::PinTarget;
 use crate::domain::playback::{Crossfade, PlaybackContext, QueueKey, RepeatMode, Volume};
@@ -38,6 +39,8 @@ pub struct AppState {
   pub player: Arc<PlayerHandle>,
   pub window_settings: Arc<dyn WindowSettingsStore>,
   pub scenario: Option<Scenario>,
+  #[cfg(windows)]
+  pub(crate) drag_preparation: super::file_drag_preview::DragPreparation,
 }
 
 type Ctx<'a> = State<'a, AppState>;
@@ -136,7 +139,8 @@ pub async fn list_folders(state: Ctx<'_>) -> AppResult<Vec<Folder>> {
 pub async fn get_folder(state: Ctx<'_>, id: FolderId) -> AppResult<FolderDetail> {
   let (q, library) = (queries(&state), state.library.clone());
   blocking(move || {
-    let FolderDetail { folder, tracks } = q.folder(id)?;
+    let FolderDetail { folder, mut tracks } = q.folder(id)?;
+    library.read_file_creation_times(&mut tracks);
     let folder = library.mark_system(vec![folder]).remove(0);
     Ok(FolderDetail { folder, tracks })
   })
@@ -186,9 +190,17 @@ pub async fn scan_library(state: Ctx<'_>) -> AppResult<()> {
 
 #[tauri::command]
 #[specta::specta]
-pub async fn list_tracks(state: Ctx<'_>) -> AppResult<Vec<Track>> {
+pub async fn list_tracks(state: Ctx<'_>, include_file_creation_times: Option<bool>) -> AppResult<Vec<Track>> {
   let q = queries(&state);
-  blocking(move || q.tracks()).await
+  let library = state.library.clone();
+  blocking(move || {
+    let mut tracks = q.tracks()?;
+    if include_file_creation_times == Some(true) {
+      library.read_file_creation_times(&mut tracks);
+    }
+    Ok(tracks)
+  })
+  .await
 }
 
 #[tauri::command]
@@ -359,6 +371,42 @@ pub async fn track_tags(state: Ctx<'_>, id: TrackId) -> AppResult<TrackTags> {
   blocking(move || tags.tags(id)).await
 }
 
+#[tauri::command]
+#[specta::specta]
+pub async fn track_file_info(state: Ctx<'_>, id: TrackId) -> AppResult<TrackFileInfo> {
+  let tags = state.tags.clone();
+  blocking(move || tags.file_info(id)).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn track_chapters(state: Ctx<'_>, id: TrackId) -> AppResult<Option<Vec<TrackChapter>>> {
+  let tags = state.tags.clone();
+  blocking(move || tags.chapters(id)).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn chapter_preview_file(state: Ctx<'_>, window: tauri::WebviewWindow, id: TrackId) -> AppResult<String> {
+  use tauri::Manager;
+
+  let tags = state.tags.clone();
+  let scope = window.asset_protocol_scope();
+  blocking(move || {
+    let path = tags.chapter_preview_file(id)?;
+    scope.allow_file(&path).map_err(|error| AppError::Audio(error.to_string()))?;
+    Ok(path)
+  }).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn edit_track_chapters(state: Ctx<'_>, id: TrackId, chapters: Vec<TrackChapter>) -> AppResult<()> {
+  let tags = state.tags.clone();
+  let library = state.library.clone();
+  blocking(move || library.while_not_scanning(|| tags.edit_chapters(id, chapters))).await
+}
+
 /// Rewrites a song's tags; a playing song resumes where it was once its file is written.
 #[tauri::command]
 #[specta::specta]
@@ -396,14 +444,9 @@ pub async fn rename_genre(state: Ctx<'_>, name: String, new_name: String) -> App
 #[tauri::command]
 #[specta::specta]
 pub async fn copy_track_files(state: Ctx<'_>, ids: Vec<TrackId>) -> AppResult<()> {
-  let q = queries(&state);
+  let (q, library) = (queries(&state), state.library.clone());
   blocking(move || {
-    let tracks = q.tracks_by_ids(&ids)?;
-    let paths: Vec<_> = tracks
-      .iter()
-      .map(|track| std::path::Path::new(&track.path))
-      .filter(|path| path.is_file())
-      .collect();
+    let paths = library.available_track_files(q.tracks_by_ids(&ids)?.into_iter().map(|track| track.path));
     if paths.is_empty() {
       return Err(AppError::Clipboard("The song file is no longer available".into()));
     }
@@ -417,6 +460,142 @@ pub async fn copy_track_files(state: Ctx<'_>, ids: Vec<TrackId>) -> AppResult<()
     Err(AppError::Clipboard("Copying files is unavailable on this operating system".into()))
   })
   .await
+}
+
+#[derive(serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DragArtwork {
+  pub(super) kind: DragArtworkKind,
+  pub(super) covers: Vec<String>,
+  pub(super) grid: bool,
+}
+
+#[derive(Clone, Copy, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum DragArtworkKind {
+  Track,
+  Album,
+  Artist,
+  Playlist,
+  Genre,
+}
+
+#[derive(serde::Deserialize, specta::Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum FileDragSource {
+  Tracks { ids: Vec<TrackId> },
+  Playlist { id: PlaylistId },
+}
+
+#[cfg(windows)]
+async fn prepare_drag_files(
+  state: &AppState,
+  source: FileDragSource,
+  gesture: Option<&str>,
+) -> AppResult<Arc<super::file_drag_preview::PreparedDrag>> {
+  let (q, library) = (queries(state), state.library.clone());
+  state
+    .drag_preparation
+    .get_or_prepare_paths(gesture, blocking(move || {
+      let paths = match source {
+        FileDragSource::Tracks { ids } => q.track_paths_by_ids(&ids)?,
+        FileDragSource::Playlist { id } => q.playlist_track_paths(id)?,
+      };
+      let paths = library.available_track_files(paths);
+      if paths.is_empty() {
+        return Err(AppError::FileDrag("The song file is no longer available".into()));
+      }
+      Ok(super::file_drag_preview::PreparedDrag::new(paths))
+    }))
+    .await
+}
+
+#[cfg(windows)]
+async fn prepare_drag_preview(
+  prepared: &super::file_drag_preview::PreparedDrag,
+  window: &tauri::WebviewWindow,
+  artwork: DragArtwork,
+) -> AppResult<image::RgbaImage> {
+  use tauri::Manager;
+
+  let scope = window.asset_protocol_scope();
+  prepared
+    .get_or_render_preview(blocking(move || Ok(super::file_drag_preview::render(artwork, &scope))))
+    .await
+}
+
+/// Prepares the audio files and artwork ahead of the system drag.
+#[tauri::command]
+#[specta::specta]
+pub async fn prepare_track_drag(
+  state: Ctx<'_>,
+  window: tauri::WebviewWindow,
+  source: FileDragSource,
+  artwork: DragArtwork,
+  gesture: String,
+) -> AppResult<()> {
+  #[cfg(windows)]
+  {
+    let prepared = prepare_drag_files(&state, source, Some(&gesture)).await?;
+    prepare_drag_preview(&prepared, &window, artwork).await?;
+  }
+
+  #[cfg(not(windows))]
+  let _ = (state, window, source, artwork, gesture);
+
+  Ok(())
+}
+
+/// Starts a system drag of the available audio files with a preview of their artwork.
+#[tauri::command]
+#[specta::specta]
+pub async fn drag_track_files(
+  state: Ctx<'_>,
+  window: tauri::WebviewWindow,
+  source: FileDragSource,
+  artwork: DragArtwork,
+  gesture: Option<String>,
+  pixels: Option<Vec<String>>,
+) -> AppResult<()> {
+  #[cfg(windows)]
+  {
+    let prepared = prepare_drag_files(&state, source, gesture.as_deref()).await?;
+    let kind = artwork.kind;
+    let loaded_preview = pixels
+      .as_deref()
+      .and_then(|pixels| super::file_drag_preview::render_loaded(&artwork, pixels));
+    let preview = if let Some(preview) = loaded_preview {
+      preview
+    } else if artwork.covers.is_empty() {
+      super::file_drag_preview::fallback_preview(kind)
+    } else {
+      prepare_drag_preview(&prepared, &window, artwork)
+        .await
+        .unwrap_or_else(|_| super::file_drag_preview::fallback_preview(kind))
+    };
+
+    let (finished, mut result) = tauri::async_runtime::channel(1);
+    let source = window.clone();
+    window
+      .run_on_main_thread(move || {
+        let drag = source
+          .hwnd()
+          .map_err(|error| AppError::FileDrag(error.to_string()))
+          .and_then(|hwnd| {
+            crate::infrastructure::file_drag::drag_files(windows::Win32::Foundation::HWND(hwnd.0), &prepared.paths, preview)
+              .map_err(|error| AppError::FileDrag(error.to_string()))
+          });
+        let _ = finished.try_send(drag);
+      })
+      .map_err(|error| AppError::FileDrag(error.to_string()))?;
+    result.recv().await.unwrap_or(Ok(()))
+  }
+
+  #[cfg(not(windows))]
+  {
+    let _ = (state, window, source, artwork, gesture, pixels);
+    Ok(())
+  }
 }
 
 /// Moves available song files to the Recycle Bin and updates the playable library.
@@ -573,6 +752,13 @@ pub fn toggle_playback(state: Ctx<'_>) {
 
 #[tauri::command]
 #[specta::specta]
+pub async fn set_playback_preview(state: Ctx<'_>, active: bool, resume: bool) -> AppResult<bool> {
+  let player = state.player.clone();
+  blocking(move || Ok(player.set_preview_active(active, resume))).await
+}
+
+#[tauri::command]
+#[specta::specta]
 pub fn next_track(state: Ctx<'_>) {
   state.player.send(PlayerCommand::Next);
 }
@@ -585,8 +771,9 @@ pub fn previous_track(state: Ctx<'_>) {
 
 #[tauri::command]
 #[specta::specta]
-pub fn seek(state: Ctx<'_>, position_ms: u32) {
-  state.player.send(PlayerCommand::Seek(position_ms));
+pub async fn seek(app: AppHandle, position_ms: u32) {
+  let player = app.state::<AppState>().player.clone();
+  let _ = tauri::async_runtime::spawn_blocking(move || player.seek(position_ms)).await;
 }
 
 #[tauri::command]

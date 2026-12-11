@@ -187,11 +187,23 @@ export function errorMessage(error: AppError) {
       return downloadMessage(error.reason)
     case 'tags':
       return tagMessage(error.reason)
+    case 'chapters':
+      switch (error.reason) {
+        case 'nullCharacter':
+          return 'The chapter names cannot contain null characters.'
+        case 'outsideTrack':
+          return 'Each chapter must start before the end of the song.'
+        case 'order':
+          return 'Chapters must have distinct times in playback order.'
+        default:
+          return error.reason satisfies never
+      }
     case 'pin':
       return pinMessage(error.reason)
     case 'songFile':
       return `The song file cannot be changed: ${error.reason}`
     case 'clipboard':
+    case 'fileDrag':
       return error.reason
     case 'fetch':
     case 'youtubeDownloadBlocked':

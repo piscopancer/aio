@@ -12,12 +12,12 @@ import { queries } from '@/lib/query'
 import { libraryTint } from '@/lib/tint'
 
 export const Route = createFileRoute('/songs')({
-  loader: ({ context }) => context.queryClient.ensureQueryData(queries.tracks()),
+  loader: ({ context }) => context.queryClient.ensureQueryData(queries.tracksWithFileCreationTimes()),
   component: Songs,
 })
 
 function Songs() {
-  const { data: tracks } = useSuspenseQuery(queries.tracks())
+  const { data: tracks } = useSuspenseQuery(queries.tracksWithFileCreationTimes())
   const [query, setQuery] = useTrackSearch(context)
 
   return (

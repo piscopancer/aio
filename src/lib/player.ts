@@ -16,18 +16,23 @@ import { invalidatePlaylists } from '@/lib/query'
 
 /** The whole library in its Songs order, the context of songs played from outside any page. */
 export const songsContext = { kind: 'songs' } as const satisfies PlaybackContext
+export const SEEK_STEP_SECONDS = 5
 
 const initialState = await commands.getPlayerState()
 
 /** Mirror of the backend player; Rust owns the state and pushes every change. */
 export const usePlayer = create<PlayerState>()(() => initialState)
 
+type SeekRequest = { key: QueueKey; positionMs: PlayerState['positionMs'] }
+let pendingSeek: SeekRequest | null = null
+
 /** Takes a full state from the backend, keeping the objects of the queue, its tracks and the context that did not change, so a pause, a volume step or a shuffle does not hand every reader of the playing track a new copy of it; queue items are matched by key, as a shuffle moves them. */
 function receive(next: PlayerState) {
   usePlayer.setState((state) => {
     const before = new Map(state.queue.map((item) => [item.key, item]))
     const queue = next.queue.map((item) => replaceEqualDeep(before.get(item.key), item))
-    return replaceEqualDeep(state, { ...next, queue })
+    const positionMs = seekFor(next)?.positionMs ?? next.positionMs
+    return replaceEqualDeep(state, { ...next, queue, positionMs })
   })
 }
 
@@ -35,13 +40,50 @@ function receive(next: PlayerState) {
 export async function syncPlayer() {
   await Promise.all([
     events.playerStateChanged.listen(({ payload }) => receive(payload)),
-    events.playbackProgress.listen(({ payload }) => usePlayer.setState(payload)),
+    events.playbackProgress.listen(({ payload }) => {
+      if (seekFor(usePlayer.getState()) === null) usePlayer.setState(payload)
+    }),
   ])
   receive(await commands.getPlayerState())
 }
 
 export function currentItem(state: PlayerState) {
   return state.index === null ? undefined : state.queue[state.index]
+}
+
+function seekFor(state: PlayerState) {
+  return pendingSeek !== null && currentItem(state)?.key === pendingSeek.key ? pendingSeek : null
+}
+
+/** Send one seek at a time and keep only the latest target while the decoder is busy. */
+async function applySeeks() {
+  while (pendingSeek !== null) {
+    const request = pendingSeek
+    try {
+      if (seekFor(usePlayer.getState()) !== request) continue
+      await commands.seek(request.positionMs)
+      if (pendingSeek !== request) continue
+
+      const state = await commands.getPlayerState()
+      if (seekFor(usePlayer.getState()) === request && currentItem(state)?.key === request.key) {
+        usePlayer.setState({ positionMs: state.positionMs })
+      }
+    } catch (error) {
+      reportError(error)
+    } finally {
+      if (pendingSeek === request) pendingSeek = null
+    }
+  }
+}
+
+function seek(positionMs: PlayerState['positionMs']) {
+  const item = currentItem(usePlayer.getState())
+  if (item === undefined) return
+
+  const start = pendingSeek === null
+  pendingSeek = { key: item.key, positionMs }
+  usePlayer.setState({ positionMs })
+  if (start) void applySeeks()
 }
 
 export function sameContext(a: PlaybackContext, b: PlaybackContext) {
@@ -109,7 +151,7 @@ export const player = {
   toggle: () => report(commands.togglePlayback()),
   next: () => report(commands.nextTrack()),
   previous: () => report(commands.previousTrack()),
-  seek: (positionMs: number) => report(commands.seek(positionMs)),
+  seek,
   setVolume: (volume: number) => report(unwrap(commands.setVolume(volume))),
   adjustVolume: (step: number) => report(commands.adjustVolume(step)),
   setMuted: (muted: boolean) => report(commands.setMuted(muted)),

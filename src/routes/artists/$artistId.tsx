@@ -11,6 +11,7 @@ import { MediaGrid } from '@/components/media-card'
 import { MetaStat, MetaStats, PageHeader } from '@/components/page-header'
 import { PinButton } from '@/components/pin-controls'
 import { PlayButton } from '@/components/play-button'
+import { ShareTracksDropdown } from '@/components/track-menu'
 import { TrackSearchActions, useTrackSearch } from '@/components/track-search-field'
 import { TrackTable, useTrackDownloads } from '@/components/track-table'
 import { Button } from '@/components/ui/button'
@@ -56,6 +57,7 @@ function ArtistPage() {
   return (
     <>
       <PageHeader
+        dragCollection={tracks.length > 0 ? context : undefined}
         eyebrow="Artist"
         title={artist.name}
         art={artist.cover}
@@ -93,6 +95,7 @@ function ArtistPage() {
               <PencilIcon />
               Edit details
             </DropdownMenuItem>
+            <ShareTracksDropdown tracks={tracks} />
           </DropdownMenuContent>
         </DropdownMenu>
         <TrackSearchActions query={query} onQueryChange={setQuery}>

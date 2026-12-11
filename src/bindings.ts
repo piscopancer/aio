@@ -17,7 +17,7 @@ export const commands = {
   /**  Hides a folder's songs from the library and the queue, or shows them again. */
   setFolderHidden: (path: string, hidden: boolean) => typedError<null, AppError>(__TAURI_INVOKE("set_folder_hidden", { path, hidden })),
   scanLibrary: () => typedError<null, AppError>(__TAURI_INVOKE("scan_library")),
-  listTracks: () => typedError<Track[], AppError>(__TAURI_INVOKE("list_tracks")),
+  listTracks: (includeFileCreationTimes: boolean | null) => typedError<Track[], AppError>(__TAURI_INVOKE("list_tracks", { includeFileCreationTimes })),
   listAlbums: () => typedError<Album[], AppError>(__TAURI_INVOKE("list_albums")),
   getAlbum: (id: AlbumId) => typedError<AlbumDetail, AppError>(__TAURI_INVOKE("get_album", { id })),
   listArtists: () => typedError<Artist[], AppError>(__TAURI_INVOKE("list_artists")),
@@ -49,6 +49,10 @@ export const commands = {
   importFoundCover: (url: string) => typedError<string, AppError>(__TAURI_INVOKE("import_found_cover", { url })),
   /**  Tags of a song as the edit dialog shows them. */
   trackTags: (id: TrackId) => typedError<TrackTags, AppError>(__TAURI_INVOKE("track_tags", { id })),
+  trackFileInfo: (id: TrackId) => typedError<TrackFileInfo, AppError>(__TAURI_INVOKE("track_file_info", { id })),
+  trackChapters: (id: TrackId) => typedError<TrackChapter[] | null, AppError>(__TAURI_INVOKE("track_chapters", { id })),
+  chapterPreviewFile: (id: TrackId) => typedError<string, AppError>(__TAURI_INVOKE("chapter_preview_file", { id })),
+  editTrackChapters: (id: TrackId, chapters: TrackChapter[]) => typedError<null, AppError>(__TAURI_INVOKE("edit_track_chapters", { id, chapters })),
   /**  Rewrites a song's tags; a playing song resumes where it was once its file is written. */
   editTrack: (id: TrackId, edit: TrackEdit) => typedError<null, AppError>(__TAURI_INVOKE("edit_track", { id, edit })),
   /**  Rewrites an album's tags after any merge has been confirmed. */
@@ -58,6 +62,10 @@ export const commands = {
   renameGenre: (name: string, newName: string) => typedError<null, AppError>(__TAURI_INVOKE("rename_genre", { name, newName })),
   /**  Puts the available song files on the clipboard in one file list. */
   copyTrackFiles: (ids: TrackId[]) => typedError<null, AppError>(__TAURI_INVOKE("copy_track_files", { ids })),
+  /**  Prepares the audio files and artwork ahead of the system drag. */
+  prepareTrackDrag: (source: FileDragSource, artwork: DragArtwork, gesture: string) => typedError<null, AppError>(__TAURI_INVOKE("prepare_track_drag", { source, artwork, gesture })),
+  /**  Starts a system drag of the available audio files with a preview of their artwork. */
+  dragTrackFiles: (source: FileDragSource, artwork: DragArtwork, gesture: string | null, pixels: string[] | null) => typedError<null, AppError>(__TAURI_INVOKE("drag_track_files", { source, artwork, gesture, pixels })),
   /**  Moves available song files to the Recycle Bin and updates the playable library. */
   recycleTrackFiles: (ids: TrackId[]) => typedError<null, AppError>(__TAURI_INVOKE("recycle_track_files", { ids })),
   deletePlaylist: (id: PlaylistId) => typedError<null, AppError>(__TAURI_INVOKE("delete_playlist", { id })),
@@ -77,6 +85,7 @@ export const commands = {
   playQueueEntry: (key: QueueKey) => __TAURI_INVOKE<void>("play_queue_entry", { key }),
   removeFromQueue: (key: QueueKey) => __TAURI_INVOKE<void>("remove_from_queue", { key }),
   togglePlayback: () => __TAURI_INVOKE<void>("toggle_playback"),
+  setPlaybackPreview: (active: boolean, resume: boolean) => typedError<boolean, AppError>(__TAURI_INVOKE("set_playback_preview", { active, resume })),
   nextTrack: () => __TAURI_INVOKE<void>("next_track"),
   previousTrack: () => __TAURI_INVOKE<void>("previous_track"),
   seek: (positionMs: number) => __TAURI_INVOKE<void>("seek", { positionMs }),
@@ -152,6 +161,8 @@ export const events = {
 };
 
 /* Constants */
+export const CHAPTER_EXTENSIONS = ["mp3","m4a","m4b","flac","ogg","oga","opus"] as const;
+
 export const PLAYLIST_NAME_MAX_CHARS = 100 as const;
 
 export const TRACK_NUMBER_MAX = 999 as const;
@@ -200,13 +211,13 @@ export type AlbumEditOutcome = { kind: "saved"; id: AlbumId } | { kind: "needsMe
 export type AlbumId = number;
 
 /**  Every failure a use case can report; domain rejections keep their own typed reasons. */
-export type AppError = { type: "library"; reason: LibraryError } | { type: "playlist"; reason: PlaylistError } | { type: "playback"; reason: PlaybackError } | { type: "download"; reason: DownloadError } | { type: "tags"; reason: TagError } | { type: "pin"; reason: PinError } | 
+export type AppError = { type: "library"; reason: LibraryError } | { type: "playlist"; reason: PlaylistError } | { type: "playback"; reason: PlaybackError } | { type: "download"; reason: DownloadError } | { type: "tags"; reason: TagError } | { type: "chapters"; reason: ChapterError } | { type: "pin"; reason: PinError } | 
 /**  A record that was looked up does not exist, most often because it was removed meanwhile. */
 { type: "notFound"; reason: Missing } | { type: "storage"; reason: string } | { type: "audio"; reason: string } | 
 /**  A picked image file cannot be read or decoded. */
 { type: "image"; reason: string } | 
 /**  A song file cannot be read or rewritten. */
-{ type: "songFile"; reason: string } | { type: "clipboard"; reason: string } | 
+{ type: "songFile"; reason: string } | { type: "clipboard"; reason: string } | { type: "fileDrag"; reason: string } | 
 /**  A download tool, the network or the media site failed. */
 { type: "fetch"; reason: string } | { type: "youtubeDownloadBlocked"; reason: string };
 
@@ -246,8 +257,14 @@ export type ArtistName = {
   name: string,
 };
 
+export type AudioBitrateMode = "constant" | "variable";
+
+export type AudioCompression = "lossy" | "lossless" | "uncompressed";
+
 /**  What file a download produces: the original AAC stream as it is, or MP3 re-encoded at a fixed bitrate. */
 export type AudioQuality = "original" | "mp3-320" | "mp3-192" | "mp3-128";
+
+export type ChapterError = "nullCharacter" | "outsideTrack" | "order";
 
 /**  What happens to the front cover of a song file. */
 export type CoverChange = { kind: "keep" } | 
@@ -322,6 +339,22 @@ export type DownloadView = {
 
 /**  Every download of the session with its current stage, emitted whenever one of them changes. */
 export type DownloadsChanged = DownloadView[];
+
+export type DragArtwork = {
+  kind: DragArtworkKind,
+  covers: string[],
+  grid: boolean,
+};
+
+export type DragArtworkKind = "track" | "album" | "artist" | "playlist" | "genre";
+
+export type EmbeddedCoverInfo = {
+  format: string | null,
+  dimensions: [number, number] | null,
+  sizeBytes: string,
+};
+
+export type FileDragSource = { kind: "tracks"; ids: TrackId[] } | { kind: "playlist"; id: PlaylistId };
 
 export type Folder = {
   id: FolderId,
@@ -458,6 +491,8 @@ export type PlayerState = {
   queue: QueueItem[],
   index: number | null,
   isPlaying: boolean,
+  /**  Whether the main output is held silent for online preview playback. */
+  previewActive: boolean,
   positionMs: number,
   /**  Percent from 0 to 100; it keeps the level while muted. */
   volume: number,
@@ -699,7 +734,15 @@ export type Track = {
   trackNo: number | null,
   discNo: number | null,
   durationMs: number,
+  /**  File creation time in Unix seconds, when requested and available on disk. */
+  fileCreatedAt: number | null,
   presence: Presence,
+};
+
+/**  One chapter as read from or sent to the file editor.  */
+export type TrackChapter = {
+  startMs: number,
+  title: string,
 };
 
 /**  The tags the edit dialog sends for one song; blank text, empty lists and missing numbers clear those tags. */
@@ -726,6 +769,28 @@ export type TrackEdit = {
   /**  Blank clears them, and the song's lyrics are then looked up online like those of any song without. */
   lyrics: string | null,
   cover: CoverChange,
+};
+
+/**  Audio properties read from the local song file. */
+export type TrackFileInfo = {
+  extension: string | null,
+  /**  The exact byte count as decimal text, so JSON consumers can preserve its precision. */
+  sizeBytes: string,
+  durationMs: number,
+  bitrateKbps: number | null,
+  sampleRateHz: number | null,
+  channels: number | null,
+  bitDepth: number | null,
+  container: string | null,
+  codec: string | null,
+  codecProfile: string | null,
+  compression: AudioCompression | null,
+  bitrateMode: AudioBitrateMode | null,
+  channelLayout: string | null,
+  encoder: string | null,
+  embeddedCover: EmbeddedCoverInfo | null,
+  audioStreamCount: number | null,
+  chapterCount: number | null,
 };
 
 /**  One audio file of the library. */

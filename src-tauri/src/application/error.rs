@@ -2,6 +2,7 @@ use serde::Serialize;
 use specta::Type;
 
 use crate::domain::download::DownloadError;
+use crate::domain::chapters::ChapterError;
 use crate::domain::ids::{AlbumId, ArtistId, FolderId, PlaylistId, TrackId};
 use crate::domain::library::LibraryError;
 use crate::domain::pins::PinError;
@@ -26,6 +27,8 @@ pub enum AppError {
   #[error(transparent)]
   Tags(#[from] TagError),
   #[error(transparent)]
+  Chapters(#[from] ChapterError),
+  #[error(transparent)]
   Pin(#[from] PinError),
   /// A record that was looked up does not exist, most often because it was removed meanwhile.
   #[error("{0} not found")]
@@ -42,6 +45,8 @@ pub enum AppError {
   SongFile(String),
   #[error("clipboard failed: {0}")]
   Clipboard(String),
+  #[error("file drag failed: {0}")]
+  FileDrag(String),
   /// A download tool, the network or the media site failed.
   #[error("{0}")]
   Fetch(String),

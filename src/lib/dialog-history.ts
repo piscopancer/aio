@@ -1,5 +1,5 @@
-import { type HistoryState, useRouter, useRouterState } from '@tanstack/react-router'
-import { useCallback } from 'react'
+import { type HistoryState, useRouter } from '@tanstack/react-router'
+import { useCallback, useSyncExternalStore } from 'react'
 import { create } from 'zustand'
 
 type DialogEntry = { kind: string; id: string }
@@ -41,11 +41,12 @@ export function createDialogHistory<View extends object>(kind: string) {
 
   function useView() {
     const { history } = useRouter()
-    const id = useRouterState({ select: (state) => dialogEntryId(state.location.state, kind) })
+    const getId = useCallback(() => dialogEntryId(history.location.state, kind), [history])
+    const id = useSyncExternalStore(history.subscribe, getId)
     const view = useViews((views) => (id === undefined ? undefined : views.get(id)))
     const close = useCallback(() => {
-      if (id !== undefined && dialogEntryId(history.location.state, kind) === id) history.back()
-    }, [history, id])
+      if (id !== undefined && getId() === id) history.back()
+    }, [getId, history, id])
     const update = useCallback(
       (change: (view: View) => View) => {
         if (id === undefined) return

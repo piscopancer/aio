@@ -8,8 +8,9 @@ use super::error::{AppError, AppResult, Missing};
 use super::lyrics::LyricsService;
 use super::playback::{PlayerCommand, PlayerHandle};
 use super::ports::{AlbumShare, AudioFiles, CoverChange, LibraryQueries, Notifier, SongFiles, TrackIndex};
-use super::views::{Album, Artist, Track, TrackTags};
+use super::views::{Album, Artist, Presence, Track, TrackFileInfo, TrackTags};
 use crate::domain::artists::{ArtistRename, Artists};
+use crate::domain::chapters::{Chapters, TrackChapter};
 use crate::domain::ids::{AlbumId, ArtistId, TrackId};
 use crate::domain::playback::PlaybackContext;
 use crate::domain::tags::{
@@ -132,6 +133,34 @@ impl TagService {
       year: album_year(&album).or(tags.year),
       release_type: album.release_type.or(tags.release_type),
       ..tags
+    })
+  }
+
+  pub fn file_info(&self, id: TrackId) -> AppResult<TrackFileInfo> {
+    let track = self.track(id)?;
+    self.songs.file_info(Path::new(&track.path))
+  }
+
+  pub fn chapters(&self, id: TrackId) -> AppResult<Option<Vec<TrackChapter>>> {
+    let track = self.track(id)?;
+    self.songs.chapters(Path::new(&track.path))
+  }
+
+  pub fn chapter_preview_file(&self, id: TrackId) -> AppResult<String> {
+    let track = self.track(id)?;
+    if track.presence != Presence::Present || self.files.file(Path::new(&track.path)).is_none() {
+      return Err(AppError::NotFound(Missing::TrackFile(track.path)));
+    }
+    Ok(track.path)
+  }
+
+  pub fn edit_chapters(&self, id: TrackId, entries: Vec<TrackChapter>) -> AppResult<()> {
+    let _writing = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
+    let track = self.track(id)?;
+    let chapters = Chapters::new(entries, track.duration_ms)?;
+    self.player.while_released(vec![track.path.clone()], || {
+      let outcome = self.songs.write_chapters(Path::new(&track.path), &chapters);
+      (outcome, vec![track])
     })
   }
 

@@ -63,14 +63,15 @@ impl TagSearchService {
     let title = Some(query.title.trim())
       .filter(|title| !title.is_empty())
       .unwrap_or(&stem);
-    let artist = query
+    let artists: Vec<_> = query
       .artists
-      .first()
+      .iter()
       .map(|artist| artist.trim())
-      .filter(|artist| !artist.is_empty());
+      .filter(|artist| !artist.is_empty())
+      .collect();
     let song = SongLookup {
       title,
-      artist,
+      artists: &artists,
       path,
       duration_ms: track.duration_ms,
     };

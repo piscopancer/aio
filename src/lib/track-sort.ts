@@ -4,17 +4,27 @@ import type { Album, DownloadView, PlaybackContext, Track } from '@/bindings'
 import { downloadsIntoAlbum, libraryTagKey } from '@/lib/downloads'
 
 /** Columns a song table can be sorted by. */
-export const TRACK_SORT_KEYS = ['title', 'album', 'duration'] as const
+export const TRACK_SORT_KEYS = ['title', 'album', 'duration', 'fileCreatedAt'] as const
 export type TrackSortKey = (typeof TRACK_SORT_KEYS)[number]
 
 export type TrackSort = { key: TrackSortKey; direction: 'asc' | 'desc' }
 
 /** The kind of page a song table sits on, each of which remembers its own sort. */
 type PageKind = PlaybackContext['kind']
+type TrackSorts = Partial<Record<PageKind, TrackSort>>
 
 /** Sort of each kind of page, kept across restarts; a kind without one shows its page's own order. */
-export const useTrackSorts = create<Partial<Record<PageKind, TrackSort>>>()(
-  persist(() => ({}), { name: 'aio-track-sort' }),
+export const useTrackSorts = create<TrackSorts>()(
+  persist<TrackSorts>(() => ({}), {
+    name: 'aio-track-sort',
+    merge: (saved, current) => {
+      const restored = Object.assign({}, current, saved)
+      const songs = restored.songs
+      return songs !== undefined && String(songs.key) === 'modifiedAt'
+        ? { ...restored, songs: { ...songs, key: 'fileCreatedAt' } }
+        : restored
+    },
+  }),
 )
 
 /** Sort a click on the `key` header leads to: descending first, then ascending, then back to the page's own order. */
@@ -34,7 +44,7 @@ export function cycleTrackSort(kind: PageKind, key: TrackSortKey) {
 /** Text order that ignores case and accents and puts "2" before "10". */
 const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true })
 
-type TrackSortFields = Pick<Track, 'title' | 'album' | 'discNo' | 'trackNo'> & {
+type TrackSortFields = Pick<Track, 'title' | 'album' | 'discNo' | 'trackNo' | 'fileCreatedAt'> & {
   durationMs: Track['durationMs'] | null
 }
 
@@ -46,13 +56,21 @@ const ascending = {
     (a.discNo ?? 0) - (b.discNo ?? 0) ||
     (a.trackNo ?? 0) - (b.trackNo ?? 0),
   duration: (a, b) => (a.durationMs ?? 0) - (b.durationMs ?? 0),
-} satisfies Record<TrackSortKey, (a: TrackSortFields, b: TrackSortFields) => number>
+} satisfies Record<Exclude<TrackSortKey, 'fileCreatedAt'>, (a: TrackSortFields, b: TrackSortFields) => number>
 
 /** The tracks in `sort`'s order, or as given when there is no sort; ties keep the page's own order. */
 export function sortTracks<const T extends TrackSortFields>(tracks: T[], sort: TrackSort | undefined) {
   if (sort === undefined) return tracks
+  const { key } = sort
   const sign = sort.direction === 'asc' ? 1 : -1
-  return tracks.toSorted((a, b) => sign * ascending[sort.key](a, b))
+  if (key === 'fileCreatedAt') {
+    return tracks.toSorted((a, b) => {
+      if (a.fileCreatedAt === null) return b.fileCreatedAt === null ? 0 : 1
+      if (b.fileCreatedAt === null) return -1
+      return sign * (a.fileCreatedAt - b.fileCreatedAt)
+    })
+  }
+  return tracks.toSorted((a, b) => sign * ascending[key](a, b))
 }
 
 type ArtistDownload = TrackSortFields & Pick<DownloadView, 'artists' | 'albumArtists' | 'year'>

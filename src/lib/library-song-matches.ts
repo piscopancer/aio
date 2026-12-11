@@ -12,20 +12,32 @@ const uploadNote = /\([^()]*\)|\[[^\[\]]*\]|\s[-–—]\s[^()[\]\-–—]+$/gu
 const uploadNoteDelimiters = /^(?:\(|\[|\s[-–—]\s)|[)\]]$/gu
 const uploadWords = /^(?:(?:official|music|video|audio|lyrics?|visuali[sz]er|hd|hq|4k|mv)\s*)+$/iu
 const versionWords = /\b(?:live|remix|acoustic|demo|instrumental|remaster(?:ed)?|radio edit|extended|alternate|version|cover|karaoke|sped up|slowed)\b|\p{N}+/giu
+const editionSuffix = /(?:\(([^()]*)\)|\[([^\[\]]*)\]|\s[-–—]\s+([^()[\]]+))$/u
+const remasterLabel = /^(?:(?:\d{4}|digital)\s+)*remaster(?:ed)?(?:\s+(?:\d{4}|version))*$/iu
+const DURATION_TOLERANCE_MS = 5_000
+const equalNameKeys: typeof similarNameKeys = (left, right) => left === right
 
 function songTitle(title: SongMetadata['title']) {
-  const cleaned = title.replace(uploadNote, (note) =>
-    uploadWords.test(note.replace(uploadNoteDelimiters, '').replace(/[^a-z0-9]+/gi, ' ').trim()) ? '' : note,
-  )
+  const cleaned = title
+    .replace(uploadNote, (note) =>
+      uploadWords.test(note.replace(uploadNoteDelimiters, '').replace(/[^a-z0-9]+/gi, ' ').trim()) ? '' : note,
+    )
+    .trimEnd()
+  const suffix = cleaned.match(editionSuffix)
+  const label = (suffix?.[1] ?? suffix?.[2] ?? suffix?.[3] ?? '').trim()
+  const remaster = suffix !== null && remasterLabel.test(label) ? searchNameKey(label) : ''
+  const base = remaster === '' ? cleaned : cleaned.slice(0, suffix?.index)
   return {
-    name: searchNameKey(cleaned),
-    version: (cleaned.toLowerCase().match(versionWords) ?? []).join(' '),
+    name: searchNameKey(base),
+    version: (base.toLowerCase().match(versionWords) ?? []).join(' '),
+    remaster,
   }
 }
 
-function durationMatches(a: SongMetadata['durationMs'], b: Track['durationMs']) {
-  if (a === null || a <= 0 || b <= 0) return true
-  return Math.abs(a - b) <= Math.max(5_000, Math.max(a, b) * 0.05)
+function durationMatches(a: SongMetadata['durationMs'], b: Track['durationMs'], differentRemaster: boolean) {
+  if (a === null || a <= 0 || b <= 0) return !differentRemaster
+  const tolerance = differentRemaster ? DURATION_TOLERANCE_MS : Math.max(DURATION_TOLERANCE_MS, Math.max(a, b) * 0.05)
+  return Math.abs(a - b) <= tolerance
 }
 
 const completedSources = (downloads: DownloadView[]) =>
@@ -33,22 +45,26 @@ const completedSources = (downloads: DownloadView[]) =>
 
 function indexTracks(tracks: readonly Track[]) {
   type Title = ReturnType<typeof songTitle>
-  type ByLength = Map<Title['name']['length'], ReturnType<typeof candidate>[]>
-  const index = new Map<Title['version'], ByLength>()
-  function candidate(track: Track, title: Title['name'], order: number) {
+  type Candidate = ReturnType<typeof candidateOf>
+  type ByLength = Map<Title['name']['length'], Candidate[]>
+  const byVersion = new Map<Title['version'], ByLength>()
+  const byId = new Map<Track['id'], Candidate>()
+  function candidateOf(track: Track, title: Title, order: number) {
     return { track, title, order, artists: track.artists.map(({ name }) => searchNameKey(name)) }
   }
   for (const [order, track] of tracks.entries()) {
     if (track.presence !== 'present') continue
-    const { name, version } = songTitle(track.title)
+    const candidate = candidateOf(track, songTitle(track.title), order)
+    byId.set(track.id, candidate)
+    const { name, version } = candidate.title
     if (name === '') continue
-    const byLength: ByLength = index.get(version) ?? new Map()
+    const byLength: ByLength = byVersion.get(version) ?? new Map()
     const bucket = byLength.get(name.length) ?? []
-    bucket.push(candidate(track, name, order))
+    bucket.push(candidate)
     byLength.set(name.length, bucket)
-    index.set(version, byLength)
+    byVersion.set(version, byLength)
   }
-  return index
+  return { byVersion, byId }
 }
 
 const trackIndexes = new WeakMap<readonly Track[], ReturnType<typeof indexTracks>>()
@@ -82,31 +98,33 @@ export function useLibrarySongMatches(enabled = true) {
       const completedByUrl = indexCompletedSources(completed)
       const cachedMatches = new WeakMap<SongSource, readonly Track[]>()
       const match = (song: SongSource) => {
-        const { name, version } = songTitle(song.title)
-        const byLength = indexed.get(version)
-        const artists = song.artists.map(searchNameKey).filter(Boolean)
-        if (byLength === undefined || name === '' || artists.length === 0) return noTracks
-
         const exact = completedByUrl.get(song.videoUrl)
-        const matches = []
+        const downloaded = [...(exact ?? [])]
+          .flatMap((id) => indexed.byId.get(id) ?? [])
+          .sort((a, b) => a.order - b.order)
+        const { name, version, remaster } = songTitle(song.title)
+        const byLength = indexed.byVersion.get(version)
+        const artists = song.artists.map(searchNameKey).filter(Boolean)
+        if (byLength === undefined || name === '' || artists.length === 0) {
+          return downloaded.length === 0 ? noTracks : downloaded.map(({ track }) => track)
+        }
+
+        const matches: typeof downloaded = []
         for (let length = Math.max(1, name.length - MAX_NAME_TYPOS); length <= name.length + MAX_NAME_TYPOS; length++) {
           for (const candidate of byLength.get(length) ?? []) {
+            if (exact?.has(candidate.track.id)) continue
+            const differentRemaster = remaster !== candidate.title.remaster
+            const sameName = differentRemaster ? equalNameKeys : similarNameKeys
             if (
-              durationMatches(song.durationMs, candidate.track.durationMs) &&
-              similarNameKeys(candidate.title, name) &&
-              artists.some((artist) => candidate.artists.some((credit) => similarNameKeys(artist, credit)))
+              durationMatches(song.durationMs, candidate.track.durationMs, differentRemaster) &&
+              sameName(candidate.title.name, name) &&
+              artists.some((artist) => candidate.artists.some((credit) => sameName(artist, credit)))
             ) {
-              matches.push({
-                track: candidate.track,
-                order: candidate.order,
-                preferred: exact?.has(candidate.track.id) === true,
-              })
+              matches.push(candidate)
             }
           }
         }
-        return matches
-          .sort((a, b) => Number(b.preferred) - Number(a.preferred) || a.order - b.order)
-          .map(({ track }) => track)
+        return downloaded.concat(matches.sort((a, b) => a.order - b.order)).map(({ track }) => track)
       }
       return (song: SongSource) => {
         const cached = cachedMatches.get(song)

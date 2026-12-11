@@ -1,11 +1,11 @@
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use super::error::{AppError, AppResult};
 use super::ports::{AudioFiles, FolderRepository, Notifier, TrackIndex};
-use super::views::{Folder, FolderCheck};
+use super::views::{Folder, FolderCheck, Track};
 use crate::domain::ids::{ArtistId, TrackId};
 use crate::domain::library::{FolderPath, LibraryError, LibraryFolders};
 
@@ -26,6 +26,20 @@ pub struct LibraryService {
 }
 
 impl LibraryService {
+  pub fn read_file_creation_times(&self, tracks: &mut [Track]) {
+    for track in tracks {
+      track.file_created_at = self.files.creation_time(Path::new(&track.path));
+    }
+  }
+
+  pub fn available_track_files(&self, paths: impl IntoIterator<Item = String>) -> Vec<PathBuf> {
+    paths
+      .into_iter()
+      .map(PathBuf::from)
+      .filter(|path| self.files.file(path).is_some())
+      .collect()
+  }
+
   pub fn set_artist_cover(&self, artist: ArtistId, cover: Option<&str>) -> AppResult<()> {
     self.index.set_artist_cover(artist, cover)?;
     self.notifier.library_changed();

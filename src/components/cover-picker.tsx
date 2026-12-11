@@ -12,6 +12,13 @@ const IMAGE_EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp']
 export const editCoverPickerSize = 'size-36'
 export const editCoverPickerGap = 'gap-4'
 
+export const coverSuggestionsLayout = {
+  area: '@container m-[calc(-1*var(--cover-inset))] [--cover-gap:--spacing(2)] [--cover-inset:--spacing(0.5)]',
+  viewport:
+    '[--cover-row:calc((100cqw-var(--cover-gap)-2*var(--cover-inset))/2)] max-h-[calc(2.5*var(--cover-row)+2*var(--cover-gap)+2*var(--cover-inset))]',
+  grid: 'grid grid-cols-2 gap-(--cover-gap) p-(--cover-inset)',
+} as const
+
 /** Square artwork that picks an image file on click and stores a cropped copy, with a cross that drops the image. */
 export function CoverPicker({
   animated = false,

@@ -1,9 +1,12 @@
+import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import {
   ListMusicIcon,
+  ListVideoIcon,
   LocateFixedIcon,
   MicVocalIcon,
   PauseIcon,
+  PencilIcon,
   PlayIcon,
   Repeat1Icon,
   RepeatIcon,
@@ -14,17 +17,24 @@ import {
   Volume2Icon,
   VolumeIcon,
   VolumeXIcon,
+  XIcon,
 } from 'lucide-react'
-import { type MotionStyle, motion, useReducedMotion } from 'motion/react'
-import { type ComponentProps, type ReactNode, useRef, useState } from 'react'
-import { type PlayerState, type Track, VOLUME_MAX } from '@/bindings'
+import { type ComponentProps, type ReactNode, useEffect, useRef, useState } from 'react'
+import { type Track, type TrackChapter, VOLUME_MAX } from '@/bindings'
 import { ArtistLinks } from '@/components/artist-menu'
 import { Cover } from '@/components/cover'
 import { Hint } from '@/components/hint'
 import { Marquee } from '@/components/marquee'
-import { TrackMenu } from '@/components/track-menu'
+import { PlayerSlider, useSliderDraft } from '@/components/player-slider'
+import { SeekBar } from '@/components/seek-bar'
+import { TrackChaptersDialog } from '@/components/track-chapters-dialog'
+import { EditChaptersMenuItem, TrackMenu } from '@/components/track-menu'
 import { Button } from '@/components/ui/button'
-import { Slider } from '@/components/ui/slider'
+import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from '@/components/ui/context-menu'
+import { dialogCloseButtonStyle } from '@/components/ui/dialog'
+import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { ScrollArea } from '@/components/ui/scroll-area'
+import { supportsChapters } from '@/lib/chapters'
 import { formatClock } from '@/lib/format'
 import {
   LOCATE_KEYS,
@@ -41,6 +51,7 @@ import {
 } from '@/lib/layout'
 import { useLocatePlaying } from '@/lib/locate'
 import { currentItem, nextRepeat, player, songsContext, usePlayer } from '@/lib/player'
+import { queries } from '@/lib/query'
 import { cn } from '@/lib/utils'
 
 /** Bottom bar: the current track, transport controls with the seek bar, then queue and volume. */
@@ -48,7 +59,7 @@ export function PlayerBar() {
   return (
     <footer className="grid h-22 grid-cols-[minmax(11rem,30%)_minmax(0,40%)_minmax(11rem,30%)] items-center px-2">
       <NowPlaying />
-      <Transport className="gap-2 pt-1.5" />
+      <Transport className="gap-2 pt-1.5" showChapters />
       <div className="flex items-center justify-end gap-2 pr-2">
         <PanelToggle panel="lyrics" label="Lyrics" keys={LYRICS_KEYS}>
           <MicVocalIcon />
@@ -106,195 +117,230 @@ const toggledClass =
   'text-primary hover:text-primary-hover after:absolute after:bottom-0 after:size-1 after:rounded-full after:bg-current'
 
 /** Shuffle, previous, play or pause, next and repeat, with the seek bar under them. */
-export function Transport({ className }: Pick<ComponentProps<'div'>, 'className'>) {
+export function Transport({
+  className,
+  showChapters = false,
+}: Pick<ComponentProps<'div'>, 'className'> & { showChapters?: boolean }) {
   const hasTrack = usePlayer((state) => state.index !== null)
   const isPlaying = usePlayer((state) => state.isPlaying)
   const shuffle = usePlayer((state) => state.shuffle)
   const repeat = usePlayer((state) => state.repeat)
+  const track = usePlayer((state) => currentItem(state)?.track)
+  const queueKey = usePlayer((state) => currentItem(state)?.key)
+  const chapterId = track !== undefined && supportsChapters(track.path) ? track.id : undefined
+  const { data: chapters } = useQuery(queries.trackChapters(chapterId))
+  const editableTrack = chapterId !== undefined && track?.presence === 'present' ? track : undefined
+  const [chapterTrack, setChapterTrack] = useState<Track | null>(null)
+  const editChapters = editableTrack === undefined ? undefined : () => setChapterTrack(editableTrack)
   const RepeatModeIcon = repeat === 'one' ? Repeat1Icon : RepeatIcon
   const PlayPauseIcon = isPlaying ? PauseIcon : PlayIcon
 
   return (
     <div className={cn('flex flex-col items-center gap-1', className)}>
-      <div className="flex items-center gap-4">
-        <Hint label={shuffle ? 'Disable shuffle' : 'Enable shuffle'} keys={SHUFFLE_KEYS}>
-          <Button
-            variant="ghost"
-            size="icon"
-            className={cn('relative', shuffle && toggledClass)}
-            onClick={() => player.setShuffle(!shuffle)}
+      <div className={showChapters ? 'grid w-full grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center' : 'contents'}>
+        <div data-slot="transport-controls" className="col-start-2 flex items-center">
+          <Hint label={shuffle ? 'Disable shuffle' : 'Enable shuffle'} keys={SHUFFLE_KEYS}>
+            <Button
+              variant="ghost"
+              size="icon"
+              className={cn(shuffle && toggledClass)}
+              onClick={() => player.setShuffle(!shuffle)}
+            >
+              <ShuffleIcon />
+            </Button>
+          </Hint>
+          <Hint label="Previous" keys={PREVIOUS_KEYS}>
+            <Button variant="ghost" size="icon" disabled={!hasTrack} onClick={player.previous}>
+              <SkipBackIcon className="fill-current" />
+            </Button>
+          </Hint>
+          <Hint label={isPlaying ? 'Pause' : 'Play'} keys={PLAY_KEYS}>
+            <Button variant="light" size="icon" disabled={!hasTrack} onClick={player.toggle}>
+              <PlayPauseIcon className="fill-current" />
+            </Button>
+          </Hint>
+          <Hint label="Next" keys={NEXT_KEYS}>
+            <Button variant="ghost" size="icon" disabled={!hasTrack} onClick={player.next}>
+              <SkipForwardIcon className="fill-current" />
+            </Button>
+          </Hint>
+          <Hint
+            label={{ off: 'Enable repeat', all: 'Enable repeat one', one: 'Disable repeat' }[repeat]}
+            keys={REPEAT_KEYS}
           >
-            <ShuffleIcon />
-          </Button>
-        </Hint>
-        <Hint label="Previous" keys={PREVIOUS_KEYS}>
-          <Button variant="ghost" size="icon" disabled={!hasTrack} onClick={player.previous}>
-            <SkipBackIcon className="fill-current" />
-          </Button>
-        </Hint>
-        <Hint label={isPlaying ? 'Pause' : 'Play'} keys={PLAY_KEYS}>
-          <Button variant="light" size="icon" disabled={!hasTrack} onClick={player.toggle}>
-            <PlayPauseIcon className="fill-current" />
-          </Button>
-        </Hint>
-        <Hint label="Next" keys={NEXT_KEYS}>
-          <Button variant="ghost" size="icon" disabled={!hasTrack} onClick={player.next}>
-            <SkipForwardIcon className="fill-current" />
-          </Button>
-        </Hint>
-        <Hint
-          label={{ off: 'Enable repeat', all: 'Enable repeat one', one: 'Disable repeat' }[repeat]}
-          keys={REPEAT_KEYS}
-        >
-          <Button
-            variant="ghost"
-            size="icon"
-            className={cn('relative', repeat !== 'off' && toggledClass)}
-            onClick={() => player.setRepeat(nextRepeat[repeat])}
-          >
-            <RepeatModeIcon />
-          </Button>
-        </Hint>
+            <Button
+              variant="ghost"
+              size="icon"
+              className={cn(repeat !== 'off' && toggledClass)}
+              onClick={() => player.setRepeat(nextRepeat[repeat])}
+            >
+              <RepeatModeIcon />
+            </Button>
+          </Hint>
+        </div>
+        {showChapters && editChapters !== undefined && (
+          <PlaybackChaptersPopover key={queueKey} chapters={chapters} onEdit={editChapters} />
+        )}
       </div>
-      <PlaybackSeekBar />
+      <PlaybackSeekBar key={queueKey} track={track} chapters={chapters} onEdit={editChapters} />
+      {chapterTrack !== null && <TrackChaptersDialog track={chapterTrack} onClose={() => setChapterTrack(null)} />}
     </div>
   )
 }
 
-/** Value shown while the user drags a slider, falling back to the backend value otherwise, and whether a drag is going on. */
-function useDraft(value: number) {
-  const [draft, setDraft] = useState<number | null>(null)
-  return [draft ?? value, setDraft, draft !== null] as const
-}
+const currentChapterSelector = 'button[aria-current="true"]'
 
-/** Single-thumb slider reporting plain numbers; every slide that moved the value ends with `onSlideEnd`, even one that
- * came back to where it started, which Radix does not commit. */
-function ValueSlider({
-  value,
-  onSlide,
-  onSlideEnd,
-  ...props
-}: Omit<
-  ComponentProps<typeof Slider>,
-  'value' | 'onChange' | 'onValueChange' | 'onValueCommit' | 'onLostPointerCapture'
-> & {
-  value: number
-  onSlide: (value: number) => void
-  onSlideEnd: (value: number) => void
+function PlaybackChaptersPopover({
+  chapters,
+  onEdit,
+}: {
+  chapters: readonly TrackChapter[] | null | undefined
+  onEdit: () => void
 }) {
-  // set while the value moved and the slide has not ended yet
-  const moved = useRef(false)
-  const end = (last: number) => {
-    moved.current = false
-    onSlideEnd(last)
-  }
+  const editOnClose = useRef(false)
+
   return (
-    <Slider
-      value={[value]}
-      onValueChange={([next]) => {
-        if (next === undefined) return
-        moved.current = true
-        onSlide(next)
-      }}
-      onValueCommit={([next]) => next !== undefined && end(next)}
-      // the pointer is let go only after Radix commits, so a slide not ended by then is one it left uncommitted
-      onLostPointerCapture={() => moved.current && end(value)}
-      {...props}
-    />
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          aria-label="Chapters"
+          className="col-start-3 justify-self-end hover:bg-foreground/10 data-[state=open]:bg-foreground/10 data-[state=open]:text-foreground lg:mr-10"
+        >
+          <ListVideoIcon />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent
+        side="top"
+        alignOffset={-8}
+        aria-label="Chapters"
+        className="w-72 max-w-(--radix-popover-content-available-width)"
+        onOpenAutoFocus={(event) => {
+          if (!(event.currentTarget instanceof HTMLElement)) return
+          const current = event.currentTarget.querySelector<HTMLButtonElement>(currentChapterSelector)
+          if (current === null) return
+          event.preventDefault()
+          current.focus({ preventScroll: true })
+        }}
+        onCloseAutoFocus={() => {
+          if (!editOnClose.current) return
+          editOnClose.current = false
+          onEdit()
+        }}
+      >
+        {chapters != null && chapters.length > 0 && <PlaybackChapterList chapters={chapters} />}
+        <div className="flex items-center gap-2">
+          <PopoverClose asChild>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              className="flex-1"
+              onClick={() => {
+                editOnClose.current = true
+              }}
+            >
+              <PencilIcon /> Edit chapters
+            </Button>
+          </PopoverClose>
+          <PopoverClose asChild>
+            <Button type="button" {...dialogCloseButtonStyle} aria-label="Close chapters">
+              <XIcon />
+            </Button>
+          </PopoverClose>
+        </div>
+      </PopoverContent>
+    </Popover>
   )
 }
 
-const seekEase = [0.16, 1, 0.3, 1] as const
-const seekStyle: MotionStyle & { '--seek-ease': `cubic-bezier(${string})` } = {
-  '--seek-ease': `cubic-bezier(${seekEase.join(', ')})`,
-}
+function PlaybackChapterList({ chapters }: { chapters: readonly TrackChapter[] }) {
+  const currentChapter = usePlayer((state) => chapters.findLastIndex(({ startMs }) => startMs <= state.positionMs))
+  const viewportRef = useRef<HTMLDivElement>(null)
 
-/** Song position and duration with a seek range and thumb that animate together. */
-export function SeekBar({
-  'aria-label': label,
-  className,
-  durationMs,
-  positionMs,
-  onSeek,
-  disabled = durationMs === undefined,
-}: Pick<ComponentProps<typeof ValueSlider>, 'aria-label' | 'className' | 'disabled'> & {
-  durationMs: Track['durationMs'] | undefined
-  positionMs: PlayerState['positionMs']
-  onSeek: typeof player.seek
-}) {
-  const [shown, setDraft, hasDraft] = useDraft(positionMs)
-  const [pressed, setPressed] = useState(false)
-  const [dragging, setDragging] = useState(false)
-  const reducedMotion = useReducedMotion()
-  const duration = Math.max(durationMs ?? 0, 1)
-  const value = durationMs === undefined ? 0 : shown
-  const progress = Math.min(1, Math.max(0, value / duration))
-  const seekingByClick = pressed && hasDraft && !dragging
-  const animationDuration = seekingByClick ? 0.12 : 0.25
-  const clock = 'w-10 shrink-0 text-xs whitespace-nowrap text-muted-foreground tabular-nums'
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      const viewport = viewportRef.current
+      const current = viewport?.querySelector<HTMLButtonElement>(currentChapterSelector)
+      if (viewport == null || current == null) return
+      viewport.scrollTop = current.offsetTop + (current.offsetHeight - viewport.clientHeight) / 2
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [])
 
   return (
-    <motion.div
-      data-slot="seek-slider"
-      data-pressed={pressed || undefined}
-      data-dragging={dragging || undefined}
-      className={cn('flex w-full items-center gap-2', className)}
-      style={seekStyle}
-      initial={false}
-      animate={{ '--seek-progress': progress }}
-      transition={{
-        duration: dragging || reducedMotion ? 0 : animationDuration,
-        ease: seekingByClick ? seekEase : 'linear',
-      }}
-      onPointerMoveCapture={(event) => {
-        if (pressed && event.target instanceof Element && event.target.hasPointerCapture(event.pointerId)) {
-          setDragging(true)
-        }
-      }}
-      onLostPointerCapture={() => {
-        setPressed(false)
-        setDragging(false)
-      }}
+    <ScrollArea
+      className="mb-2"
+      viewportRef={viewportRef}
+      viewportClassName="max-h-[min(16rem,calc(var(--radix-popover-content-available-height)_-_3.5rem))]"
     >
-      <span className={cn(clock, 'flex justify-end')}>{durationMs === undefined ? '-:--' : formatClock(shown)}</span>
-      <ValueSlider
-        aria-label={label}
-        className="min-w-0 flex-1"
-        disabled={disabled}
-        max={duration}
-        step={1000}
-        value={value}
-        onPointerDown={(event) => {
-          if (!disabled && event.button === 0) setPressed(true)
-        }}
-        onSlide={setDraft}
-        onSlideEnd={(position) => {
-          setDraft(null)
-          onSeek(position)
-        }}
-      />
-      <span className={clock}>{durationMs === undefined ? '-:--' : formatClock(durationMs)}</span>
-    </motion.div>
+      <ol className="grid grid-cols-[auto_minmax(0,1fr)] gap-y-0.5">
+        {chapters.map(({ startMs, title }, index) => (
+          <li key={`${startMs}-${index}`} className="col-span-full grid grid-cols-subgrid">
+            <PopoverClose asChild>
+              <button
+                type="button"
+                aria-current={index === currentChapter ? true : undefined}
+                className={cn(
+                  'group col-span-full grid cursor-pointer grid-cols-subgrid items-start gap-x-3 rounded-md px-2 py-1.5 text-left text-sm hover:bg-foreground/10 focus-visible:outline-1 focus-visible:-outline-offset-1',
+                  index <= currentChapter ? 'text-foreground' : 'text-muted-foreground',
+                  index === currentChapter && 'bg-foreground/10',
+                )}
+                onClick={() => player.seek(startMs)}
+              >
+                <span className="tabular-nums">{formatClock(startMs)}</span>
+                <Marquee className="min-w-0">{title}</Marquee>
+              </button>
+            </PopoverClose>
+          </li>
+        ))}
+      </ol>
+    </ScrollArea>
   )
 }
 
-function PlaybackSeekBar() {
-  const durationMs = usePlayer((state) => currentItem(state)?.track.durationMs)
-  const queueKey = usePlayer((state) => currentItem(state)?.key)
+function PlaybackSeekBar({
+  track,
+  chapters,
+  onEdit,
+}: {
+  track: Track | undefined
+  chapters: readonly TrackChapter[] | null | undefined
+  onEdit: (() => void) | undefined
+}) {
   const positionMs = usePlayer((state) => state.positionMs)
 
-  return (
+  const seekBar = (
     <SeekBar
-      key={queueKey}
       aria-label="Seek"
-      durationMs={durationMs}
+      durationMs={track?.durationMs}
+      chapters={chapters}
       positionMs={positionMs}
-      onSeek={(position) => {
-        // show the new position at once instead of waiting for the next progress event
-        usePlayer.setState({ positionMs: position })
-        player.seek(position)
-      }}
+      onSeek={player.seek}
+      showPlaybackPosition
     />
+  )
+
+  if (onEdit === undefined) return seekBar
+
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger asChild>
+        <div
+          className="w-full"
+          onPointerDownCapture={(event) => {
+            if (event.button === 2) event.stopPropagation()
+          }}
+        >
+          {seekBar}
+        </div>
+      </ContextMenuTrigger>
+      <ContextMenuContent>
+        <EditChaptersMenuItem onSelect={onEdit} />
+      </ContextMenuContent>
+    </ContextMenu>
   )
 }
 
@@ -332,18 +378,19 @@ function volumeIcon(volume: number) {
   return Volume2Icon
 }
 
-export function VolumeControl() {
+export function VolumeControl({ showShortcut = true }: { showShortcut?: boolean } = {}) {
   const volume = usePlayer((state) => state.volume)
   // muted, the slider keeps the level dimmed, and unmuting goes back to it
   const muted = usePlayer((state) => state.muted)
-  const [shown, setDraft, sliding] = useDraft(volume)
+  const [shown, setDraft, sliding] = useSliderDraft(volume)
   const [hovered, setHovered] = useState(false)
   const Icon = volumeIcon(muted ? 0 : shown)
 
   return (
     <div className="flex items-center gap-1">
-      <Hint label={muted ? 'Unmute' : 'Mute'} keys={MUTE_KEYS}>
+      <Hint label={muted ? 'Unmute' : 'Mute'} {...(showShortcut && { keys: MUTE_KEYS })}>
         <Button
+          type="button"
           variant="ghost"
           size="icon"
           aria-label={muted ? 'Unmute' : 'Mute'}
@@ -352,7 +399,7 @@ export function VolumeControl() {
           <Icon />
         </Button>
       </Hint>
-      <ValueSlider
+      <PlayerSlider
         aria-label="Volume"
         thumbHint={sliding || hovered ? `${shown}%` : null}
         onPointerEnter={() => setHovered(true)}
@@ -360,11 +407,9 @@ export function VolumeControl() {
         className={cn('w-24', muted && '[&_[data-slot=slider-range]]:opacity-40')}
         max={VOLUME_MAX}
         value={shown}
-        onSlide={(level) => {
-          setDraft(level)
-          player.setVolume(level)
-        }}
-        onSlideEnd={() => setDraft(null)}
+        onDraftChange={setDraft}
+        onApply={player.setVolume}
+        applyWhileDragging
       />
     </div>
   )

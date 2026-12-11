@@ -25,13 +25,13 @@ import {
   useRef,
   useState,
 } from 'react'
-import tumbleweed from '@/assets/tumbleweed.svg'
 import type { LyricsView as FoundLyrics, LyricLine, LyricsOrigin, Track, TrackId } from '@/bindings'
 import { Cover } from '@/components/cover'
 import { CoverGradient } from '@/components/cover-gradient'
 import { Hint } from '@/components/hint'
 import { Marquee } from '@/components/marquee'
 import { Transport, VolumeControl } from '@/components/player-bar'
+import { TumbleweedMessage } from '@/components/tumbleweed-message'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -390,16 +390,7 @@ function TrackLyrics({ track, size }: { track: Track; size: Size }) {
     case 'missing':
       return (
         <LyricsArea size={size}>
-          <figure className="relative">
-            <img
-              src={tumbleweed}
-              alt=""
-              className={cn('mx-auto h-auto max-w-full opacity-50 invert', size === 'panel' ? 'w-28' : 'w-48')}
-            />
-            <figcaption className="absolute inset-x-0 top-full mt-2 text-center text-sm text-foreground/70">
-              No lyrics found
-            </figcaption>
-          </figure>
+          <TumbleweedMessage wide={size !== 'panel'}>No lyrics found</TumbleweedMessage>
         </LyricsArea>
       )
     case 'instrumental':

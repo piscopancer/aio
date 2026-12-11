@@ -1,8 +1,12 @@
 //! Adapters to SQLite, the file system, the sound device and the download tools that implement the application ports.
 
 pub mod audio;
+mod audio_file_info;
+pub(crate) mod chapters;
 pub mod covers;
 mod fader;
+#[cfg(windows)]
+pub mod file_drag;
 pub mod files;
 pub mod lrclib;
 pub mod media;

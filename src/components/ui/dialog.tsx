@@ -6,6 +6,7 @@ import { cn } from '@/lib/utils'
 
 export const dialogSurfaceClass = 'overflow-hidden rounded-xl border bg-card'
 export const dialogTitleClass = 'text-2xl leading-tight font-bold'
+export const dialogCloseButtonStyle = { variant: 'ghost', size: 'icon', className: 'hover:bg-accent' } as const
 
 function Dialog(props: ComponentProps<typeof DialogPrimitive.Root>) {
   return <DialogPrimitive.Root data-slot="dialog" {...props} />
@@ -54,7 +55,7 @@ function DialogHeader({
     >
       <div className="flex min-w-0 flex-1 flex-col gap-1">{children}</div>
       <div className="-mr-2 flex h-lh items-center text-2xl leading-tight">
-        <Button asChild variant="ghost" size="icon" className="hover:bg-accent">
+        <Button asChild {...dialogCloseButtonStyle}>
           <Close>
             <XIcon />
             <span className="sr-only">Close</span>

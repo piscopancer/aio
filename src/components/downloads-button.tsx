@@ -15,6 +15,7 @@ import { PlayButton } from '@/components/play-button'
 import { type TransferBytes, toolNames, transferPercent } from '@/components/tool-install'
 import { TrackMenu } from '@/components/track-menu'
 import { type TrackRowStatus, trackArtistText, trackTitleColor } from '@/components/track-text'
+import { TumbleweedMessage } from '@/components/tumbleweed-message'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -317,7 +318,11 @@ export function DownloadsButton({
           </div>
         </div>
         {downloads.length === 0 ? (
-          <p className="px-2 pb-2 text-sm text-muted-foreground">No song downloads yet.</p>
+          <div className="px-2 pb-2">
+            <TumbleweedMessage captionInFlow imageClassName="w-24" captionClassName="mt-0">
+              <span className="text-muted-foreground">No downloads yet</span>
+            </TumbleweedMessage>
+          </div>
         ) : (
           <ScrollArea viewportRef={setScrollElement} viewportClassName="max-h-96">
             <ul ref={listRef} role="list" className="relative" style={{ height: totalSize }}>

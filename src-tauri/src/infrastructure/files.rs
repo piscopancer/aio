@@ -15,7 +15,7 @@ use walkdir::WalkDir;
 use super::covers::CoverStore;
 use super::{audio_file_info, tools::ToolKit};
 use crate::application::error::{AppError, AppResult, Missing};
-use crate::application::ports::{AlbumShare, AudioFile, AudioFiles, CoverChange, ScannedTrack, SongFiles};
+use crate::application::ports::{AlbumShare, AudioFile, AudioFiles, AudioListing, CoverChange, ScannedTrack, SongFiles};
 use crate::application::views::{TrackFileInfo, TrackTags};
 use crate::domain::artists::{ArtistRename, Artists, distinct};
 use crate::domain::chapters::{Chapters, TrackChapter};
@@ -107,17 +107,19 @@ impl AudioFiles for LocalAudioFiles {
     i64::try_from(since_epoch.as_secs()).ok()
   }
 
-  fn list(&self, folder: &FolderPath) -> Vec<AudioFile> {
-    WalkDir::new(folder.as_path())
+  fn list(&self, folder: &FolderPath) -> AudioListing {
+    let mut complete = true;
+    let files = WalkDir::new(folder.as_path())
       .follow_links(true)
       .into_iter()
-      .filter_map(Result::ok)
+      .filter_map(|entry| entry.inspect_err(|_| complete = false).ok())
       .filter(|entry| entry.file_type().is_file() && is_audio(entry.path()))
       .map(|entry| AudioFile {
         path: entry.path().to_string_lossy().into_owned(),
         modified: modified(entry.metadata().ok()),
       })
-      .collect()
+      .collect();
+    AudioListing { files, complete }
   }
 
   fn file(&self, path: &Path) -> Option<AudioFile> {

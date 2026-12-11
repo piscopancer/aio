@@ -8,6 +8,7 @@ import { Cover } from '@/components/cover'
 import { CoverGradient } from '@/components/cover-gradient'
 import { Halftone } from '@/components/halftone'
 import { Hint } from '@/components/hint'
+import { OverlayBadge } from '@/components/overlay-badge'
 import { pageHeaderCoverSize } from '@/components/page-header'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -48,13 +49,13 @@ export function TrackInfoDialog({ track, onClose }: { track: Track; onClose: () 
             <div className="relative aspect-square overflow-hidden rounded-md shadow-xl" style={{ width: pageHeaderCoverSize }}>
               <Cover src={track.cover} kind="track" className="size-full" />
               {embeddedCover != null && (
-                <div className="absolute inset-x-0 bottom-0 bg-black/80 px-1 py-1 text-[10px] leading-tight text-white tabular-nums">
+                <OverlayBadge className="pointer-events-auto inset-x-0 bottom-0 h-auto flex-col gap-0 py-1">
                   {embeddedCover.dimensions !== null && (
                     <Hint label="The width and height of the embedded artwork in pixels.">
-                      <div>{embeddedCover.dimensions.join(' × ')}</div>
+                      <span>{embeddedCover.dimensions.join(' × ')}</span>
                     </Hint>
                   )}
-                  <div className="flex flex-wrap justify-center gap-x-1">
+                  <span className="flex flex-wrap justify-center gap-x-1">
                     {embeddedCover.format && (
                       <Hint label="The image format of the embedded artwork.">
                         <span>{embeddedCover.format}</span>
@@ -63,8 +64,8 @@ export function TrackInfoDialog({ track, onClose }: { track: Track; onClose: () 
                     <Hint label="The amount of file space used by the embedded artwork.">
                       <span>{formatBytes(Number(embeddedCover.sizeBytes))}</span>
                     </Hint>
-                  </div>
-                </div>
+                  </span>
+                </OverlayBadge>
               )}
             </div>
             <div className="w-full break-words">

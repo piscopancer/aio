@@ -12,7 +12,7 @@ use std::sync::Arc;
 use clap::Parser;
 use tauri::Manager;
 use tauri_plugin_decorum::WebviewWindowExt;
-use tauri_specta::{Builder, collect_commands, collect_events};
+use tauri_specta::{Builder, Event, collect_commands, collect_events};
 
 use crate::application::covers::CoverService;
 use crate::application::downloads::DownloadService;
@@ -33,6 +33,7 @@ use crate::domain::tags::SongTags;
 use crate::infrastructure::audio;
 use crate::infrastructure::covers::CoverStore;
 use crate::infrastructure::files::LocalAudioFiles;
+use crate::infrastructure::folder_monitor::FolderMonitor;
 use crate::infrastructure::lrclib::Lrclib;
 use crate::infrastructure::media::YtDlpMedia;
 use crate::infrastructure::sqlite::SqliteStore;
@@ -243,6 +244,12 @@ pub fn run() {
       if let Some(state) = window.try_state::<AppState>() {
         window::on_event(window, event, state.window_settings.as_ref());
       }
+      if window.label() == window::MAIN
+        && matches!(event, tauri::WindowEvent::Focused(true))
+        && let Some(monitor) = window.try_state::<FolderMonitor>()
+      {
+        monitor.focused();
+      }
       #[cfg(windows)]
       if let tauri::WindowEvent::ThemeChanged(theme) = event {
         interface::tray::retheme(window.app_handle(), *theme);
@@ -359,11 +366,11 @@ pub fn run() {
         if let Err(error) = library.keep_system_folder() {
           eprintln!("keeping the system music folder failed: {error}");
         }
-        // picks up files changed while the app was closed, and re-reads those a migration marked as changed
-        let startup = library.clone();
-        std::thread::spawn(move || {
-          if let Err(error) = startup.scan() {
-            eprintln!("startup scan failed: {error}");
+        app.manage(FolderMonitor::start(library.clone()));
+        let handle = app.handle().clone();
+        events::LibraryChanged::listen(app.handle(), move |_| {
+          if let Some(monitor) = handle.try_state::<FolderMonitor>() {
+            monitor.folders_changed();
           }
         });
       }

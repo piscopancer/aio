@@ -16,7 +16,6 @@ import {
   CircleCheckIcon,
   FolderIcon,
   FolderPlusIcon,
-  Music2Icon,
   SearchIcon,
   SkipBackIcon,
   SkipForwardIcon,
@@ -35,13 +34,15 @@ import type {
   SongSearchPage,
 } from '@/bindings'
 import { ChipLabel } from '@/components/chip-label'
-import { Cover, CoverBadge, PlaylistArtwork, SourceCover, coverIcons } from '@/components/cover'
+import { Count } from '@/components/count'
+import { Cover, PlaylistArtwork, SourceCover, coverIcons } from '@/components/cover'
 import { DownloadButton } from '@/components/download-progress-button'
 import { isActive } from '@/components/downloads-button'
 import { FoundSongColumns, FoundSongCover, FoundSongRow, PreviewIcon } from '@/components/found-song-row'
 import { LibrarySongPreview, likelyLibraryRowClass } from '@/components/library-song-preview'
 import { Marquee } from '@/components/marquee'
 import { MediaGrid } from '@/components/media-card'
+import { OverlayBadge } from '@/components/overlay-badge'
 import { MetaStat, MetaStats, PageHeader } from '@/components/page-header'
 import { PasteDownloadLinkButton, useClipboardDownloadLink } from '@/components/paste-download-link-button'
 import {
@@ -763,10 +764,9 @@ function PlaylistSearchCard({
           <SourceCover source={{ kind: 'web', url: playlist.coverUrl }} className="w-full shadow-lg shadow-black/40" />
         )}
         {trackCount !== null && (
-          <CoverBadge aria-hidden="true" className="right-1 bottom-1 h-6 gap-1 px-2 text-sm font-medium">
-            <Music2Icon className="size-3.5 shrink-0" />
-            <span className="leading-3.5">{trackCount.toLocaleString()}</span>
-          </CoverBadge>
+          <OverlayBadge placement="bottom-right" aria-hidden="true">
+            <Count kind="songs" value={trackCount} />
+          </OverlayBadge>
         )}
       </div>
       <Marquee className="font-semibold">{playlist.title}</Marquee>

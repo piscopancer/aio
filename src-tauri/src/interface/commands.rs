@@ -6,7 +6,7 @@ use tauri::{AppHandle, Manager, State};
 use super::cli::Scenario;
 use crate::application::covers::CoverService;
 use crate::application::downloads::{DownloadRequest, DownloadService};
-use crate::application::error::{AppError, AppResult, Missing};
+use crate::application::error::{AppError, AppResult};
 use crate::application::home;
 use crate::application::library::LibraryService;
 use crate::application::lyrics::LyricsService;

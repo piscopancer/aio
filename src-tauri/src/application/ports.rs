@@ -81,6 +81,12 @@ pub struct AudioFile {
   pub modified: i64,
 }
 
+/// A directory walk can return files even when some of its entries could not be read.
+pub struct AudioListing {
+  pub files: Vec<AudioFile>,
+  pub complete: bool,
+}
+
 /// The stored index of tracks that scans keep in sync with the disk.
 pub trait TrackIndex: Send + Sync {
   fn set_artist_cover(&self, artist: ArtistId, cover: Option<&str>) -> AppResult<()>;
@@ -180,7 +186,7 @@ pub trait SongFiles: Send + Sync {
 
 pub trait AudioFiles: Send + Sync {
   fn creation_time(&self, path: &Path) -> Option<i64>;
-  fn list(&self, folder: &FolderPath) -> Vec<AudioFile>;
+  fn list(&self, folder: &FolderPath) -> AudioListing;
   fn read(&self, file: &AudioFile) -> Option<ScannedTrack>;
   /// The audio file at `path`, if it exists.
   fn file(&self, path: &Path) -> Option<AudioFile>;

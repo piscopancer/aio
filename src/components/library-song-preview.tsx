@@ -5,6 +5,7 @@ import type { Track } from '@/bindings'
 import { Cover } from '@/components/cover'
 import { Hint } from '@/components/hint'
 import { Marquee } from '@/components/marquee'
+import { OverlayBadge } from '@/components/overlay-badge'
 import { trackRowCoverClass, trackRowStyle } from '@/components/track-row-layout'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
@@ -18,13 +19,14 @@ export function LibrarySongBadge({ children, ...props }: Omit<ComponentProps<'sp
   return (
     <span {...props} className="relative z-10 inline-flex shrink-0">
       {children}
-      <span
+      <OverlayBadge
+        layout="icon"
         role="img"
         aria-label={likelyLabel}
-        className="pointer-events-none absolute -top-1 -right-1 z-20 grid size-4 place-items-center rounded-full bg-white text-black"
+        className="-top-1 -right-1 z-20 size-4"
       >
         <CheckIcon aria-hidden="true" className="size-2.5" strokeWidth={3} />
-      </span>
+      </OverlayBadge>
     </span>
   )
 }

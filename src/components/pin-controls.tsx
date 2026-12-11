@@ -1,7 +1,7 @@
 import { PinIcon, PinOffIcon } from 'lucide-react'
 import type { PinTarget } from '@/bindings'
-import { CoverBadge } from '@/components/cover'
 import { Hint } from '@/components/hint'
+import { OverlayBadge } from '@/components/overlay-badge'
 import { Button } from '@/components/ui/button'
 import { ContextMenuItem } from '@/components/ui/context-menu'
 import { usePinToggle } from '@/lib/pins'
@@ -17,7 +17,7 @@ export function PinMarker({ className }: { className?: string }) {
 /** Badge sizes: on a grid card cover, and on the small cover of a sidebar row. */
 const PIN_BADGE_SIZES = {
   card: {
-    badge: 'top-[var(--cover-control-inset,calc(var(--spacing)*1.5))] right-[var(--cover-control-inset,calc(var(--spacing)*1.5))] size-6',
+    badge: 'top-[var(--cover-control-inset,calc(var(--spacing)*1.5))] right-[var(--cover-control-inset,calc(var(--spacing)*1.5))]',
     icon: 'size-3.5',
   },
   row: { badge: '-top-1 -right-1 size-4.5', icon: 'size-2.5' },
@@ -27,9 +27,9 @@ const PIN_BADGE_SIZES = {
 export function PinBadge({ size }: { size: keyof typeof PIN_BADGE_SIZES }) {
   const classes = PIN_BADGE_SIZES[size]
   return (
-    <CoverBadge className={cn('pointer-events-none', classes.badge)}>
+    <OverlayBadge layout="icon" className={classes.badge}>
       <PinMarker className={classes.icon} />
-    </CoverBadge>
+    </OverlayBadge>
   )
 }
 

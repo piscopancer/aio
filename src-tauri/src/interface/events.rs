@@ -1,4 +1,4 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::AppHandle;
 use tauri_specta::Event;
@@ -23,7 +23,7 @@ pub struct PlaybackProgress {
 pub struct PlaybackFailed(pub AppError);
 
 /// Tracks, albums or artists changed, so every library view is stale.
-#[derive(Debug, Clone, Serialize, Type, Event)]
+#[derive(Debug, Clone, Deserialize, Serialize, Type, Event)]
 pub struct LibraryChanged;
 
 /// The play history gained a play or more time heard, so the home page is stale.

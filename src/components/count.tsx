@@ -26,9 +26,12 @@ export function Counts({ className, children }: { className?: string; children: 
   return <span className={cn('flex items-center gap-3 text-sm text-muted-foreground', className)}>{children}</span>
 }
 
-export function ArtistCounts({ artist }: { artist: Pick<Artist, 'albumCount' | 'trackCount'> }) {
+export function ArtistCounts({
+  artist,
+  className,
+}: { artist: Pick<Artist, 'albumCount' | 'trackCount'>; className?: string }) {
   return (
-    <Counts>
+    <Counts className={className}>
       {artist.albumCount > 0 && <Count kind="albums" value={artist.albumCount} />}
       <Count kind="songs" value={artist.trackCount} />
     </Counts>

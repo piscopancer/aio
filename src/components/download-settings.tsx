@@ -1,7 +1,7 @@
 import { useIsMutating, useMutation, useQuery } from '@tanstack/react-query'
 import { open } from '@tauri-apps/plugin-dialog'
 import { formatDistanceToNow, fromUnixTime } from 'date-fns'
-import { CircleFadingArrowUpIcon, FolderIcon, LoaderCircleIcon } from 'lucide-react'
+import { CircleFadingArrowUpIcon, FolderIcon } from 'lucide-react'
 import type { ToolVersions, ToolsView } from '@/bindings'
 import { DownloadButton, DownloadProgressButton } from '@/components/download-progress-button'
 import { Hint } from '@/components/hint'
@@ -33,17 +33,30 @@ export function DownloadSettings() {
   const versions = toolsView?.versions
   const complete = versions?.ytDlp != null && versions.ffmpeg != null && versions.deno != null
   const checkedAt = toolsView?.checkedAt == null ? null : fromUnixTime(toolsView.checkedAt)
+  const installMissingToolsLabel = 'Install missing tools'
   const updateToolsButton = (
-    <Button variant="secondary" size="sm" disabled={busy} onClick={() => update.mutate()}>
+    <DownloadButton
+      variant="secondary"
+      className="w-auto bg-foreground/10 px-4 hover:bg-foreground/15"
+      disabled={busy}
+      onClick={() => update.mutate()}
+    >
       <CircleFadingArrowUpIcon className={showButtonProgress ? 'animate-spin' : undefined} />
-      {showButtonProgress
-        ? installing !== null
-          ? 'Installing'
-          : 'Updating'
-        : complete
-          ? 'Update tools'
-          : 'Install missing tools'}
-    </Button>
+      <span className="grid">
+        <span aria-hidden="true" className="invisible col-start-1 row-start-1">
+          {installMissingToolsLabel}
+        </span>
+        <span className="col-start-1 row-start-1">
+          {showButtonProgress
+            ? installing !== null
+              ? 'Installing'
+              : 'Updating'
+            : complete
+              ? 'Update tools'
+              : installMissingToolsLabel}
+        </span>
+      </span>
+    </DownloadButton>
   )
 
   return (
@@ -115,6 +128,7 @@ function ToolCard({ tool, view }: { tool: (typeof tools)[number]; view: ToolsVie
       : (update?.install ?? view?.transcriptionInstalls.find((install) => install.tool === key) ?? null)
   const isQwen = key === 'qwen' || key === 'qwenAligner'
   const updating = update !== undefined
+  const percent = install?.phase === 'downloading' ? transferPercent(install) : undefined
   const version = view?.versions[tool.key] ?? null
   return (
     <li className="flex flex-col gap-3 rounded-lg bg-card px-4 py-3 text-sm">
@@ -125,16 +139,15 @@ function ToolCard({ tool, view }: { tool: (typeof tools)[number]; view: ToolsVie
         </div>
         {isQwen ? (
           <QwenDownloadControl tool={key} view={view} />
+        ) : install !== null || updating ? (
+          <DownloadProgressButton
+            title={toolNames[key]}
+            label={install === null ? 'Checking for updates' : installAmount(install)}
+            percent={percent === undefined ? undefined : Math.floor(percent)}
+          />
         ) : (
           <span className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground tabular-nums">
-            {(install !== null || updating) && <LoaderCircleIcon className="size-3.5 shrink-0 animate-spin" />}
-            <span className="truncate select-text">
-              {install !== null
-                ? installAmount(install)
-                : updating
-                  ? 'Checking for updates'
-                  : (version ?? 'Not installed')}
-            </span>
+            <span className="truncate select-text">{version ?? 'Not installed'}</span>
           </span>
         )}
       </div>

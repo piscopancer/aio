@@ -1,13 +1,13 @@
 import { Link } from '@tanstack/react-router'
 import { CalendarDaysIcon } from 'lucide-react'
-import { type ComponentProps, memo, type ReactNode } from 'react'
+import { type ComponentProps, memo } from 'react'
 import type { Album, Artist, PlaybackContext, Playlist, Track } from '@/bindings'
 import { AlbumMenu } from '@/components/album-menu'
 import { ArtistLinkList, ArtistMenu } from '@/components/artist-menu'
-import { ArtistCounts, Count, Counts } from '@/components/count'
-import { AlbumCover, Cover, CoverBadge, PlaylistArtwork, coverIcons } from '@/components/cover'
-import { Hint } from '@/components/hint'
+import { ArtistCounts, Count } from '@/components/count'
+import { AlbumCover, Cover, PlaylistArtwork } from '@/components/cover'
 import { MediaCard, cardLinkClass } from '@/components/media-card'
+import { OverlayBadge } from '@/components/overlay-badge'
 import { PlaylistMenu } from '@/components/playlist-menu'
 import { TrackMenu } from '@/components/track-menu'
 import { collectionDragProps, trackDragProps } from '@/lib/dnd'
@@ -19,42 +19,17 @@ type CardProps = Omit<
   ComponentProps<typeof MediaCard>,
   'cover' | 'coverDetails' | 'title' | 'subtitle' | 'interactiveSubtitle' | 'context' | 'link' | 'pinned'
 > & {
-  showType?: boolean
+  describeType?: boolean
 }
 
 const cardTypeLabels = { album: 'Album', artist: 'Artist', playlist: 'Playlist', track: 'Song' } as const
-const coverDetailPositions = {
-  top: 'top-(--cover-control-inset)',
-  bottom: 'bottom-(--cover-control-inset)',
-} as const
-
-/** A statistic in one of the left corners of the card cover. */
-export function CardCoverDetail({ position, children }: { position: keyof typeof coverDetailPositions; children: ReactNode }) {
-  return (
-    <CoverBadge className={`pointer-events-none left-(--cover-control-inset) z-10 h-6 gap-1 px-2 text-xs tabular-nums ${coverDetailPositions[position]}`}>
-      {children}
-    </CoverBadge>
-  )
-}
-
-/** Sits inside the overlay so the badge can show a tooltip and still act as part of the card link. */
-function CardTypeBadge({ kind }: { kind: keyof typeof cardTypeLabels }) {
-  const Icon = coverIcons[kind]
-  return (
-    <Hint label={cardTypeLabels[kind]}>
-      <CoverBadge className="top-4.5 left-4.5 size-6">
-        <Icon aria-hidden="true" className="size-3.5" />
-      </CoverBadge>
-    </Hint>
-  )
-}
 
 /** Card of an album in a grid; memoized, as grids hold every album and a pin or an edit of one album would otherwise render all of them. */
 export const AlbumCard = memo(function AlbumCard({
   album,
   showArtist = true,
   showReleaseDetails = false,
-  showType,
+  describeType,
   ...props
 }: { album: Album; showArtist?: boolean; showReleaseDetails?: boolean } & CardProps) {
   const context = { kind: 'album', id: album.id } as const satisfies PlaybackContext
@@ -85,14 +60,14 @@ export const AlbumCard = memo(function AlbumCard({
         coverDetails={
           showReleaseDetails ? (
             <>
-              <CardCoverDetail position="top">
+              <OverlayBadge placement="top-left" className="z-10">
                 <Count kind="songs" value={album.trackCount} />
-              </CardCoverDetail>
+              </OverlayBadge>
               {album.year !== null && (
-                <CardCoverDetail position="bottom">
+                <OverlayBadge placement="bottom-left" className="z-10">
                   <CalendarDaysIcon className="size-3.5 shrink-0" aria-hidden />
                   {album.year}
-                </CardCoverDetail>
+                </OverlayBadge>
               )}
             </>
           ) : null
@@ -103,11 +78,9 @@ export const AlbumCard = memo(function AlbumCard({
             to="/albums/$albumId"
             params={{ albumId: album.id }}
             aria-label={album.title}
-            aria-description={showType ? cardTypeLabels.album : undefined}
+            aria-description={describeType ? cardTypeLabels.album : undefined}
             className={cardLinkClass}
-          >
-            {showType && <CardTypeBadge kind="album" />}
-          </Link>
+          />
         }
       />
     </AlbumMenu>
@@ -117,7 +90,7 @@ export const AlbumCard = memo(function AlbumCard({
 /** Card of a playlist in a grid, with the same menu as its entry in the sidebar; memoized for the same reason as `AlbumCard`. */
 export const PlaylistCard = memo(function PlaylistCard({
   playlist,
-  showType,
+  describeType,
   ...props
 }: { playlist: Playlist } & CardProps) {
   const context = { kind: 'playlist', id: playlist.id } as const satisfies PlaybackContext
@@ -129,10 +102,11 @@ export const PlaylistCard = memo(function PlaylistCard({
         pinned={playlist.pin !== null}
         cover={<PlaylistArtwork playlist={playlist} pinned={playlist.pin !== null} />}
         title={playlist.name}
-        subtitle={
-          <Counts>
+        subtitle={null}
+        coverDetails={
+          <OverlayBadge placement="top-left" className="z-10">
             <Count kind="songs" value={playlist.trackCount} />
-          </Counts>
+          </OverlayBadge>
         }
         context={context}
         link={
@@ -140,11 +114,9 @@ export const PlaylistCard = memo(function PlaylistCard({
             to="/playlists/$playlistId"
             params={{ playlistId: playlist.id }}
             aria-label={playlist.name}
-            aria-description={showType ? cardTypeLabels.playlist : undefined}
+            aria-description={describeType ? cardTypeLabels.playlist : undefined}
             className={cardLinkClass}
-          >
-            {showType && <CardTypeBadge kind="playlist" />}
-          </Link>
+          />
         }
       />
     </PlaylistMenu>
@@ -154,7 +126,7 @@ export const PlaylistCard = memo(function PlaylistCard({
 /** Card of an artist in a grid; memoized for the same reason as `AlbumCard`. */
 export const ArtistCard = memo(function ArtistCard({
   artist,
-  showType,
+  describeType,
   showCountsOnCover = false,
   ...props
 }: { artist: Artist; showCountsOnCover?: boolean } & CardProps) {
@@ -170,16 +142,9 @@ export const ArtistCard = memo(function ArtistCard({
         subtitle={showCountsOnCover ? null : <ArtistCounts artist={artist} />}
         coverDetails={
           showCountsOnCover ? (
-            <>
-              <CardCoverDetail position="top">
-                <Count kind="songs" value={artist.trackCount} />
-              </CardCoverDetail>
-              {artist.albumCount > 0 && (
-                <CardCoverDetail position="bottom">
-                  <Count kind="albums" value={artist.albumCount} />
-                </CardCoverDetail>
-              )}
-            </>
+            <OverlayBadge placement="top-left" className="z-10">
+              <ArtistCounts artist={artist} className="text-[length:inherit] text-inherit" />
+            </OverlayBadge>
           ) : null
         }
         context={context}
@@ -188,11 +153,9 @@ export const ArtistCard = memo(function ArtistCard({
             to="/artists/$artistId"
             params={{ artistId: artist.id }}
             aria-label={artist.name}
-            aria-description={showType ? cardTypeLabels.artist : undefined}
+            aria-description={describeType ? cardTypeLabels.artist : undefined}
             className={cardLinkClass}
-          >
-            {showType && <CardTypeBadge kind="artist" />}
-          </Link>
+          />
         }
       />
     </ArtistMenu>
@@ -204,7 +167,7 @@ export const TrackCard = memo(function TrackCard({
   track,
   context,
   location,
-  showType,
+  describeType,
   ...props
 }: { track: Track; context: PlaybackContext; location: PlaybackContext } & CardProps) {
   const locate = useLocateTrack()
@@ -223,12 +186,10 @@ export const TrackCard = memo(function TrackCard({
           <button
             type="button"
             aria-label={track.title}
-            aria-description={showType ? cardTypeLabels.track : undefined}
+            aria-description={describeType ? cardTypeLabels.track : undefined}
             className={cardLinkClass}
             onClick={() => locate(location, track.id)}
-          >
-            {showType && <CardTypeBadge kind="track" />}
-          </button>
+          />
         }
       />
     </TrackMenu>

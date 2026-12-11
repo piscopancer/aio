@@ -8,6 +8,7 @@ mod fader;
 #[cfg(windows)]
 pub mod file_drag;
 pub mod files;
+pub mod folder_monitor;
 pub mod lrclib;
 pub mod media;
 pub mod oklch;

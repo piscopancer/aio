@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -201,17 +201,48 @@ impl LibraryService {
   }
 
   fn scan_once(&self) -> AppResult<()> {
-    let library = self.folders.load_folders()?;
-    let found: Vec<_> = library
-      .folders()
-      .iter()
-      .map(|folder| (folder, self.files.list(folder)))
-      .collect();
-    let total = count(found.iter().map(|(_, files)| files.len()).sum());
-    let mut done = 0u32;
-    self.notifier.scan_progress(done, total);
+    let library = self.registered_folders()?;
+    let mut changed = false;
+    self.scan_folders(library.folders().iter(), true, &mut changed)
+  }
 
-    for (folder, files) in found {
+  pub fn registered_folders(&self) -> AppResult<LibraryFolders> {
+    self.folders.load_folders()
+  }
+
+  /// Refreshes the selected library roots without showing scan progress for background work.
+  pub fn refresh_folders(&self, paths: &HashSet<PathBuf>) -> AppResult<()> {
+    let mut changed = false;
+    let result = self.while_not_scanning(|| {
+      let library = self.registered_folders()?;
+      let folders = library.folders().iter().filter(|folder| paths.contains(folder.as_path()));
+      let mut result = Ok(());
+      for folder in folders {
+        let scan = self.scan_folders(std::iter::once(folder), false, &mut changed);
+        result = result.and(scan);
+      }
+      result
+    });
+    if changed {
+      self.notifier.library_changed();
+    }
+    result
+  }
+
+  fn scan_folders<'a>(
+    &self,
+    folders: impl Iterator<Item = &'a FolderPath>,
+    report_progress: bool,
+    changed: &mut bool,
+  ) -> AppResult<()> {
+    let found: Vec<_> = folders.map(|folder| (folder, self.files.list(folder))).collect();
+    let total = count(found.iter().map(|(_, listing)| listing.files.len()).sum());
+    let mut done = 0u32;
+    if report_progress {
+      self.notifier.scan_progress(done, total);
+    }
+
+    for (folder, listing) in found {
       let mut indexed: HashMap<String, i64> = self
         .index
         .indexed_files(folder)?
@@ -219,7 +250,7 @@ impl LibraryService {
         .map(|file| (file.path, file.modified))
         .collect();
       let mut batch = Vec::with_capacity(BATCH);
-      for file in files {
+      for file in listing.files {
         let unchanged = indexed.remove(&file.path) == Some(file.modified);
         if !unchanged && let Some(track) = self.files.read(&file) {
           batch.push(track);
@@ -227,15 +258,24 @@ impl LibraryService {
         done += 1;
         if done.is_multiple_of(BATCH as u32) {
           self.index.index_tracks(folder, &batch)?;
+          *changed |= !batch.is_empty();
           batch.clear();
-          self.notifier.scan_progress(done, total);
+          if report_progress {
+            self.notifier.scan_progress(done, total);
+          }
         }
       }
       self.index.index_tracks(folder, &batch)?;
-      let vanished: Vec<String> = indexed.into_keys().collect();
-      self.index.drop_files(&vanished)?;
+      *changed |= !batch.is_empty();
+      if (report_progress || listing.complete) && !indexed.is_empty() {
+        let vanished: Vec<String> = indexed.into_keys().collect();
+        self.index.drop_files(&vanished)?;
+        *changed = true;
+      }
     }
-    self.notifier.scan_progress(total, total);
+    if report_progress {
+      self.notifier.scan_progress(total, total);
+    }
     Ok(())
   }
 }

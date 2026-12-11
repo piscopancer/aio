@@ -6,9 +6,10 @@ import type { Folder, HomeEntry, PlaybackContext } from '@/bindings'
 import { Count } from '@/components/count'
 import { EmptyLibrary } from '@/components/empty-state'
 import { GenreArtwork } from '@/components/genre-artwork'
-import { AlbumCard, ArtistCard, CardCoverDetail, PlaylistCard, TrackCard } from '@/components/library-cards'
+import { AlbumCard, ArtistCard, PlaylistCard, TrackCard } from '@/components/library-cards'
 import { LibrarySearchField } from '@/components/library-search-field'
 import { CardRow, MediaCard, cardLinkClass } from '@/components/media-card'
+import { OverlayBadge } from '@/components/overlay-badge'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { collectionDragProps } from '@/lib/dnd'
@@ -126,9 +127,9 @@ function HomeGenres() {
               cover={<GenreArtwork covers={covers} />}
               subtitle={null}
               coverDetails={
-                <CardCoverDetail position="top">
+                <OverlayBadge placement="top-left" className="z-10">
                   <Count kind="songs" value={trackCount} />
-                </CardCoverDetail>
+                </OverlayBadge>
               }
               link={
                 <Link to="/genres/$genreName" params={{ genreName: name }} aria-label={name} className={cardLinkClass} />
@@ -169,14 +170,19 @@ function HomeCard({ entry, context, folders }: { entry: HomeEntry; context: Play
   switch (entry.kind) {
     case 'track':
       return (
-        <TrackCard track={entry.track} context={context} location={trackLocationContext(entry.track, folders)} showType />
+        <TrackCard
+          track={entry.track}
+          context={context}
+          location={trackLocationContext(entry.track, folders)}
+          describeType
+        />
       )
     case 'album':
-      return <AlbumCard album={entry.album} showType />
+      return <AlbumCard album={entry.album} showReleaseDetails describeType />
     case 'artist':
-      return <ArtistCard artist={entry.artist} showType />
+      return <ArtistCard artist={entry.artist} showCountsOnCover describeType />
     case 'playlist':
-      return <PlaylistCard playlist={entry.playlist} showType />
+      return <PlaylistCard playlist={entry.playlist} describeType />
     default:
       return entry satisfies never
   }

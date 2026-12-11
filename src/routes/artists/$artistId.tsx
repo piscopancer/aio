@@ -141,7 +141,7 @@ function AlbumSection({ title, albums, showArtist }: { title: string; albums: re
       <h2 className="px-6 pb-2 text-2xl font-bold">{title}</h2>
       <MediaGrid>
         {albums.map((album) => (
-          <AlbumCard key={album.id} album={album} showArtist={showArtist} />
+          <AlbumCard key={album.id} album={album} showArtist={showArtist} showReleaseDetails />
         ))}
       </MediaGrid>
     </section>

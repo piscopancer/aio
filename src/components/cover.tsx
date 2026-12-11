@@ -18,19 +18,6 @@ export const coverIcons = {
 const PINNED_GLOW =
   'pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top_right,oklch(from_var(--primary)_calc(l+0.02)_calc(c*1.4)_h/0.85),transparent_50%)] mix-blend-screen'
 
-/** Dark round background shared by the icons over cover artwork. */
-export function CoverBadge({ className, ...props }: ComponentProps<'span'>) {
-  return (
-    <span
-      className={cn(
-        'absolute flex items-center justify-center rounded-full bg-surface text-foreground shadow-md',
-        className,
-      )}
-      {...props}
-    />
-  )
-}
-
 /** Artwork of a library item, or an icon of its kind when it has none; a `pinned` one glows from its top-right corner. */
 export function Cover({
   src,

@@ -48,9 +48,8 @@ function warmDrag(element: HTMLElement, files: WarmDrag['files'], collectionKey?
   warmed = warm
   const prepare = (data: DragFiles) => {
     warm.files = data
-    if (warmed === warm && hasDragFiles(data)) {
-      return unwrap(commands.prepareTrackDrag(data.source, data.artwork, warm.gesture))
-    }
+    if (warmed !== warm || !hasDragFiles(data)) return undefined
+    return unwrap(commands.prepareTrackDrag(data.source, data.artwork, warm.gesture))
   }
   const pending = 'source' in files ? prepare(files) : files.then(prepare)
   void pending?.catch(() => undefined)
@@ -150,10 +149,9 @@ function startNativeDrag(
   }
   document.addEventListener('drop', preventFileNavigation, true)
   const drag = (files: DragFiles) => {
-    if (hasDragFiles(files)) {
-      const pixels = loadedCoverPixels(files.artwork.covers)
-      return unwrap(commands.dragTrackFiles(files.source, files.artwork, prepared?.gesture ?? null, pixels))
-    }
+    if (!hasDragFiles(files)) return undefined
+    const pixels = loadedCoverPixels(files.artwork.covers)
+    return unwrap(commands.dragTrackFiles(files.source, files.artwork, prepared?.gesture ?? null, pixels))
   }
   const files = prepared?.files ?? readFiles()
   const result = 'source' in files ? Promise.resolve(drag(files)) : files.then(drag)

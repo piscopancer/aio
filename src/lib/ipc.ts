@@ -187,8 +187,9 @@ export function errorMessage(error: AppError) {
       return downloadMessage(error.reason)
     case 'tags':
       return tagMessage(error.reason)
-    case 'chapters':
-      switch (error.reason) {
+    case 'chapters': {
+      const { reason } = error
+      switch (reason) {
         case 'nullCharacter':
           return 'The chapter names cannot contain null characters.'
         case 'outsideTrack':
@@ -196,8 +197,9 @@ export function errorMessage(error: AppError) {
         case 'order':
           return 'Chapters must have distinct times in playback order.'
         default:
-          return error.reason satisfies never
+          return reason satisfies never
       }
+    }
     case 'pin':
       return pinMessage(error.reason)
     case 'songFile':

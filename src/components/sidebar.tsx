@@ -8,11 +8,12 @@ import {
   PlusIcon,
   Volume2Icon,
 } from 'lucide-react'
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import type { PlaybackContext, Playlist } from '@/bindings'
 import { Count, Counts } from '@/components/count'
 import { PlaylistArtwork } from '@/components/cover'
 import { Hint } from '@/components/hint'
+import { HintIconButton } from '@/components/hint-icon-button'
 import { tabClass } from '@/components/library-tabs'
 import { Marquee } from '@/components/marquee'
 import { CreatePlaylistDialog } from '@/components/playlist-dialogs'
@@ -21,7 +22,8 @@ import { PlayButton } from '@/components/play-button'
 import { PlaylistMenu } from '@/components/playlist-menu'
 import { Button } from '@/components/ui/button'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from '@/components/ui/context-menu'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { useOpenDialogAfterClose } from '@/components/ui/dialog'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger, SortMenuItem } from '@/components/ui/dropdown-menu'
 import { Shortcut } from '@/components/ui/shortcut'
 import { carriesTrack, collectionDragProps, droppedTrack } from '@/lib/dnd'
 import {
@@ -59,8 +61,9 @@ const toggleLabel = (compact: boolean) => `${compact ? 'Expand' : 'Collapse'} pl
 function Library() {
   const { data: playlists = [] } = useQuery(queries.playlists())
   const creating = useLayout((state) => state.creatingPlaylist)
-  // while the menu is open it holds the focus, so a dialog opened from it waits until it has closed
-  const createOnClose = useRef(false)
+  const { openAfterClose, onCloseAutoFocus } = useOpenDialogAfterClose(() => setCreatingPlaylist(true), {
+    restoreFocus: false,
+  })
   const compact = useLayout((state) => state.sidebarCompact)
   const order = useLayout((state) => state.playlistOrder)
 
@@ -89,20 +92,16 @@ function Library() {
                 </button>
               </Hint>
               {playlists.length > 0 && <OrderMenu order={order} compact={compact} />}
-              <Hint label="Create playlist" keys={CREATE_PLAYLIST_KEYS} side="right">
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  // the order picker, when there, takes the free space before it
-                  className={cn(
-                    'hover:bg-surface-hover',
-                    compact ? narrowHeaderButton : playlists.length === 0 && 'ml-auto',
-                  )}
-                  onClick={() => setCreatingPlaylist(true)}
-                >
-                  <PlusIcon />
-                </Button>
-              </Hint>
+              <HintIconButton
+                label="Create playlist"
+                keys={CREATE_PLAYLIST_KEYS}
+                side="right"
+                // the order picker, when there, takes the free space before it
+                className={cn('hover:bg-surface-hover', compact ? narrowHeaderButton : playlists.length === 0 && 'ml-auto')}
+                onClick={() => setCreatingPlaylist(true)}
+              >
+                <PlusIcon />
+              </HintIconButton>
             </header>
             <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto p-2">
               {playlists.length === 0 && !compact ? (
@@ -110,25 +109,13 @@ function Library() {
                   Create a playlist with the + button, then drag songs onto it.
                 </p>
               ) : (
-                <PlaylistRows playlists={playlists} order={order} compact={compact} reorderable />
+                <PlaylistRows playlists={playlists} order={order} compact={compact} />
               )}
             </div>
           </section>
         </ContextMenuTrigger>
-        <ContextMenuContent
-          onCloseAutoFocus={(event) => {
-            if (!createOnClose.current) return
-            createOnClose.current = false
-            // the dialog takes the focus instead of the column the menu would hand it back to
-            event.preventDefault()
-            setCreatingPlaylist(true)
-          }}
-        >
-          <ContextMenuItem
-            onSelect={() => {
-              createOnClose.current = true
-            }}
-          >
+        <ContextMenuContent onCloseAutoFocus={onCloseAutoFocus}>
+          <ContextMenuItem onSelect={openAfterClose}>
             <PlusIcon />
             Create playlist
             <Shortcut keys={CREATE_PLAYLIST_KEYS} className="ml-auto" />
@@ -146,18 +133,8 @@ function Library() {
   )
 }
 
-/** The pinned playlists in the order set by hand, which drags change while `reorderable`, then the rest in `order`. */
-function PlaylistRows({
-  playlists,
-  order,
-  compact,
-  reorderable,
-}: {
-  playlists: readonly Playlist[]
-  order: PlaylistOrder
-  compact: boolean
-  reorderable: boolean
-}) {
+/** Pinned playlists in drag order, followed by the rest. */
+function PlaylistRows({ playlists, order, compact }: { playlists: readonly Playlist[]; order: PlaylistOrder; compact: boolean }) {
   const { pinned, rest } = inListOrder(playlists, order)
   const dragProps = usePinReorder(
     'playlist',
@@ -171,7 +148,7 @@ function PlaylistRows({
           key={playlist.id}
           playlist={playlist}
           compact={compact}
-          pinDrag={reorderable ? dragProps(playlist.id, playlist.trackCount > 0) : undefined}
+          pinDrag={dragProps(playlist.id, playlist.trackCount > 0)}
         />
       ))}
       {rest.map((playlist) => (
@@ -201,14 +178,9 @@ function OrderMenu({ order, compact }: { order: PlaylistOrder; compact: boolean 
           const { label, icon: Icon } = ORDERS[key]
           return (
             // the order in use is lit like an active tab rather than ticked, and the others hover dimmer so the two never look alike
-            <DropdownMenuItem
-              key={key}
-              className={key === order ? 'bg-accent' : 'focus:bg-foreground/5'}
-              onSelect={() => setPlaylistOrder(key)}
-            >
-              <Icon className={cn(key === order && 'text-foreground')} />
+            <SortMenuItem key={key} active={key === order} icon={Icon} onSelect={() => setPlaylistOrder(key)}>
               {label}
-            </DropdownMenuItem>
+            </SortMenuItem>
           )
         })}
       </DropdownMenuContent>
@@ -231,6 +203,12 @@ function PlaylistLink({
   const { mutate: add } = useMutation(mutations.addToPlaylist())
   const [dropping, setDropping] = useState(false)
   const pinned = playlist.pin !== null
+  const artwork = (
+    <span className={compact ? 'relative block rounded-md' : 'relative shrink-0'}>
+      <PlaylistArtwork playlist={playlist} pinned={pinned} className="size-12" />
+      {pinned && <PinBadge size="row" />}
+    </span>
+  )
 
   return (
     <div className={cn('group relative', !pinned && PIN_IDLE)}>
@@ -271,17 +249,11 @@ function PlaylistLink({
         >
           {compact ? (
             <Hint label={playlist.name} side="right">
-              <span className="relative block rounded-md">
-                <PlaylistArtwork playlist={playlist} pinned={pinned} className="size-12" />
-                {pinned && <PinBadge size="row" />}
-              </span>
+              {artwork}
             </Hint>
           ) : (
             <>
-              <span className="relative shrink-0">
-                <PlaylistArtwork playlist={playlist} pinned={pinned} className="size-12" />
-                {pinned && <PinBadge size="row" />}
-              </span>
+              {artwork}
               <div className="flex min-w-0 flex-col">
                 <Marquee className={cn(playingHere && 'text-primary')}>{playlist.name}</Marquee>
                 <Counts>

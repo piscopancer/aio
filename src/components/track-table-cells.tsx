@@ -1,13 +1,35 @@
 import { formatDistance, formatDistanceStrict, fromUnixTime } from 'date-fns'
 import { millisecondsInMinute } from 'date-fns/constants'
-import { ChevronDownIcon, ChevronUpIcon } from 'lucide-react'
-import type { ReactNode } from 'react'
-import type { Track } from '@/bindings'
+import { ChevronDownIcon, ChevronUpIcon, ClockIcon } from 'lucide-react'
+import type { ComponentProps } from 'react'
+import type { FoundSong, Track } from '@/bindings'
 import { Hint } from '@/components/hint'
-import type { TrackSort, TrackSortKey } from '@/lib/track-sort'
+import { formatClock } from '@/lib/format'
+import { TRACK_SORT_KEYS, type TrackSort, type TrackSortKey } from '@/lib/track-sort'
 import { cn } from '@/lib/utils'
 
 const addedDateFormatter = new Intl.DateTimeFormat(undefined, { dateStyle: 'long', timeStyle: 'medium' })
+
+const sortFields = {
+  title: { label: 'Title', align: 'start' },
+  album: { label: 'Album', align: 'start' },
+  duration: { label: 'Duration', align: 'end' },
+  fileCreatedAt: { label: 'Added', align: 'end' },
+} as const satisfies Record<TrackSortKey, { label: string; align: 'start' | 'end' }>
+
+export const trackSortColumns = TRACK_SORT_KEYS.map((column) => ({ column, align: sortFields[column].align }))
+
+export function TrackDuration({
+  durationMs,
+  role,
+  className = 'pr-4 text-right text-sm text-muted-foreground tabular-nums',
+}: Pick<FoundSong, 'durationMs'> & Pick<ComponentProps<'span'>, 'role' | 'className'>) {
+  return (
+    <span role={role} className={className}>
+      {durationMs === null ? null : formatClock(durationMs)}
+    </span>
+  )
+}
 
 export function AddedTime({ timestamp, now }: { timestamp: NonNullable<Track['fileCreatedAt']>; now: number }) {
   const date = fromUnixTime(timestamp)
@@ -31,19 +53,14 @@ export function TrackSortHeader({
   column,
   sort,
   onSort,
-  label,
-  align = 'start',
   className,
-  children,
 }: {
   column: TrackSortKey
   sort: TrackSort | undefined
   onSort: (key: TrackSortKey) => void
-  label: string
-  align?: 'start' | 'end'
-  className?: string
-  children: ReactNode
+  className?: string | undefined
 }) {
+  const { label, align } = sortFields[column]
   const direction = sort?.key === column ? sort.direction : undefined
   const Chevron = direction === 'desc' ? ChevronDownIcon : ChevronUpIcon
   return (
@@ -58,7 +75,7 @@ export function TrackSortHeader({
         className,
       )}
     >
-      {children}
+      {column === 'duration' ? <ClockIcon className="size-4" /> : label}
       {direction !== undefined && <Chevron className="size-4 text-primary" />}
     </button>
   )

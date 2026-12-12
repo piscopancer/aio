@@ -8,7 +8,7 @@ import { AudioLinesIcon, Maximize2Icon } from 'lucide-react'
 import { type RefObject, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import type { TrackId } from '@/bindings'
 import { TranscriptionPopover, useTranscriptionStatus } from '@/components/transcription-popover'
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogHeader } from '@/components/ui/dialog'
 import { FieldLabel, type FieldLabelProps } from '@/components/ui/field-label'
 import { Popover, PopoverAnchor, PopoverTrigger } from '@/components/ui/popover'
 import { queries } from '@/lib/query'
@@ -192,9 +192,7 @@ export function LrcField({
             large.current?.focus()
           }}
         >
-          <DialogHeader>
-            <DialogTitle>{label}</DialogTitle>
-          </DialogHeader>
+          <DialogHeader heading={label} />
           <LrcEditor label={label} value={value} size="large" viewRef={large} />
         </DialogContent>
       </Dialog>

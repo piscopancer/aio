@@ -3,12 +3,11 @@ import { memo, useState } from 'react'
 import type { QueueItem } from '@/bindings'
 import { Cover } from '@/components/cover'
 import { Equalizer } from '@/components/equalizer'
-import { Hint } from '@/components/hint'
+import { HintIconButton } from '@/components/hint-icon-button'
 import { Marquee } from '@/components/marquee'
-import { Button } from '@/components/ui/button'
+import { credit } from '@/lib/format'
 import { togglePanel } from '@/lib/layout'
 import { currentItem, player, usePlayer } from '@/lib/player'
-import { credit } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { useListVirtualizer } from '@/lib/virtual'
 
@@ -21,18 +20,16 @@ export function QueuePanel() {
   const index = usePlayer((state) => state.index)
   const queue = usePlayer((state) => state.queue)
   const upcoming = index === null ? [] : queue.slice(index + 1)
-  const { listRef, items, totalSize, scrollMargin } = useListVirtualizer(scrollElement, upcoming.length, ROW_HEIGHT)
+  const { listRef, items, totalSize, rowTransform } = useListVirtualizer(scrollElement, upcoming.length, ROW_HEIGHT)
 
   return (
     <aside ref={setScrollElement} className="w-80 shrink-0 overflow-y-auto rounded-lg bg-surface">
       <div>
         <header className="sticky top-0 z-10 flex items-center justify-between bg-surface px-4 py-3">
           <h2 className="font-bold">Queue</h2>
-          <Hint label="Close">
-            <Button variant="ghost" size="icon" className="hover:bg-surface-hover" onClick={() => togglePanel('queue')}>
-              <XIcon />
-            </Button>
-          </Hint>
+          <HintIconButton label="Close" className="hover:bg-surface-hover" onClick={() => togglePanel('queue')}>
+            <XIcon />
+          </HintIconButton>
         </header>
         {current === undefined ? (
           <p className="px-4 text-sm text-muted-foreground">Nothing is playing. Double-click a song to start.</p>
@@ -53,7 +50,7 @@ export function QueuePanel() {
               <div
                 key={item.key}
                 className="absolute top-0 left-0 w-full"
-                style={{ transform: `translateY(${row.start - scrollMargin}px)` }}
+                style={{ transform: rowTransform(row.start) }}
               >
                 <QueueRow item={item} />
               </div>
@@ -84,16 +81,14 @@ const QueueRow = memo(function QueueRow({ item, current = false }: { item: Queue
       </div>
       {isPlaying && <Equalizer className="mr-2" />}
       {!current && (
-        <Hint label="Remove from queue">
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className="opacity-0 group-hover:opacity-100"
-            onClick={() => player.remove(item.key)}
-          >
-            <XIcon />
-          </Button>
-        </Hint>
+        <HintIconButton
+          label="Remove from queue"
+          size="icon-sm"
+          className="opacity-0 group-hover:opacity-100"
+          onClick={() => player.remove(item.key)}
+        >
+          <XIcon />
+        </HintIconButton>
       )}
     </div>
   )

@@ -1,7 +1,7 @@
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { useRouter } from '@tanstack/react-router'
 import { useEffect, useEffectEvent, useLayoutEffect } from 'react'
-import { isDownloadLink } from '@/components/service-icon'
+import { readDownloadLink } from '@/components/service-icon'
 import { MS_PER_SECOND } from '@/lib/format'
 import {
   PLAY_KEYS,
@@ -20,6 +20,7 @@ import { editTrack } from '@/lib/track-editor'
 export const SEARCH_INPUT_ID = 'library-search'
 export const DOWNLOAD_SEARCH_INPUT_ID = 'download-search'
 export const SEARCH_KEYS = ['Ctrl', 'F'] as const
+export const SEARCH_ARIA_SHORTCUT = `Control+${SEARCH_KEYS[1]}`
 export const DOWNLOAD_MORE_KEYS = ['Ctrl', 'D'] as const
 
 export function isDownloadMoreShortcut(event: KeyboardEvent) {
@@ -189,8 +190,8 @@ export function useAppShortcuts(openDownloadMore: () => void, openSongLink: (lin
       if (ctrlOnly && !event.metaKey && event.code === 'KeyV' && !event.defaultPrevented && !editsText(event.target)) {
         event.preventDefault()
         void queryClient.fetchQuery(queries.clipboardText()).then((text) => {
-          const link = text?.trim() ?? ''
-          if (isDownloadLink(link)) openSongLink(link)
+          const link = readDownloadLink(text)
+          if (link !== null) openSongLink(link)
         })
         return
       }

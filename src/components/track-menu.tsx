@@ -5,21 +5,22 @@ import { revealItemInDir } from '@tauri-apps/plugin-opener'
 import {
   CopyIcon,
   Disc3Icon,
+  EllipsisIcon,
   FileAudioIcon,
   FolderOpenIcon,
   InfoIcon,
-  ListEndIcon,
   ListPlusIcon,
   ListVideoIcon,
   MicVocalIcon,
-  PencilIcon,
-  PlayIcon,
   PlusIcon,
   Share2Icon,
   Trash2Icon,
 } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 import type { PlaybackContext, Track } from '@/bindings'
+import { GoToArtistMenuItem } from '@/components/artist-menu'
+import { ContextMenuPlaybackItems, EditDetailsMenuItem } from '@/components/collection-context-menu'
+import { ConfirmationDialogContent } from '@/components/confirmation-dialog-content'
 import { Cover, PlaylistArtwork } from '@/components/cover'
 import { TrackChaptersDialog } from '@/components/track-chapters-dialog'
 import { TrackInfoDialog } from '@/components/track-info-dialog'
@@ -35,21 +36,15 @@ import {
   ContextMenuSubTrigger,
   ContextMenuTrigger,
 } from '@/components/ui/context-menu'
+import { Dialog } from '@/components/ui/dialog'
 import {
-  Dialog,
-  DialogBody,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
-import {
+  DropdownMenu,
+  DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSub,
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { supportsChapters } from '@/lib/chapters'
 import { reportError } from '@/lib/errors'
@@ -111,6 +106,24 @@ export function TrackMenu({
   )
 }
 
+function RemoveFromPlaylistItem({ onSelect }: { onSelect: () => void }) {
+  return (
+    <ContextMenuItem onSelect={onSelect}>
+      <Trash2Icon />
+      Remove from this playlist
+    </ContextMenuItem>
+  )
+}
+
+function RecycleTrackMenuItem({ onSelect }: { onSelect: () => void }) {
+  return (
+    <ContextMenuItem onSelect={onSelect}>
+      <Trash2Icon />
+      Delete file
+    </ContextMenuItem>
+  )
+}
+
 function SelectedTrackMenuItems({
   tracks,
   context,
@@ -126,18 +139,10 @@ function SelectedTrackMenuItems({
   return (
     <>
       {context.kind === 'playlist' && (
-        <ContextMenuItem onSelect={() => remove({ id: context.id, trackIds: tracks.map(({ id }) => id) })}>
-          <Trash2Icon />
-          Remove from this playlist
-        </ContextMenuItem>
+        <RemoveFromPlaylistItem onSelect={() => remove({ id: context.id, trackIds: tracks.map(({ id }) => id) })} />
       )}
-      <ShareTrackMenu tracks={tracks} />
-      {hasFiles && (
-        <ContextMenuItem onSelect={onRecycle}>
-          <Trash2Icon />
-          Delete file
-        </ContextMenuItem>
-      )}
+      <ShareTracksMenu tracks={tracks} />
+      {hasFiles && <RecycleTrackMenuItem onSelect={onRecycle} />}
     </>
   )
 }
@@ -166,27 +171,18 @@ function TrackMenuItems({
   const removeFromPlaylist = useMutation(mutations.removeFromPlaylist())
   const createPlaylist = useCreatePlaylist()
   const trackIds = [track.id]
+  const removeItem = context.kind === 'playlist' && (
+    <RemoveFromPlaylistItem onSelect={() => removeFromPlaylist.mutate({ id: context.id, trackIds })} />
+  )
 
   // a song that cannot be played can only leave the playlist that still lists it
-  if (track.presence !== 'present')
-    return (
-      context.kind === 'playlist' && (
-        <ContextMenuItem onSelect={() => removeFromPlaylist.mutate({ id: context.id, trackIds })}>
-          <Trash2Icon />
-          Remove from this playlist
-        </ContextMenuItem>
-      )
-    )
+  if (track.presence !== 'present') return removeItem
   return (
     <>
-      <ContextMenuItem onSelect={() => player.play(context, track.id)}>
-        <PlayIcon />
-        Play
-      </ContextMenuItem>
-      <ContextMenuItem onSelect={() => player.enqueue(trackIds)}>
-        <ListEndIcon />
-        Add to queue
-      </ContextMenuItem>
+      <ContextMenuPlaybackItems
+        onPlay={() => player.play(context, track.id)}
+        onEnqueue={() => player.enqueue(trackIds)}
+      />
       <ContextMenuSub>
         <ContextMenuSubTrigger>
           <ListPlusIcon />
@@ -220,23 +216,13 @@ function TrackMenuItems({
           ))}
         </ContextMenuSubContent>
       </ContextMenuSub>
-      {context.kind === 'playlist' && (
-        <ContextMenuItem onSelect={() => removeFromPlaylist.mutate({ id: context.id, trackIds })}>
-          <Trash2Icon />
-          Remove from this playlist
-        </ContextMenuItem>
-      )}
+      {removeItem}
       {/* a song credited to nobody and on no album has nowhere to go, so the group and its separator are left out */}
       {(track.artists.length > 0 || albumId !== null) && (
         <>
           <ContextMenuSeparator />
           {soleArtist !== undefined ? (
-            <ContextMenuItem
-              onSelect={() => navigate({ to: '/artists/$artistId', params: { artistId: soleArtist.id } })}
-            >
-              <MicVocalIcon />
-              Go to artist
-            </ContextMenuItem>
+            <GoToArtistMenuItem artistId={soleArtist.id} />
           ) : (
             track.artists.length > 1 && (
               <ContextMenuSub>
@@ -267,7 +253,7 @@ function TrackMenuItems({
         </>
       )}
       <ContextMenuSeparator />
-      <ShareTrackMenu tracks={[track]} />
+      <ShareTracksMenu tracks={[track]} />
       <ContextMenuItem onSelect={() => void revealItemInDir(track.path)}>
         <FolderOpenIcon />
         Show in Explorer
@@ -278,10 +264,7 @@ function TrackMenuItems({
       </ContextMenuItem>
       <EditDetailsItem track={track} />
       {supportsChapters(track.path) && <EditChaptersMenuItem onSelect={onEditChapters} />}
-      <ContextMenuItem onSelect={onRecycle}>
-        <Trash2Icon />
-        Delete file
-      </ContextMenuItem>
+      <RecycleTrackMenuItem onSelect={onRecycle} />
     </>
   )
 }
@@ -309,37 +292,20 @@ export function RecycleTrackDialog({
 
   return (
     <Dialog open onOpenChange={onClose}>
-      <DialogContent
+      <ConfirmationDialogContent
+        title={`Move ${count === 1 ? 'song' : 'songs'} to Recycle Bin?`}
+        action="Move to Recycle Bin"
+        pending={recycle.isPending}
+        onConfirm={() => recycle.mutate(undefined, { onSuccess: onClose })}
         onCloseAutoFocus={(event) => {
           if (restoreFocus === undefined) return
           event.preventDefault()
           restoreFocus()
         }}
       >
-        <DialogHeader>
-          <DialogTitle>Move {count === 1 ? 'song' : 'songs'} to Recycle Bin?</DialogTitle>
-        </DialogHeader>
-        <DialogBody>
-          <DialogDescription>
-            <span className="font-semibold text-foreground">
-              {count === 1 ? tracks[0]?.title : plural(count, 'song')}
-            </span>{' '}
-            will be moved to the Recycle Bin.
-          </DialogDescription>
-        </DialogBody>
-        <DialogFooter>
-          <DialogClose asChild>
-            <Button variant="ghost">Cancel</Button>
-          </DialogClose>
-          <Button
-            variant="destructive"
-            disabled={recycle.isPending}
-            onClick={() => recycle.mutate(undefined, { onSuccess: onClose })}
-          >
-            Move to Recycle Bin
-          </Button>
-        </DialogFooter>
-      </DialogContent>
+        <span className="font-semibold text-foreground">{count === 1 ? tracks[0]?.title : plural(count, 'song')}</span>{' '}
+        will be moved to the Recycle Bin.
+      </ConfirmationDialogContent>
     </Dialog>
   )
 }
@@ -356,7 +322,11 @@ export function copyTrackFiles(tracks: readonly Track[]) {
 
 type ShareTracksProps = { tracks: readonly Track[] }
 
-function ShareTrackItems({ tracks, Item }: ShareTracksProps & { Item: typeof ContextMenuItem | typeof DropdownMenuItem }) {
+function ShareTracksMenu({ tracks, dropdown = false }: ShareTracksProps & { dropdown?: boolean }) {
+  const Sub = dropdown ? DropdownMenuSub : ContextMenuSub
+  const Trigger = dropdown ? DropdownMenuSubTrigger : ContextMenuSubTrigger
+  const Content = dropdown ? DropdownMenuSubContent : ContextMenuSubContent
+  const Item = dropdown ? DropdownMenuItem : ContextMenuItem
   const copyText = () => {
     const text = tracks
       .map((track) => {
@@ -369,44 +339,44 @@ function ShareTrackItems({ tracks, Item }: ShareTracksProps & { Item: typeof Con
   }
 
   return (
-    <>
-      <Item disabled={tracks.length === 0} onSelect={copyText}>
-        <CopyIcon />
-        Copy title and artist
-      </Item>
-      <Item disabled={!tracks.some(isPresent)} onSelect={() => copyTrackFiles(tracks)}>
-        <FileAudioIcon />
-        Copy as file
-      </Item>
-    </>
+    <Sub>
+      <Trigger>
+        <Share2Icon />
+        Share
+      </Trigger>
+      <Content {...(!dropdown && { alignOffset: submenuItemAlignOffset })}>
+        <Item disabled={tracks.length === 0} onSelect={copyText}>
+          <CopyIcon />
+          Copy title and artist
+        </Item>
+        <Item disabled={!tracks.some(isPresent)} onSelect={() => copyTrackFiles(tracks)}>
+          <FileAudioIcon />
+          Copy as file
+        </Item>
+      </Content>
+    </Sub>
   )
 }
 
-function ShareTrackMenu({ tracks }: ShareTracksProps) {
+export function PageHeaderTrackMenu({
+  title,
+  tracks,
+  onEdit,
+  children,
+}: ShareTracksProps & { title: string; onEdit?: () => void; children?: ReactNode }) {
   return (
-    <ContextMenuSub>
-      <ContextMenuSubTrigger>
-        <Share2Icon />
-        Share
-      </ContextMenuSubTrigger>
-      <ContextMenuSubContent alignOffset={submenuItemAlignOffset}>
-        <ShareTrackItems tracks={tracks} Item={ContextMenuItem} />
-      </ContextMenuSubContent>
-    </ContextMenuSub>
-  )
-}
-
-export function ShareTracksDropdown({ tracks }: ShareTracksProps) {
-  return (
-    <DropdownMenuSub>
-      <DropdownMenuSubTrigger>
-        <Share2Icon />
-        Share
-      </DropdownMenuSubTrigger>
-      <DropdownMenuSubContent>
-        <ShareTrackItems tracks={tracks} Item={DropdownMenuItem} />
-      </DropdownMenuSubContent>
-    </DropdownMenuSub>
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="ghost" size="icon" aria-label={`More options for ${title}`} className="size-10">
+          <EllipsisIcon className="size-7" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent>
+        {onEdit !== undefined && <EditDetailsMenuItem Item={DropdownMenuItem} onSelect={onEdit} />}
+        <ShareTracksMenu tracks={tracks} dropdown />
+        {children}
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }
 
@@ -414,10 +384,8 @@ export function ShareTracksDropdown({ tracks }: ShareTracksProps) {
 function EditDetailsItem({ track }: { track: Track }) {
   const playing = usePlayer((state) => currentItem(state)?.track.id === track.id)
   return (
-    <ContextMenuItem onSelect={() => editTrack(track)}>
-      <PencilIcon />
-      Edit details
+    <EditDetailsMenuItem onSelect={() => editTrack(track)}>
       {playing && <Shortcut keys={EDIT_PLAYING_KEYS} className="ml-auto" />}
-    </ContextMenuItem>
+    </EditDetailsMenuItem>
   )
 }

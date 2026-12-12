@@ -7,13 +7,17 @@ import { AlbumCover, Cover } from '@/components/cover'
 import { Combobox } from '@/components/ui/combobox'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from '@/components/ui/context-menu'
 import type { FieldLabelProps } from '@/components/ui/field-label'
-import { credit, plural } from '@/lib/format'
+import { albumCreditAndYear, plural } from '@/lib/format'
 import { queries } from '@/lib/query'
 import { suggest } from '@/lib/search'
 import { cn } from '@/lib/utils'
 
 /** How many suggestions the artist, album and genre fields show. */
 const SUGGESTIONS = 8
+
+function fieldSuggestions<T>(query: string, candidates: T[], name: (item: T) => string) {
+  return query.trim() === '' ? candidates.slice(0, SUGGESTIONS) : suggest(query, candidates, SUGGESTIONS, name)
+}
 
 /** Whether two lists name the same values in the same order. */
 export const sameNames = (a: readonly string[], b: readonly string[]) =>
@@ -75,16 +79,13 @@ function ChipsField({
       <Cover src={known.find((item) => item.label === name.trim())?.cover ?? null} kind={kind} className={className} />
     )
   const listed = (name: string) => value.some((item) => item.toLowerCase() === name.trim().toLowerCase())
-  const options = (
-    draft.trim() === ''
-      ? known.filter((item) => !listed(item.label)).slice(0, SUGGESTIONS)
-      : suggest(
-          draft,
-          known.filter((item) => !listed(item.label)),
-          SUGGESTIONS,
-          (item) => item.label,
-        )
-  ).map((item) => ({ key: item.key, label: item.label, subtitle: item.subtitle, art: picture(item.label) }))
+  const candidates = known.filter((item) => !listed(item.label))
+  const options = fieldSuggestions(draft, candidates, (item) => item.label).map((item) => ({
+    key: item.key,
+    label: item.label,
+    subtitle: item.subtitle,
+    art: picture(item.label),
+  }))
 
   const add = (names: readonly string[]) => {
     const fresh = names.map((name) => name.trim()).filter((name) => name !== '' && !listed(name))
@@ -284,14 +285,10 @@ export function AlbumField({
   const { data: albums = [] } = useQuery(queries.albums())
   const target = findAlbum(albums, value, owners)
   const candidates = albums.filter((item) => owners.length === 0 || ownedBy(item, owners))
-  const options = (
-    value.trim() === ''
-      ? candidates.slice(0, SUGGESTIONS)
-      : suggest(value, candidates, SUGGESTIONS, (item) => item.title)
-  ).map((item) => ({
+  const options = fieldSuggestions(value, candidates, (item) => item.title).map((item) => ({
     key: item.id,
     label: item.title,
-    subtitle: [credit(item.artists), item.year].filter((part) => part !== null && part !== '').join(' • '),
+    subtitle: albumCreditAndYear(item),
     art: <AlbumCover src={item.cover} albumId={item.id} />,
     album: item,
   }))

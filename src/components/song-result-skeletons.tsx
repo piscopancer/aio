@@ -1,5 +1,7 @@
 import { songDownloadButtonSize } from '@/components/song-download-button'
 import { trackRowCoverClass, trackRowStyle } from '@/components/track-row-layout'
+import { ScreenReaderStatus } from '@/components/ui/screen-reader-status'
+import { TextSkeleton, TextSkeletonLine } from '@/components/ui/text-skeleton'
 import { cn } from '@/lib/utils'
 
 const resultRow = 'flex min-w-0 items-center gap-3 px-2'
@@ -33,9 +35,7 @@ export function SongResultSkeletons({
   const coverClass = compact || matchLibraryRowSize ? trackRowCoverClass : songResultLayout.dialogCover
   return (
     <>
-      <p role="status" className="sr-only">
-        {label}
-      </p>
+      <ScreenReaderStatus>{label}</ScreenReaderStatus>
       <div aria-hidden="true" className="contents">
         {Array.from({ length: rows }, (_, row) => (
           <div
@@ -45,20 +45,16 @@ export function SongResultSkeletons({
           >
             <div className={cn('skeleton-pulse shrink-0', coverClass)} />
             <div className={songResultLayout.text}>
-              <div className={cn('flex h-[1lh] items-center', songResultLayout.title)}>
-                <div className="skeleton-pulse h-[1em] w-3/5 rounded-sm" />
-              </div>
-              <div className={cn('flex h-[1lh] items-center', songResultLayout.subtitle)}>
-                <div className="skeleton-pulse h-[1em] w-2/5 rounded-sm" />
-              </div>
+              <TextSkeletonLine barClassName="w-3/5" className={songResultLayout.title} />
+              <TextSkeletonLine barClassName="w-2/5" className={songResultLayout.subtitle} />
             </div>
             {!compact && (
               <div className={songResultLayout.album}>
-                <div className="skeleton-pulse h-[1em] w-3/4 rounded-sm" />
+                <TextSkeleton className="w-3/4" />
               </div>
             )}
             <div className={cn(songResultLayout.duration, !compact && songResultLayout.durationColumn)}>
-              <div className={cn('skeleton-pulse h-[1em] w-[4ch] rounded-sm', !compact && 'ml-auto')} />
+              <TextSkeleton className={cn('w-[4ch]', !compact && 'ml-auto')} />
             </div>
             <div className={cn('skeleton-pulse shrink-0 rounded-full', songDownloadButtonSize)} />
           </div>

@@ -1,22 +1,20 @@
 import { useMutation } from '@tanstack/react-query'
 import { useNavigate, useRouter } from '@tanstack/react-router'
-import { TypeIcon } from 'lucide-react'
 import { useState } from 'react'
 import { PLAYLIST_NAME_MAX_CHARS, type Playlist } from '@/bindings'
+import { ConfirmationDialogContent } from '@/components/confirmation-dialog-content'
 import { PlaylistArtwork } from '@/components/cover'
 import { CoverPicker, editCoverPickerGap, editCoverPickerSize } from '@/components/cover-picker'
+import { DetailsNameField } from '@/components/edit-details-dialog-content'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
   DialogBody,
-  DialogClose,
   DialogContent,
-  DialogDescription,
   DialogFooter,
+  DialogForm,
   DialogHeader,
-  DialogTitle,
 } from '@/components/ui/dialog'
-import { TextField } from '@/components/ui/text-field'
 import { useNextPlaylistName } from '@/lib/playlists'
 import { mutations } from '@/lib/query'
 import { cn } from '@/lib/utils'
@@ -112,16 +110,8 @@ function DetailsForm({
   const editing = mode === 'edit'
   return (
     <DialogContent className="max-w-lg">
-      <DialogHeader>
-        <DialogTitle>{editing ? 'Edit details' : 'Create playlist'}</DialogTitle>
-      </DialogHeader>
-      <form
-        className="flex min-h-0 flex-col"
-        onSubmit={(event) => {
-          event.preventDefault()
-          onSubmit({ name, ownCover })
-        }}
-      >
+      <DialogHeader heading={editing ? 'Edit details' : 'Create playlist'} />
+      <DialogForm onSubmit={() => onSubmit({ name, ownCover })}>
         <DialogBody className={cn('flex-row items-start', editCoverPickerGap)}>
           <CoverPicker
             animated
@@ -132,30 +122,21 @@ function DetailsForm({
           >
             <PlaylistArtwork playlist={{ ownCover, songCovers }} className="size-full shadow-lg" />
           </CoverPicker>
-          <TextField
+          <DetailsNameField
             label="Name"
-            icon={TypeIcon}
-            autoFocus
             value={name}
             placeholder={editing ? initial.name : undefined}
             maxLength={PLAYLIST_NAME_MAX_CHARS}
-            onChange={(event) => setName(event.target.value)}
-            onClear={() => setName('')}
-            onFocus={(event) => event.target.select()}
+            onValueChange={setName}
             className="min-w-0 flex-1"
           />
         </DialogBody>
-        <DialogFooter>
-          <DialogClose asChild>
-            <Button type="button" variant="ghost">
-              Cancel
-            </Button>
-          </DialogClose>
+        <DialogFooter cancel={{ type: 'button' }}>
           <Button type="submit" variant="light" disabled={name.trim() === '' || pending}>
             {editing ? 'Save' : 'Create'}
           </Button>
         </DialogFooter>
-      </form>
+      </DialogForm>
     </DialogContent>
   )
 }
@@ -177,28 +158,14 @@ function DeleteConfirmation({ playlist, onDone }: { playlist: Playlist; onDone: 
     },
   })
   return (
-    <DialogContent>
-      <DialogHeader>
-        <DialogTitle>Delete playlist?</DialogTitle>
-      </DialogHeader>
-      <DialogBody>
-        <DialogDescription>
-          This deletes <span className="font-semibold text-foreground">{playlist.name}</span>. The songs stay in your
-          library.
-        </DialogDescription>
-      </DialogBody>
-      <DialogFooter>
-        <DialogClose asChild>
-          <Button variant="ghost">Cancel</Button>
-        </DialogClose>
-        <Button
-          variant="destructive"
-          disabled={remove.isPending}
-          onClick={() => remove.mutate(playlist.id, { onSuccess: onDone })}
-        >
-          Delete
-        </Button>
-      </DialogFooter>
-    </DialogContent>
+    <ConfirmationDialogContent
+      title="Delete playlist?"
+      action="Delete"
+      pending={remove.isPending}
+      onConfirm={() => remove.mutate(playlist.id, { onSuccess: onDone })}
+    >
+      This deletes <span className="font-semibold text-foreground">{playlist.name}</span>. The songs stay in your
+      library.
+    </ConfirmationDialogContent>
   )
 }

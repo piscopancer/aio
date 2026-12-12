@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogBody, DialogContent, DialogHeader } from '@/components/ui/dialog'
 import { closeErrorDetails, useErrorDetails } from '@/lib/errors'
 
 /** Everything known about the failure whose toast was clicked: the backend call with its arguments, the error as it arrived and the frontend stack. */
@@ -9,9 +9,7 @@ export function ErrorDialog() {
     <Dialog open={report !== null} onOpenChange={(open) => !open && closeErrorDetails()}>
       {report !== null && (
         <DialogContent className="max-w-3xl" aria-describedby={undefined}>
-          <DialogHeader>
-            <DialogTitle>{report.message}</DialogTitle>
-          </DialogHeader>
+          <DialogHeader heading={report.message} />
           <DialogBody>
             {report.call !== null && (
               <Section title="Command">{`${report.call.command}(${report.call.args.map((arg) => JSON.stringify(arg)).join(', ')})`}</Section>

@@ -1,8 +1,10 @@
 import { useMutation } from '@tanstack/react-query'
 import { open } from '@tauri-apps/plugin-dialog'
 import { LoaderCircleIcon, XIcon } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { type ReactNode, useState } from 'react'
+import type { CoverChange } from '@/bindings'
 import { Button } from '@/components/ui/button'
+import { FadedScrollArea } from '@/components/ui/faded-scroll-area'
 import { mutations } from '@/lib/query'
 import { cn } from '@/lib/utils'
 
@@ -12,12 +14,48 @@ const IMAGE_EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp']
 export const editCoverPickerSize = 'size-36'
 export const editCoverPickerGap = 'gap-4'
 
-export const coverSuggestionsLayout = {
-  area: '@container m-[calc(-1*var(--cover-inset))] [--cover-gap:--spacing(2)] [--cover-inset:--spacing(0.5)]',
-  viewport:
-    '[--cover-row:calc((100cqw-var(--cover-gap)-2*var(--cover-inset))/2)] max-h-[calc(2.5*var(--cover-row)+2*var(--cover-gap)+2*var(--cover-inset))]',
-  grid: 'grid grid-cols-2 gap-(--cover-gap) p-(--cover-inset)',
-} as const
+export function CoverSuggestions({
+  className,
+  listLabel,
+  children,
+}: { className?: string; listLabel?: string; children: ReactNode }) {
+  const Grid = listLabel === undefined ? 'div' : 'ul'
+  return (
+    <FadedScrollArea
+      className={cn(
+        className,
+        '@container m-[calc(-1*var(--cover-inset))] [--cover-gap:--spacing(2)] [--cover-inset:--spacing(0.5)]',
+      )}
+      viewportClassName="[--cover-row:calc((100cqw-var(--cover-gap)-2*var(--cover-inset))/2)] max-h-[calc(2.5*var(--cover-row)+2*var(--cover-gap)+2*var(--cover-inset))]"
+    >
+      <Grid aria-label={listLabel} className="grid grid-cols-2 gap-(--cover-gap) p-(--cover-inset)">
+        {children}
+      </Grid>
+    </FadedScrollArea>
+  )
+}
+
+export function useCoverChange() {
+  const [cover, setCover] = useState<CoverChange>({ kind: 'keep' })
+  const pickCover = (path: string | null) => setCover(path === null ? { kind: 'remove' } : { kind: 'set', path })
+  const removeCover = () => pickCover(null)
+  const resetCover = () => setCover({ kind: 'keep' })
+  return { cover, pickCover, removeCover, resetCover }
+}
+
+/** Resolves the cover shown while an edit is still pending. */
+export function shownCover(change: CoverChange, current: string | null) {
+  switch (change.kind) {
+    case 'keep':
+      return current
+    case 'set':
+      return change.path
+    case 'remove':
+      return null
+    default:
+      return change satisfies never
+  }
+}
 
 /** Square artwork that picks an image file on click and stores a cropped copy, with a cross that drops the image. */
 export function CoverPicker({

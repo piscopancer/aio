@@ -18,27 +18,14 @@ export function transferPercent(bytes: TransferBytes | undefined) {
     : undefined
 }
 
+export function wholeTransferPercent(bytes: TransferBytes | undefined) {
+  const percent = transferPercent(bytes)
+  return percent === undefined ? undefined : Math.floor(percent)
+}
+
 /** How much of a tool has arrived, with the total when the server says it. */
 export function installAmount(install: ToolInstall) {
   const done = formatBytes(install.doneBytes ?? 0)
   return install.totalBytes == null ? done : `${done} of ${formatBytes(install.totalBytes)}`
 }
 
-/** Bar for a download. It pulses until the total size is known. */
-export function InstallBar({ install }: { install: TransferBytes | undefined }) {
-  const percent = transferPercent(install)
-  return (
-    <div
-      role="progressbar"
-      aria-label="Download progress"
-      aria-valuenow={percent === undefined ? undefined : Math.floor(percent)}
-      className="h-1 overflow-hidden rounded-full bg-foreground/20"
-    >
-      {percent === undefined ? (
-        <div className="h-full w-full bg-primary/50 motion-safe:animate-pulse" />
-      ) : (
-        <div className="h-full bg-primary transition-[width]" style={{ width: `${percent}%` }} />
-      )}
-    </div>
-  )
-}

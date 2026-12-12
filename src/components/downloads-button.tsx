@@ -1,7 +1,16 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { ArrowUpIcon, DownloadIcon, type LucideIcon, WrenchIcon, XIcon } from 'lucide-react'
 import { type ComponentProps, type ReactNode, useMemo, useState } from 'react'
-import type { DownloadStage, DownloadView, PlaybackContext, Track, TrackId, TranscriptionTask } from '@/bindings'
+import type {
+  DownloadStage,
+  DownloadView,
+  PlaybackContext,
+  Tool,
+  ToolInstall,
+  Track,
+  TrackId,
+  TranscriptionTask,
+} from '@/bindings'
 import { ArtistLinks } from '@/components/artist-menu'
 import { Cover, SourceCover } from '@/components/cover'
 import {
@@ -12,7 +21,7 @@ import {
 import { Hint } from '@/components/hint'
 import { Marquee } from '@/components/marquee'
 import { PlayButton } from '@/components/play-button'
-import { type TransferBytes, toolNames, transferPercent } from '@/components/tool-install'
+import { type TransferBytes, toolNames, transferPercent, wholeTransferPercent } from '@/components/tool-install'
 import { TrackMenu } from '@/components/track-menu'
 import { type TrackRowStatus, trackArtistText, trackTitleColor } from '@/components/track-text'
 import { TumbleweedMessage } from '@/components/tumbleweed-message'
@@ -21,6 +30,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { InstallUpdateButton } from '@/components/update-section'
 import { dismissToolDownload, useCompletedToolDownloads } from '@/lib/backend'
+import { type ActiveDownloadStage, isActiveDownload, songDownloadProgress } from '@/lib/downloads'
 import { formatBytes } from '@/lib/format'
 import { errorMessage } from '@/lib/ipc'
 import { trackLocationContext, useLocateTrack } from '@/lib/locate'
@@ -40,34 +50,12 @@ const downloadArtistClass = cn(
 )
 type DownloadTrackActions = { track: Track; context: PlaybackContext; close: () => void }
 
-export const downloadMoreButtonStyle = { variant: 'secondary', size: 'sm', className: 'h-7 gap-1.5 px-2.5' } as const
-
-/** A stage a download can still leave on its own. */
-export type ActiveStage = Exclude<DownloadStage, { kind: 'done' | 'failed' }>
-
-/** Whether the download is still running. */
-export function isActive(stage: DownloadStage): stage is ActiveStage {
-  return stage.kind !== 'done' && stage.kind !== 'failed'
-}
-
-/** What a running download is doing, in words: how far the transfer is and how big the file is, once the site tells it. */
-export function stageLabel(stage: ActiveStage) {
-  switch (stage.kind) {
-    case 'queued':
-      return 'Waiting to start'
-    case 'downloading':
-      return stage.totalBytes === null ? `${stage.percent}%` : `${stage.percent}% / ${formatBytes(stage.totalBytes)}`
-    case 'converting':
-      return 'Converting'
-    case 'tagging':
-      return 'Writing tags'
-    default:
-      return stage satisfies never
-  }
-}
-
-export function downloadButtonPercent(stage: ActiveStage) {
-  return stage.kind === 'downloading' ? stage.percent : stage.kind === 'queued' ? 0 : 100
+export function CompactDownloadMoreButton(props: ComponentProps<typeof Button>) {
+  return (
+    <Button type="button" variant="secondary" size="sm" className="h-7 gap-1.5 px-2.5" {...props}>
+      Download more
+    </Button>
+  )
 }
 
 /** Rough completion of a stage in percent; converting and tagging come after the transfer. */
@@ -125,7 +113,7 @@ export function DownloadsButton({
   const activeSystemCount =
     Number(appTransfer?.kind === 'downloading') + installs.length + toolUpdates.length - updateInstalls.length
   const hasTransfers = activeSystemCount > 0 || appTransfer?.kind === 'ready' || completedTools.length > 0
-  const { listRef, items, totalSize, scrollMargin } = useListVirtualizer<HTMLUListElement>(
+  const { listRef, items, totalSize, rowTransform } = useListVirtualizer<HTMLUListElement>(
     scrollElement,
     downloads.length,
     DOWNLOAD_ROW_HEIGHT,
@@ -139,7 +127,7 @@ export function DownloadsButton({
     const track = tracksById.get(trackId)
     return track && { track, context: trackLocationContext(track, folders ?? []), close }
   }
-  const active = downloads.filter((d) => isActive(d.stage))
+  const active = downloads.filter((d) => isActiveDownload(d.stage))
   const activeTranscriptions = transcriptions.filter(({ stage }) => isTranscriptionRunning(stage))
   const finishedTranscriptionIds = transcriptions
     .filter(({ stage }) => stage.kind === 'done' || stage.kind === 'failed')
@@ -212,14 +200,11 @@ export function DownloadsButton({
         }}
       >
         {hasTransfers && (
-          <section aria-label="Misc" className="mb-1 flex flex-col gap-1">
-            <div className="flex items-center justify-between gap-2 pl-2">
-              <h2 className="text-sm font-semibold">Misc</h2>
-              <ClearButton
-                disabled={completedTools.length === 0}
-                onClick={() => completedTools.forEach(dismissToolDownload)}
-              />
-            </div>
+          <DownloadSection
+            title="Misc"
+            disabled={completedTools.length === 0}
+            onClick={() => completedTools.forEach(dismissToolDownload)}
+          >
             {appTransfer?.kind === 'downloading' && (
               <SystemDownloadRow
                 title={`Aio update (${appTransfer.version})`}
@@ -238,55 +223,36 @@ export function DownloadsButton({
               />
             )}
             {installing != null && (
-              <SystemDownloadRow
-                title={toolNames[installing.tool]}
-                subtitle={installing.phase === 'installing' ? 'Installing' : 'Downloading'}
-                icon={WrenchIcon}
-                bytes={installing}
+              <ToolDownloadRow
+                tool={installing.tool}
+                install={installing}
                 onCancel={() => cancelTools.mutate()}
                 canceling={tools?.cancellingDownloadTools === true || cancelTools.isPending}
               />
             )}
             {transcriptionInstalls.map((install) => (
-              <SystemDownloadRow
+              <ToolDownloadRow
                 key={install.tool}
-                title={toolNames[install.tool]}
-                subtitle={install.phase === 'installing' ? 'Installing' : 'Downloading'}
-                icon={WrenchIcon}
-                bytes={install}
+                tool={install.tool}
+                install={install}
                 onCancel={() => cancelTranscriptionDownload.mutate(install.tool)}
                 canceling={tools?.cancellingTranscriptionTools.includes(install.tool) === true}
               />
             ))}
             {toolUpdates.map(({ tool, install }) => (
-              <SystemDownloadRow
-                key={tool}
-                title={toolNames[tool]}
-                subtitle={install === null ? 'Updating' : install.phase === 'installing' ? 'Installing' : 'Downloading'}
-                icon={WrenchIcon}
-                {...(install !== null && { bytes: install })}
-              />
+              <ToolDownloadRow key={tool} tool={tool} install={install} />
             ))}
             {completedTools.map((tool) => (
-              <SystemDownloadRow
-                key={tool}
-                title={toolNames[tool]}
-                subtitle="Ready"
-                icon={WrenchIcon}
-                onDismiss={() => dismissToolDownload(tool)}
-              />
+              <ToolDownloadRow key={tool} tool={tool} subtitle="Ready" onDismiss={() => dismissToolDownload(tool)} />
             ))}
-          </section>
+          </DownloadSection>
         )}
         {transcriptions.length > 0 && (
-          <section aria-label="Transcriptions" className="mb-1 flex flex-col gap-1">
-            <div className="flex items-center justify-between gap-2 pl-2">
-              <h2 className="text-sm font-semibold">Transcriptions</h2>
-              <ClearButton
-                disabled={clearTranscriptions.isPending || finishedTranscriptionIds.length === 0}
-                onClick={() => clearTranscriptions.mutate(finishedTranscriptionIds)}
-              />
-            </div>
+          <DownloadSection
+            title="Transcriptions"
+            disabled={clearTranscriptions.isPending || finishedTranscriptionIds.length === 0}
+            onClick={() => clearTranscriptions.mutate(finishedTranscriptionIds)}
+          >
             <ScrollArea viewportClassName="max-h-48">
               {transcriptions.map((task) => (
                 <TranscriptionTaskRow
@@ -296,21 +262,17 @@ export function DownloadsButton({
                 />
               ))}
             </ScrollArea>
-          </section>
+          </DownloadSection>
         )}
         <div className="flex items-center justify-between gap-2 pb-1 pl-2">
           <h2 className="text-sm font-semibold">Songs</h2>
           <div className="flex items-center gap-1">
-            <Button
-              type="button"
-              {...downloadMoreButtonStyle}
+            <CompactDownloadMoreButton
               onClick={() => {
                 close()
                 onDownloadMore()
               }}
-            >
-              Download more
-            </Button>
+            />
             <ClearButton
               disabled={clearFinished.isPending || downloads.length === active.length}
               onClick={() => clearFinished.mutate()}
@@ -339,7 +301,7 @@ export function DownloadsButton({
                     position={row.index + 1}
                     count={downloads.length}
                     height={row.size}
-                    offset={row.start - scrollMargin}
+                    transform={rowTransform(row.start)}
                   />
                 )
               })}
@@ -348,6 +310,22 @@ export function DownloadsButton({
         )}
       </PopoverContent>
     </Popover>
+  )
+}
+
+function DownloadSection({
+  title,
+  children,
+  ...clear
+}: ComponentProps<typeof ClearButton> & { title: string; children: ReactNode }) {
+  return (
+    <section aria-label={title} className="mb-1 flex flex-col gap-1">
+      <div className="flex items-center justify-between gap-2 pl-2">
+        <h2 className="text-sm font-semibold">{title}</h2>
+        <ClearButton {...clear} />
+      </div>
+      {children}
+    </section>
   )
 }
 
@@ -381,7 +359,6 @@ function TranscriptionTaskRow({
   const percent = transcriptionPercent(stage)
   const finished = stage.kind === 'done' || stage.kind === 'failed'
   const status = stage.kind === 'failed' ? stage.message : 'Transcribing lyrics'
-  const songTitle = <Marquee className="text-base">{title}</Marquee>
 
   const row = (
     <div
@@ -392,20 +369,9 @@ function TranscriptionTaskRow({
         <Cover src={actions?.track.cover ?? null} kind="track" className="size-full rounded-sm" />
       </DownloadTrackCover>
       <div className="flex min-w-0 flex-1 flex-col">
-        {actions === undefined ? (
-          songTitle
-        ) : (
-          <button
-            type="button"
-            className="cursor-pointer text-left outline-none after:absolute after:inset-0 after:rounded-md focus-visible:after:ring-1 focus-visible:after:ring-ring"
-            onClick={() => {
-              actions.close()
-              editTrack(actions.track, { openTranscription: true })
-            }}
-          >
-            {songTitle}
-          </button>
-        )}
+        <DownloadTrackTitle actions={actions} onOpen={({ track }) => editTrack(track, { openTranscription: true })}>
+          <Marquee className="text-base">{title}</Marquee>
+        </DownloadTrackTitle>
         {actions && (
           <ArtistLinks artists={actions.track.artists} className={downloadArtistClass} onNavigate={actions.close} />
         )}
@@ -429,12 +395,39 @@ function TranscriptionTaskRow({
     </div>
   )
 
-  return actions ? (
+  return <DownloadTrackMenu actions={actions}>{row}</DownloadTrackMenu>
+}
+
+function DownloadTrackMenu({ actions, children }: { actions: DownloadTrackActions | undefined; children: ReactNode }) {
+  if (actions === undefined) return children
+  return (
     <TrackMenu track={actions.track} context={actions.context}>
-      {row}
+      {children}
     </TrackMenu>
-  ) : (
-    row
+  )
+}
+
+function DownloadTrackTitle({
+  actions,
+  children,
+  onOpen,
+}: {
+  actions: DownloadTrackActions | undefined
+  children: ReactNode
+  onOpen: (actions: DownloadTrackActions) => void
+}) {
+  if (actions === undefined) return children
+  return (
+    <button
+      type="button"
+      className="cursor-pointer text-left outline-none after:absolute after:inset-0 after:rounded-md focus-visible:after:ring-1 focus-visible:after:ring-ring"
+      onClick={() => {
+        actions.close()
+        onOpen(actions)
+      }}
+    >
+      {children}
+    </button>
   )
 }
 
@@ -454,6 +447,27 @@ function DownloadTrackCover({
         />
       )}
     </div>
+  )
+}
+
+function ToolDownloadRow({
+  tool,
+  install,
+  subtitle = install == null ? 'Updating' : install.phase === 'installing' ? 'Installing' : 'Downloading',
+  ...actions
+}: Pick<ComponentProps<typeof SystemDownloadRow>, 'onCancel' | 'canceling' | 'onDismiss'> & {
+  tool: Tool
+  install?: ToolInstall | null
+  subtitle?: string
+}) {
+  return (
+    <SystemDownloadRow
+      title={toolNames[tool]}
+      subtitle={subtitle}
+      icon={WrenchIcon}
+      {...(install != null && { bytes: install })}
+      {...actions}
+    />
   )
 }
 
@@ -477,8 +491,7 @@ function SystemDownloadRow({
   canceling?: boolean
 }) {
   const total = bytes?.totalBytes
-  const progress = transferPercent(bytes)
-  const percent = progress === undefined ? undefined : Math.floor(progress)
+  const percent = wholeTransferPercent(bytes)
   const progressLabel =
     canceling ? 'Cancelling…' : percent !== undefined && total ? `${percent}% / ${formatBytes(total)}` : subtitle
   return (
@@ -517,7 +530,7 @@ function DownloadRow({
   position,
   count,
   height,
-  offset,
+  transform,
 }: {
   download: DownloadView
   track: Track | undefined
@@ -526,7 +539,7 @@ function DownloadRow({
   position: number
   count: number
   height: number
-  offset: number
+  transform: string
 }) {
   const dismiss = useMutation(mutations.dismissDownload())
   const locate = useLocateTrack()
@@ -537,32 +550,20 @@ function DownloadRow({
     if (!state.context || !sameContext(state.context, actions.context)) return 'elsewhere'
     return state.isPlaying ? 'playing' : 'paused'
   })
-  const title = <Marquee className={cn('text-base', trackTitleColor[status])}>{download.title}</Marquee>
   const row = (
     <li
       className={actions ? actionableDownloadRowClass : downloadRowClass}
       aria-posinset={position}
       aria-setsize={count}
-      style={{ position: 'absolute', inset: '0 0 auto', height, transform: `translateY(${offset}px)` }}
+      style={{ position: 'absolute', inset: '0 0 auto', height, transform }}
     >
       <DownloadTrackCover actions={actions}>
         <SourceCover source={download.cover} className="size-full rounded-sm" />
       </DownloadTrackCover>
       <div className="flex min-w-0 flex-1 flex-col">
-        {actions ? (
-          <button
-            type="button"
-            className="cursor-pointer text-left outline-none after:absolute after:inset-0 after:rounded-md focus-visible:after:ring-1 focus-visible:after:ring-ring"
-            onClick={() => {
-              actions.close()
-              locate(actions.context, actions.track.id)
-            }}
-          >
-            {title}
-          </button>
-        ) : (
-          title
-        )}
+        <DownloadTrackTitle actions={actions} onOpen={({ context, track }) => locate(context, track.id)}>
+          <Marquee className={cn('text-base', trackTitleColor[status])}>{download.title}</Marquee>
+        </DownloadTrackTitle>
         {actions && actions.track.artists.length > 0 ? (
           <ArtistLinks
             artists={actions.track.artists}
@@ -577,7 +578,7 @@ function DownloadRow({
           </Hint>
         )}
       </div>
-      {isActive(stage) ? (
+      {isActiveDownload(stage) ? (
         <DownloadProgress download={download} stage={stage} />
       ) : (
         <DownloadDismissButton title={download.title} onDismiss={() => dismiss.mutate(download.id)} />
@@ -585,13 +586,7 @@ function DownloadRow({
     </li>
   )
 
-  return actions ? (
-    <TrackMenu track={actions.track} context={actions.context}>
-      {row}
-    </TrackMenu>
-  ) : (
-    row
-  )
+  return <DownloadTrackMenu actions={actions}>{row}</DownloadTrackMenu>
 }
 
 function DownloadDismissButton({ title, onDismiss }: { title: string; onDismiss: () => void }) {
@@ -610,13 +605,12 @@ function DownloadDismissButton({ title, onDismiss }: { title: string; onDismiss:
 }
 
 /** Progress and cancellation for an active song download. */
-function DownloadProgress({ download, stage }: { download: DownloadView; stage: ActiveStage }) {
+function DownloadProgress({ download, stage }: { download: DownloadView; stage: ActiveDownloadStage }) {
   const cancel = useMutation(mutations.cancelDownload())
   return (
     <DownloadProgressButton
       title={download.title}
-      label={stageLabel(stage)}
-      percent={downloadButtonPercent(stage)}
+      {...songDownloadProgress(stage)}
       onCancel={() => cancel.mutate(download.id)}
       canceling={cancel.isPending}
     />

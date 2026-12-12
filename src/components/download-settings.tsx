@@ -1,13 +1,13 @@
 import { useIsMutating, useMutation, useQuery } from '@tanstack/react-query'
-import { open } from '@tauri-apps/plugin-dialog'
 import { formatDistanceToNow, fromUnixTime } from 'date-fns'
-import { CircleFadingArrowUpIcon, FolderIcon } from 'lucide-react'
+import { CircleFadingArrowUpIcon } from 'lucide-react'
 import type { ToolVersions, ToolsView } from '@/bindings'
+import { DownloadFolderPicker } from '@/components/download-folder-picker'
 import { DownloadButton, DownloadProgressButton } from '@/components/download-progress-button'
 import { Hint } from '@/components/hint'
 import { Field } from '@/components/settings-field'
-import { InstallBar, installAmount, toolNames, transferPercent } from '@/components/tool-install'
-import { Button } from '@/components/ui/button'
+import { installAmount, toolNames, transferPercent, wholeTransferPercent } from '@/components/tool-install'
+import { ProgressBar } from '@/components/ui/progress-bar'
 import { mutations, queries } from '@/lib/query'
 
 /** Cards of the tools managed by Aio. */
@@ -65,27 +65,12 @@ export function DownloadSettings() {
         title="Download folder"
         hint="New songs are saved here unless a download picks another folder. Folders outside your library are added to it."
       >
-        <div className="flex items-center gap-3 rounded-md bg-secondary px-3 py-2 text-sm">
-          <FolderIcon className="size-4 shrink-0 text-muted-foreground" />
-          <span className="min-w-0 flex-1 truncate select-text">{settings?.folder ?? '…'}</span>
-          <Button variant="ghost" size="sm" onClick={() => setFolder.mutate(null)}>
-            Default
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={async () => {
-              const picked = await open({
-                directory: true,
-                title: 'Save downloads to',
-                ...(settings && { defaultPath: settings.folder }),
-              })
-              if (picked !== null) setFolder.mutate(picked)
-            }}
-          >
-            Change
-          </Button>
-        </div>
+        <DownloadFolderPicker
+          path={settings?.folder}
+          title="Save downloads to"
+          onChange={(path) => setFolder.mutate(path)}
+          onReset={() => setFolder.mutate(null)}
+        />
       </Field>
       <Field
         title="Tools"
@@ -128,7 +113,7 @@ function ToolCard({ tool, view }: { tool: (typeof tools)[number]; view: ToolsVie
       : (update?.install ?? view?.transcriptionInstalls.find((install) => install.tool === key) ?? null)
   const isQwen = key === 'qwen' || key === 'qwenAligner'
   const updating = update !== undefined
-  const percent = install?.phase === 'downloading' ? transferPercent(install) : undefined
+  const percent = wholeTransferPercent(install?.phase === 'downloading' ? install : undefined)
   const version = view?.versions[tool.key] ?? null
   return (
     <li className="flex flex-col gap-3 rounded-lg bg-card px-4 py-3 text-sm">
@@ -143,7 +128,7 @@ function ToolCard({ tool, view }: { tool: (typeof tools)[number]; view: ToolsVie
           <DownloadProgressButton
             title={toolNames[key]}
             label={install === null ? 'Checking for updates' : installAmount(install)}
-            percent={percent === undefined ? undefined : Math.floor(percent)}
+            percent={percent}
           />
         ) : (
           <span className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground tabular-nums">
@@ -151,7 +136,7 @@ function ToolCard({ tool, view }: { tool: (typeof tools)[number]; view: ToolsVie
           </span>
         )}
       </div>
-      {install !== null && !isQwen && <InstallBar install={install} />}
+      {install !== null && !isQwen && <ProgressBar percent={transferPercent(install)} label="Download progress" />}
     </li>
   )
 }
@@ -168,7 +153,7 @@ function QwenDownloadControl({ tool, view }: { tool: 'qwen' | 'qwenAligner'; vie
     }) > 0
   const cancelling = view?.cancellingTranscriptionTools.includes(tool) === true || cancel.isPending
   const install = view?.transcriptionInstalls.find((install) => install.tool === tool)
-  const percent = install?.phase === 'downloading' ? transferPercent(install) : undefined
+  const percent = wholeTransferPercent(install?.phase === 'downloading' ? install : undefined)
   const version = view?.versions[tool]
   const name = toolNames[tool]
   if (install !== undefined || starting) {
@@ -182,7 +167,7 @@ function QwenDownloadControl({ tool, view }: { tool: 'qwen' | 'qwenAligner'; vie
       <DownloadProgressButton
         title={name}
         label={cancelling ? `Cancelling ${name} download…` : label}
-        percent={percent === undefined ? undefined : Math.floor(percent)}
+        percent={percent}
         onCancel={() => cancel.mutate(tool)}
         canceling={cancelling}
       />

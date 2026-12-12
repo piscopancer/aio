@@ -1,4 +1,5 @@
 import { convertFileSrc } from '@tauri-apps/api/core'
+import { useEffect } from 'react'
 import { create } from 'zustand'
 import type { FoundSong, Track } from '@/bindings'
 import { reportError } from '@/lib/errors'
@@ -240,6 +241,11 @@ export function stopPreview(source: PreviewSource) {
   sound.load()
   usePreview.setState(idle)
   releaseMain(true)
+}
+
+/** Stops this view's preview when the view closes or unmounts. */
+export function useStopPreviewOnClose(source: PreviewSource, open = true) {
+  useEffect(() => (open ? () => stopPreview(source) : undefined), [source, open])
 }
 
 /** Releases the preview's audio file before the editor rewrites it. */

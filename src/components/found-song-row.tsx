@@ -11,8 +11,8 @@ import {
   trackRowCoverClass,
   trackRowStyle,
 } from '@/components/track-row-layout'
-import { AddedTime } from '@/components/track-table-cells'
-import { credit, formatClock } from '@/lib/format'
+import { AddedTime, TrackDuration } from '@/components/track-table-cells'
+import { credit, webCoverSource } from '@/lib/format'
 import { type PreviewStatus, pausePreview, playPlaylistSongPreview, playPreview, usePreview } from '@/lib/preview'
 import { cn } from '@/lib/utils'
 
@@ -260,9 +260,7 @@ function SongResultRow({
           <span role="cell" className="truncate text-sm text-muted-foreground">
             {song.album}
           </span>
-          <span role="cell" className="pr-4 text-right text-sm text-muted-foreground tabular-nums">
-            {song.durationMs === null ? null : formatClock(song.durationMs)}
-          </span>
+          <TrackDuration durationMs={song.durationMs} role="cell" />
           <div role="cell" className="relative z-10 min-w-0">
             {table.added}
           </div>
@@ -279,21 +277,21 @@ export function FoundSongColumns({
   song: Pick<FoundSong, 'album' | 'durationMs'>
   compact?: boolean
 }) {
-  const duration = song.durationMs === null ? null : formatClock(song.durationMs)
   return (
     <>
       {!compact && <span className={cn(songResultLayout.album, 'text-muted-foreground')}>{song.album}</span>}
-      {(!compact || duration !== null) && (
-        <span className={cn(songResultLayout.duration, !compact && songResultLayout.durationColumn, 'text-muted-foreground')}>
-          {duration}
-        </span>
+      {(!compact || song.durationMs !== null) && (
+        <TrackDuration
+          durationMs={song.durationMs}
+          className={cn(songResultLayout.duration, !compact && songResultLayout.durationColumn, 'text-muted-foreground')}
+        />
       )}
     </>
   )
 }
 
 export function FoundSongCover({ song, className }: { song: FoundSong; className?: string }) {
-  return <SourceCover source={song.cover && { kind: 'web', url: song.cover.thumb }} className={className} />
+  return <SourceCover source={webCoverSource(song.cover?.thumb)} className={className} />
 }
 
 export function PreviewIcon({ status }: { status: PreviewStatus }) {

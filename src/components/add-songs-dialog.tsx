@@ -1,27 +1,21 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { ClockIcon, ListPlusIcon } from 'lucide-react'
+import { ListPlusIcon } from 'lucide-react'
 import { type MouseEvent, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import type { Playlist, Track, TrackId } from '@/bindings'
 import { PlaylistSongResultRow } from '@/components/found-song-row'
 import { LibrarySearchField } from '@/components/library-search-field'
 import { playlistPickerColumns, trackRowHeight } from '@/components/track-row-layout'
-import { TrackSortHeader } from '@/components/track-table-cells'
+import { TrackSortHeader, trackSortColumns } from '@/components/track-table-cells'
 import { Button } from '@/components/ui/button'
-import {
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTrigger } from '@/components/ui/dialog'
 import { ScrollArea } from '@/components/ui/scroll-area'
+import { ScreenReaderStatus } from '@/components/ui/screen-reader-status'
 import { plural } from '@/lib/format'
-import { stopPreview } from '@/lib/preview'
+import { stopPreview, useStopPreviewOnClose } from '@/lib/preview'
 import { mutations, queries } from '@/lib/query'
 import { matchesFirst, trackMatcher } from '@/lib/search'
-import { SEARCH_KEYS } from '@/lib/shortcuts'
-import { emptyTrackSelection, selectAllTracks, selectTrack } from '@/lib/track-selection'
+import { SEARCH_ARIA_SHORTCUT, SEARCH_KEYS } from '@/lib/shortcuts'
+import { useTrackSelection } from '@/lib/track-selection'
 import { type TrackSort, type TrackSortKey, nextTrackSort, sortTracks } from '@/lib/track-sort'
 import { cn } from '@/lib/utils'
 import { useListVirtualizer } from '@/lib/virtual'
@@ -89,7 +83,6 @@ function SongPicker({
   onAdd,
 }: { tracks: Track[]; pending: boolean; onAdd: (ids: TrackId[]) => void }) {
   const [query, setQuery] = useState('')
-  const [selection, setSelection] = useState(emptyTrackSelection)
   const [sort, setSort] = useState<TrackSort>()
   const deferredQuery = useDeferredValue(query)
   const searchRef = useRef<HTMLInputElement>(null)
@@ -100,13 +93,14 @@ function SongPicker({
     return (library.data ?? []).filter((track) => track.presence === 'present' && !existing.has(track.id))
   }, [library.data, tracks])
   const availableIds = useMemo(() => new Set(available.map((track) => track.id)), [available])
-  const selectedIds = useMemo(
-    () => Array.from(selection.ids).filter((id) => availableIds.has(id)),
-    [selection.ids, availableIds],
-  )
   const ordered = useMemo(() => sortTracks(available, sort), [available, sort])
   const rows = useMemo(() => matchesFirst(ordered, trackMatcher(deferredQuery)), [ordered, deferredQuery])
-  useEffect(() => () => stopPreview('playlist-picker'), [])
+  const { selected, select, selectAll, clear } = useTrackSelection(rows)
+  const selectedIds = useMemo(
+    () => Array.from(selected).filter((id) => availableIds.has(id)),
+    [selected, availableIds],
+  )
+  useStopPreviewOnClose('playlist-picker')
   useEffect(() => {
     viewport?.scrollTo({ top: 0 })
   }, [deferredQuery, sort, viewport])
@@ -130,15 +124,13 @@ function SongPicker({
         searchRef.current?.select()
       }}
     >
-      <DialogHeader>
-        <DialogTitle>Add songs</DialogTitle>
-      </DialogHeader>
+      <DialogHeader heading="Add songs" />
       <div className="shrink-0 px-6 pt-5 pb-2">
         <LibrarySearchField
           label="Search"
           ref={searchRef}
           shortcutKeys={SEARCH_KEYS}
-          aria-keyshortcuts={`Control+${SEARCH_KEYS[1]}`}
+          aria-keyshortcuts={SEARCH_ARIA_SHORTCUT}
           query={query}
           onQueryChange={setQuery}
           className="w-full"
@@ -165,20 +157,16 @@ function SongPicker({
             </p>
           ) : (
             <>
-              {rows[0]?.match === false && (
-                <p role="status" className="sr-only">
-                  No songs match your search.
-                </p>
-              )}
+              {rows[0]?.match === false && <ScreenReaderStatus>No songs match your search.</ScreenReaderStatus>}
               <SongPickerRows
                 rows={rows}
                 viewport={viewport}
                 sort={sort}
                 onSort={(key) => setSort((current) => nextTrackSort(current, key))}
-                selected={selection.ids}
+                selected={selected}
                 pending={pending}
-                onSelect={(id, event) => setSelection((previous) => selectTrack(previous, rows, id, event))}
-                onSelectAll={() => setSelection(selectAllTracks(rows))}
+                onSelect={select}
+                onSelectAll={selectAll}
               />
             </>
           )}
@@ -189,7 +177,7 @@ function SongPicker({
           type="button"
           variant="ghost"
           disabled={selectedIds.length === 0 || pending}
-          onClick={() => setSelection(emptyTrackSelection)}
+          onClick={clear}
         >
           Deselect All
         </Button>
@@ -221,7 +209,7 @@ function SongPickerRows({
   onSelectAll: () => void
 }) {
   const [now] = useState(Date.now)
-  const { listRef, items, totalSize, scrollMargin } = useListVirtualizer(viewport, rows.length, trackRowHeight)
+  const { listRef, items, totalSize, rowTransform } = useListVirtualizer(viewport, rows.length, trackRowHeight)
 
   return (
     <div role="table" aria-label="Songs from your library" aria-rowcount={rows.length + 1}>
@@ -236,23 +224,18 @@ function SongPickerRows({
         <span role="columnheader" className="text-center">
           #
         </span>
-        {pickerSortColumns.map(({ column, label, align, className }) => (
+        {trackSortColumns.map(({ column, align }) => (
           <div
             key={column}
             role="columnheader"
             aria-sort={sort?.key === column ? (sort.direction === 'asc' ? 'ascending' : 'descending') : undefined}
-            className={cn('flex min-w-0 self-stretch', align === 'end' && 'justify-end', className)}
+            className={cn(
+              'flex min-w-0 self-stretch',
+              align === 'end' && 'justify-end pr-4',
+              column === 'title' && 'pl-[3.25rem]',
+            )}
           >
-            <TrackSortHeader
-              column={column}
-              label={label}
-              sort={sort}
-              onSort={onSort}
-              align={align}
-              className="min-w-0 flex-1"
-            >
-              {column === 'duration' ? <ClockIcon className="size-4" /> : label}
-            </TrackSortHeader>
+            <TrackSortHeader column={column} sort={sort} onSort={onSort} className="min-w-0 flex-1" />
           </div>
         ))}
       </div>
@@ -278,7 +261,7 @@ function SongPickerRows({
               key={track.id}
               role="presentation"
               className="absolute inset-x-0 top-0"
-              style={{ height: size, transform: `translateY(${start - scrollMargin}px)` }}
+              style={{ height: size, transform: rowTransform(start) }}
             >
               <PlaylistSongResultRow
                 track={track}
@@ -296,15 +279,3 @@ function SongPickerRows({
     </div>
   )
 }
-
-const pickerSortColumns = [
-  { column: 'title', label: 'Title', align: 'start', className: 'pl-[3.25rem]' },
-  { column: 'album', label: 'Album', align: 'start', className: '' },
-  { column: 'duration', label: 'Duration', align: 'end', className: 'pr-4' },
-  { column: 'fileCreatedAt', label: 'Added', align: 'end', className: 'pr-4' },
-] as const satisfies readonly {
-  column: TrackSortKey
-  label: string
-  align: 'start' | 'end'
-  className: string
-}[]

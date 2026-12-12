@@ -48,7 +48,7 @@ export function useListVirtualizer<T extends HTMLElement = HTMLDivElement>(
     listRef,
     items: virtualizer.getVirtualItems(),
     totalSize: virtualizer.getTotalSize(),
-    scrollMargin,
+    rowTransform: (start: number) => `translateY(${start - scrollMargin}px)`,
     /** Scrolls the row at `index` to the middle of the scrolling view. */
     centerRow: (index: number) => virtualizer.scrollToIndex(index, { align: 'center' }),
   }

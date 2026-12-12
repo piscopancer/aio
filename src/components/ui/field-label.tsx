@@ -1,6 +1,6 @@
 import type { LucideIcon } from 'lucide-react'
-import type { ComponentProps, ReactElement } from 'react'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import type { ComponentProps, ReactElement, ReactNode } from 'react'
+import { Hint } from '@/components/hint'
 import { cn } from '@/lib/utils'
 
 /** What opens and closes a piece of code in a hint. */
@@ -28,25 +28,40 @@ function FieldLabel({ icon: Icon, hint, className, children, ...props }: Compone
   return <ExplainOnHover hint={hint}>{label}</ExplainOnHover>
 }
 
-/** Explains the name it wraps in a tooltip above it, with `code` in backticks as in Markdown. */
-function ExplainOnHover({ hint, children }: { hint: string; children: ReactElement }) {
+function LabeledField({
+  htmlFor,
+  label,
+  className,
+  children,
+  ...labelProps
+}: FieldLabelProps & Pick<ComponentProps<'label'>, 'htmlFor' | 'className'> & { label: string; children: ReactNode }) {
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>{children}</TooltipTrigger>
-      <TooltipContent side="top" align="start" className="max-w-72 text-pretty">
-        {hint.split(CODE_MARK).map((part, index) =>
-          // every second part sits between a pair of backticks
-          index % 2 === 1 ? (
-            <code key={index} className="rounded bg-foreground/10 px-1 py-px font-mono text-[0.95em]">
-              {part}
-            </code>
-          ) : (
-            part
-          ),
-        )}
-      </TooltipContent>
-    </Tooltip>
+    <div className={cn('flex flex-col gap-1.5', className)}>
+      <FieldLabel htmlFor={htmlFor} {...labelProps}>
+        {label}
+      </FieldLabel>
+      {children}
+    </div>
   )
 }
 
-export { ExplainOnHover, FieldLabel, type FieldLabelProps }
+/** Explains the name it wraps in a tooltip above it, with `code` in backticks as in Markdown. */
+function ExplainOnHover({ hint, children }: { hint: string; children: ReactElement }) {
+  const label = hint.split(CODE_MARK).map((part, index) =>
+    // every second part sits between a pair of backticks
+    index % 2 === 1 ? (
+      <code key={index} className="rounded bg-foreground/10 px-1 py-px font-mono text-[0.95em]">
+        {part}
+      </code>
+    ) : (
+      part
+    ),
+  )
+  return (
+    <Hint label={label} side="top" align="start" contentClassName="max-w-72 text-pretty">
+      {children}
+    </Hint>
+  )
+}
+
+export { ExplainOnHover, FieldLabel, type FieldLabelProps, LabeledField }

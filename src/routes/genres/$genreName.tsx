@@ -3,7 +3,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useRef, useState } from 'react'
 import { AddGenreSongsDialog } from '@/components/add-songs-dialog'
 import { GenreArtwork } from '@/components/genre-artwork'
-import { MetaStat, MetaStats, PageHeader } from '@/components/page-header'
+import { PageHeader, TrackMetaStats } from '@/components/page-header'
 import { PlayButton } from '@/components/play-button'
 import { TrackSearchActions, useTrackSearch } from '@/components/track-search-field'
 import { TrackTable } from '@/components/track-table'
@@ -11,14 +11,13 @@ import { Button } from '@/components/ui/button'
 import {
   Dialog,
   DialogBody,
-  DialogClose,
   DialogContent,
   DialogFooter,
+  DialogForm,
   DialogHeader,
-  DialogTitle,
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
-import { totalDuration } from '@/lib/format'
+import { trackListDuration } from '@/lib/format'
 import { mutations, queries } from '@/lib/query'
 
 export const Route = createFileRoute('/genres/$genreName')({
@@ -52,10 +51,7 @@ function GenrePage() {
         cover={<GenreArtwork covers={covers} />}
         onTitleClick={tracks.length > 0 ? () => setRenaming(true) : undefined}
         meta={
-          <MetaStats>
-            <MetaStat kind="songs" value={tracks.length} />
-            {tracks.length > 0 && <MetaStat kind="length" value={totalDuration(tracks)} />}
-          </MetaStats>
+          <TrackMetaStats trackCount={tracks.length} durationMs={trackListDuration(tracks)} />
         }
       >
         <PlayButton context={context} disabled={tracks.length === 0} />
@@ -98,13 +94,9 @@ function RenameGenreDialog({ name, onClose }: { name: string; onClose: () => voi
           input.select()
         }}
       >
-        <DialogHeader>
-          <DialogTitle>Rename genre</DialogTitle>
-        </DialogHeader>
-        <form
-          className="flex min-h-0 flex-col"
-          onSubmit={(event) => {
-            event.preventDefault()
+        <DialogHeader heading="Rename genre" />
+        <DialogForm
+          onSubmit={() => {
             if (!canSubmit) return
             rename.mutate(
               { name, newName },
@@ -126,17 +118,12 @@ function RenameGenreDialog({ name, onClose }: { name: string; onClose: () => voi
               disabled={rename.isPending}
             />
           </DialogBody>
-          <DialogFooter>
-            <DialogClose asChild>
-              <Button type="button" variant="ghost" disabled={rename.isPending}>
-                Cancel
-              </Button>
-            </DialogClose>
+          <DialogFooter cancel={{ type: 'button', disabled: rename.isPending }}>
             <Button type="submit" disabled={!canSubmit}>
               {rename.isPending ? 'Renaming…' : 'Rename'}
             </Button>
           </DialogFooter>
-        </form>
+        </DialogForm>
       </DialogContent>
     </Dialog>
   )

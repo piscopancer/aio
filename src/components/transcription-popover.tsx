@@ -2,12 +2,12 @@ import { useMutation, useMutationState, useQuery } from '@tanstack/react-query'
 import { type RefObject, useId, useLayoutEffect, useState } from 'react'
 import type { TrackId, TranscriptionMode } from '@/bindings'
 import { DownloadButton, DownloadProgressButton } from '@/components/download-progress-button'
-import { installAmount, toolNames, transferPercent } from '@/components/tool-install'
+import { installAmount, toolNames, wholeTransferPercent } from '@/components/tool-install'
 import { Button } from '@/components/ui/button'
 import { DialogBody, DialogHeader, dialogSurfaceClass, dialogTitleClass } from '@/components/ui/dialog'
 import { PopoverClose, PopoverContent } from '@/components/ui/popover'
-import { ActiveTabPill, tabPillClass, tabPillListClass } from '@/components/ui/tab-pills'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { PillTabsTrigger, tabPillListClass } from '@/components/ui/tab-pills'
+import { Tabs, TabsContent, TabsList } from '@/components/ui/tabs'
 import { isTranscriptionRunning, mutations, queries } from '@/lib/query'
 import { cn } from '@/lib/utils'
 
@@ -102,12 +102,7 @@ function TranscriptionControls({
     stage?.kind === 'preparing' || stage?.kind === 'recognizing' || (start.isPending && !showToolProgress)
   const downloadingTool = install?.phase === 'downloading' ? install : undefined
   const audioPercent = stage?.kind === 'recognizing' ? stage.percent : 0
-  const toolPercent = transferPercent(downloadingTool)
-  const percent = showAudioProgress
-    ? audioPercent
-    : toolPercent === undefined
-      ? undefined
-      : Math.floor(toolPercent)
+  const percent = showAudioProgress ? audioPercent : wholeTransferPercent(downloadingTool)
   const toolName = toolNames[tool]
   const progressTitle = showAudioProgress ? 'Transcribing audio' : toolName
   const toolLabel = downloadingTool ? installAmount(downloadingTool) : toolName
@@ -133,18 +128,15 @@ function TranscriptionControls({
         <div className="flex items-center justify-between gap-2">
           <TabsList aria-label="Transcription mode" className={cn(tabPillListClass, 'p-0.5')}>
             {modes.map(({ value, label }) => (
-              <TabsTrigger
+              <PillTabsTrigger
                 key={value}
                 value={value}
                 disabled={modeLocked}
-                className={cn(
-                  tabPillClass,
-                  'h-7 px-2.5 py-0 text-xs disabled:pointer-events-none disabled:opacity-50 data-[state=active]:bg-transparent',
-                )}
+                activeLayoutId={mode === value ? tabPillId : undefined}
+                className="h-7 px-2.5 text-xs disabled:pointer-events-none disabled:opacity-50"
               >
-                {mode === value && <ActiveTabPill layoutId={tabPillId} />}
                 {label}
-              </TabsTrigger>
+              </PillTabsTrigger>
             ))}
           </TabsList>
           <div className="flex shrink-0 items-center gap-2">

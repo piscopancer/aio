@@ -7,12 +7,14 @@ import { cn } from '@/lib/utils'
 export function Hint({
   label,
   side,
+  align,
   keys,
   contentClassName,
   children,
 }: {
-  label?: string | undefined
+  label?: ReactNode
   side?: ComponentProps<typeof TooltipContent>['side']
+  align?: ComponentProps<typeof TooltipContent>['align']
   keys?: readonly string[]
   contentClassName?: ComponentProps<typeof TooltipContent>['className']
   children: ReactNode
@@ -21,7 +23,11 @@ export function Hint({
     <Tooltip>
       <TooltipTrigger asChild>{children}</TooltipTrigger>
       {(label !== undefined || keys !== undefined) && (
-        <TooltipContent {...(side && { side })} className={cn(keys && 'flex items-center gap-2', contentClassName)}>
+        <TooltipContent
+          {...(side && { side })}
+          {...(align && { align })}
+          className={cn(keys && 'flex items-center gap-2', contentClassName)}
+        >
           {label}
           {keys && <Shortcut keys={keys} />}
         </TooltipContent>

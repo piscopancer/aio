@@ -4,21 +4,15 @@ import { open } from '@tauri-apps/plugin-dialog'
 import { EyeIcon, EyeOffIcon, FolderPlusIcon, RefreshCwIcon, Trash2Icon } from 'lucide-react'
 import { useState } from 'react'
 import type { Folder } from '@/bindings'
+import { ConfirmationDialogContent } from '@/components/confirmation-dialog-content'
 import { Count, Counts } from '@/components/count'
 import { Cover } from '@/components/cover'
-import { Hint } from '@/components/hint'
+import { HintIconButton } from '@/components/hint-icon-button'
 import { LibrarySearchField } from '@/components/library-search-field'
 import { Button } from '@/components/ui/button'
-import {
-  Dialog,
-  DialogBody,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
+import { Dialog } from '@/components/ui/dialog'
+import { ProgressBar } from '@/components/ui/progress-bar'
+import { ScreenReaderStatus } from '@/components/ui/screen-reader-status'
 import { useScan } from '@/lib/backend'
 import { plural } from '@/lib/format'
 import { mutations, queries } from '@/lib/query'
@@ -62,9 +56,7 @@ function Folders() {
         <LibrarySearchField label="Search folders" query={query} onQueryChange={setQuery} className="min-w-32" />
       </header>
       <ScanStatus />
-      {query.trim() !== '' && !rows[0]?.match && (
-        <p role="status" className="sr-only">No matching folders</p>
-      )}
+      {query.trim() !== '' && !rows[0]?.match && <ScreenReaderStatus>No matching folders</ScreenReaderStatus>}
       <ul className="flex flex-col gap-1">
         {rows.map(({ item: folder, match }) => (
           <li
@@ -95,11 +87,9 @@ function Folders() {
               <span className="size-8 shrink-0" />
             ) : (
               <span className="relative z-10 flex shrink-0">
-                <Hint label="Remove from library">
-                  <Button variant="ghost" size="icon" disabled={busy} onClick={() => setRemoving(folder)}>
-                    <Trash2Icon />
-                  </Button>
-                </Hint>
+                <HintIconButton label="Remove from library" disabled={busy} onClick={() => setRemoving(folder)}>
+                  <Trash2Icon />
+                </HintIconButton>
               </span>
             )}
           </li>
@@ -116,46 +106,29 @@ function Folders() {
 function VisibilityButton({ folder, disabled }: { folder: Folder; disabled: boolean }) {
   const setHidden = useMutation(mutations.setFolderHidden())
   return (
-    <Hint label={folder.hidden ? 'Show its songs' : 'Hide its songs'}>
-      <Button
-        variant="ghost"
-        size="icon"
-        disabled={disabled || setHidden.isPending}
-        onClick={() => setHidden.mutate({ path: folder.path, hidden: !folder.hidden })}
-      >
-        {folder.hidden ? <EyeOffIcon /> : <EyeIcon />}
-      </Button>
-    </Hint>
+    <HintIconButton
+      label={folder.hidden ? 'Show its songs' : 'Hide its songs'}
+      disabled={disabled || setHidden.isPending}
+      onClick={() => setHidden.mutate({ path: folder.path, hidden: !folder.hidden })}
+    >
+      {folder.hidden ? <EyeOffIcon /> : <EyeIcon />}
+    </HintIconButton>
   )
 }
 
 function RemoveConfirmation({ folder, onDone }: { folder: Folder; onDone: () => void }) {
   const removeFolder = useMutation(mutations.removeFolder())
   return (
-    <DialogContent>
-      <DialogHeader>
-        <DialogTitle>Remove folder?</DialogTitle>
-      </DialogHeader>
-      <DialogBody>
-        <DialogDescription>
-          <span className="font-semibold break-all text-foreground">{folder.path}</span> and its{' '}
-          {plural(folder.trackCount, 'song')} leave the library. The files on disk stay where they are, and songs of
-          this folder in your playlists show as missing until you add the folder back.
-        </DialogDescription>
-      </DialogBody>
-      <DialogFooter>
-        <DialogClose asChild>
-          <Button variant="ghost">Cancel</Button>
-        </DialogClose>
-        <Button
-          variant="destructive"
-          disabled={removeFolder.isPending}
-          onClick={() => removeFolder.mutate(folder.path, { onSuccess: onDone })}
-        >
-          Remove
-        </Button>
-      </DialogFooter>
-    </DialogContent>
+    <ConfirmationDialogContent
+      title="Remove folder?"
+      action="Remove"
+      pending={removeFolder.isPending}
+      onConfirm={() => removeFolder.mutate(folder.path, { onSuccess: onDone })}
+    >
+      <span className="font-semibold break-all text-foreground">{folder.path}</span> and its{' '}
+      {plural(folder.trackCount, 'song')} leave the library. The files on disk stay where they are, and songs of this
+      folder in your playlists show as missing until you add the folder back.
+    </ConfirmationDialogContent>
   )
 }
 
@@ -168,9 +141,7 @@ function ScanStatus() {
       <span className="text-sm text-muted-foreground">
         Reading {progress.done.toLocaleString()} of {plural(progress.total, 'file')}
       </span>
-      <div className="h-1 overflow-hidden rounded-full bg-foreground/20">
-        <div className="h-full bg-primary transition-[width]" style={{ width: `${percent}%` }} />
-      </div>
+      <ProgressBar percent={percent} />
     </div>
   )
 }

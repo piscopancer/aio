@@ -15,7 +15,6 @@ import {
 import { type ReactNode, useState } from 'react'
 import {
   type Album,
-  type CoverChange,
   TRACK_NUMBER_MAX,
   type TagMatch,
   type Track,
@@ -30,6 +29,7 @@ import {
   ReleaseTypeField,
   albumYearValid,
 } from '@/components/album-edit-section'
+import { shownCover, useCoverChange } from '@/components/cover-picker'
 import { LrcField } from '@/components/lrc-field'
 import { CoverVariants, FoundPanel, Variants, variantsOf } from '@/components/found-tags'
 import {
@@ -42,19 +42,21 @@ import {
   ownedBy,
   sameNames,
 } from '@/components/library-fields'
-import { SongCard, digitsOf } from '@/components/song-card'
+import { SongCard } from '@/components/song-card'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
   DialogBody,
   DialogContent,
   DialogFooter,
+  DialogForm,
   DialogHeader,
-  DialogTitle,
+  DialogSaveButton,
 } from '@/components/ui/dialog'
+import { InlineNote } from '@/components/ui/inline-note'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { TextAreaField } from '@/components/ui/text-area-field'
-import { TextField } from '@/components/ui/text-field'
+import { NumericTextField, TextField } from '@/components/ui/text-field'
 import { plural } from '@/lib/format'
 import { mutations, queries } from '@/lib/query'
 import { closeTrackEditor, useTrackEditor } from '@/lib/track-editor'
@@ -67,9 +69,7 @@ export function TrackEditDialog() {
     <Dialog open={track !== null} onOpenChange={(open) => !open && closeTrackEditor()}>
       {track !== null && (
         <DialogContent className="max-w-5xl has-data-found:max-w-7xl" aria-describedby={undefined}>
-          <DialogHeader>
-            <DialogTitle>Edit details</DialogTitle>
-          </DialogHeader>
+          <DialogHeader heading="Edit details" />
           <TagsLoader key={track.id} track={track} />
         </DialogContent>
       )}
@@ -99,20 +99,6 @@ const numberValid = (text: string) => text === '' || (Number(text) >= 1 && Numbe
 
 const numberOrNull = (text: string) => (text === '' ? null : Number(text))
 
-/** The cover a change leads to, given the album's cover now. */
-function shownCover(change: CoverChange, current: string | null) {
-  switch (change.kind) {
-    case 'keep':
-      return current
-    case 'set':
-      return change.path
-    case 'remove':
-      return null
-    default:
-      return change satisfies never
-  }
-}
-
 /** Whether `names` already holds `name`, whatever its case. */
 const holds = (names: readonly string[], name: string) =>
   names.some((known) => known.toLowerCase() === name.toLowerCase())
@@ -139,14 +125,13 @@ function TagsForm({ track, tags }: { track: Track; tags: TrackTags }) {
   const [lyricists, setLyricists] = useState(tags.lyricists)
   const [comment, setComment] = useState(tags.comment ?? '')
   const [lyrics, setLyrics] = useState(tags.lyrics ?? '')
-  const [cover, setCover] = useState<CoverChange>({ kind: 'keep' })
+  const { cover, pickCover, removeCover, resetCover } = useCoverChange()
   const save = useMutation(mutations.editTrack())
   const search = useMutation(mutations.searchTags())
   const [showFound, setShowFound] = useState(false)
   const [popoverBoundary, setPopoverBoundary] = useState<HTMLDivElement | null>(null)
   const matches = search.data?.matches ?? NO_MATCHES
   const searched = search.data !== undefined || search.isPending
-  const setFoundCover = (path: string) => setCover({ kind: 'set', path })
   /** Adds a found name after the ones a list field already holds. */
   const addTo = (names: readonly string[], setNames: (names: string[]) => void) => (name: string) =>
     !holds(names, name) && setNames([...names, name])
@@ -193,9 +178,9 @@ function TagsForm({ track, tags }: { track: Track; tags: TrackTags }) {
     if (joined !== null || own !== null) {
       setYear(albumYear)
       setReleaseType(albumType)
-      setCover({ kind: 'keep' })
+      resetCover()
     } else if (previousJoined !== null && cover.kind === 'keep') {
-      setCover(previousJoined.cover === null ? { kind: 'remove' } : { kind: 'set', path: previousJoined.cover })
+      pickCover(previousJoined.cover)
     }
   }
   const destination = joined ?? own
@@ -211,12 +196,18 @@ function TagsForm({ track, tags }: { track: Track; tags: TrackTags }) {
   const yearValid = albumYearValid(year)
   const blocked = !yearValid || !numberValid(trackNo) || !numberValid(discNo)
   const coverNow = shownCover(cover, joined === null ? track.cover : joined.cover)
+  const contributors = [
+    { key: 'composers', label: 'Composers', icon: PianoIcon, value: composers, change: setComposers },
+    { key: 'lyricists', label: 'Lyricists', icon: PenLineIcon, value: lyricists, change: setLyricists },
+  ] as const
+  const positions = [
+    { key: 'discNo', label: 'Disc', icon: DiscIcon, hint: HINTS.disc, value: discNo, change: setDiscNo },
+    { key: 'trackNo', label: 'Track', icon: HashIcon, hint: HINTS.track, value: trackNo, change: setTrackNo },
+  ] as const
 
   return (
-    <form
-      className="flex min-h-0 flex-col"
-      onSubmit={(event) => {
-        event.preventDefault()
+    <DialogForm
+      onSubmit={() => {
         save.mutate(
           {
             id: track.id,
@@ -281,30 +272,11 @@ function TagsForm({ track, tags }: { track: Track; tags: TrackTags }) {
                       <GenresField hint={HINTS.genres} value={genres} onValueChange={setGenres} />
                     </Field>
                     <div className="col-span-2 grid grid-cols-2 gap-3">
-                      <Field
-                        variants={foundNames((match) => match.composers, composers)}
-                        onPick={addTo(composers, setComposers)}
-                      >
-                        <ArtistsField
-                          label="Composers"
-                          icon={PianoIcon}
-                          hint={HINTS.composers}
-                          value={composers}
-                          onValueChange={setComposers}
-                        />
-                      </Field>
-                      <Field
-                        variants={foundNames((match) => match.lyricists, lyricists)}
-                        onPick={addTo(lyricists, setLyricists)}
-                      >
-                        <ArtistsField
-                          label="Lyricists"
-                          icon={PenLineIcon}
-                          hint={HINTS.lyricists}
-                          value={lyricists}
-                          onValueChange={setLyricists}
-                        />
-                      </Field>
+                      {contributors.map(({ key, label, icon, value, change }) => (
+                        <Field key={key} variants={foundNames((match) => match[key], value)} onPick={addTo(value, change)}>
+                          <ArtistsField label={label} icon={icon} hint={HINTS[key]} value={value} onValueChange={change} />
+                        </Field>
+                      ))}
                     </div>
                     <LrcField
                       trackId={track.id}
@@ -334,10 +306,10 @@ function TagsForm({ track, tags }: { track: Track; tags: TrackTags }) {
                             key={destination?.id}
                             src={coverNow}
                             albumId={destination?.id ?? null}
-                            onPick={setFoundCover}
-                            onRemove={() => setCover({ kind: 'remove' })}
+                            onPick={pickCover}
+                            onRemove={removeCover}
                           />
-                          <CoverVariants matches={matches} onPick={setFoundCover} />
+                          <CoverVariants matches={matches} onPick={pickCover} />
                         </div>
                       }
                     >
@@ -376,43 +348,29 @@ function TagsForm({ track, tags }: { track: Track; tags: TrackTags }) {
                       <ReleaseTypeField value={releaseType} onValueChange={setReleaseType} />
                     </AlbumEditSection>
                     <div className="grid grid-cols-2 gap-3">
-                      <Field variants={found((match) => match.discNo, discNo)} onPick={setDiscNo}>
-                        <TextField
-                          label="Disc"
-                          icon={DiscIcon}
-                          hint={HINTS.disc}
-                          placeholder={tags.discNo?.toString()}
-                          inputMode="numeric"
-                          maxLength={3}
-                          value={discNo}
-                          aria-invalid={!numberValid(discNo)}
-                          onChange={(e) => setDiscNo(digitsOf(e.target.value))}
-                          className="[&_input]:tabular-nums"
-                        />
-                      </Field>
-                      <Field variants={found((match) => match.trackNo, trackNo)} onPick={setTrackNo}>
-                        <TextField
-                          label="Track"
-                          icon={HashIcon}
-                          hint={HINTS.track}
-                          placeholder={tags.trackNo?.toString()}
-                          inputMode="numeric"
-                          maxLength={3}
-                          value={trackNo}
-                          aria-invalid={!numberValid(trackNo)}
-                          onChange={(e) => setTrackNo(digitsOf(e.target.value))}
-                          className="[&_input]:tabular-nums"
-                        />
-                      </Field>
+                      {positions.map(({ key, label, icon, hint, value, change }) => (
+                        <Field key={key} variants={found((match) => match[key], value)} onPick={change}>
+                          <NumericTextField
+                            label={label}
+                            icon={icon}
+                            hint={hint}
+                            placeholder={tags[key]?.toString()}
+                            maxLength={3}
+                            value={value}
+                            aria-invalid={!numberValid(value)}
+                            onValueChange={change}
+                          />
+                        </Field>
+                      ))}
                     </div>
                   </div>
                 </div>
               </div>
             </SongCard>
             {destination !== null && others > 0 && shared.length > 0 && (
-              <Note icon={<InfoIcon />}>
+              <InlineNote icon={<InfoIcon />}>
                 The new {CHANGES.format(shared)} also go to the other {plural(others, 'song')} of {destination.title}
-              </Note>
+              </InlineNote>
             )}
           </DialogBody>
         </ScrollArea>
@@ -421,7 +379,7 @@ function TagsForm({ track, tags }: { track: Track; tags: TrackTags }) {
             search={search.data}
             pending={search.isPending}
             onApply={apply}
-            onCover={setFoundCover}
+            onCover={pickCover}
             onClose={() => setShowFound(false)}
           />
         )}
@@ -439,12 +397,9 @@ function TagsForm({ track, tags }: { track: Track; tags: TrackTags }) {
           {search.isPending ? <LoaderCircleIcon className="animate-spin" /> : <GlobeIcon />}
           {search.data === undefined ? 'Find online' : 'Search again'}
         </Button>
-        <Button type="submit" variant="light" disabled={blocked || save.isPending}>
-          {save.isPending && <LoaderCircleIcon className="animate-spin" />}
-          Save
-        </Button>
+        <DialogSaveButton variant="light" disabled={blocked} busy={save.isPending} />
       </DialogFooter>
-    </form>
+    </DialogForm>
   )
 }
 
@@ -516,11 +471,3 @@ function Field({
   )
 }
 
-function Note({ icon, children }: { icon: ReactNode; children: ReactNode }) {
-  return (
-    <p className="flex items-center gap-2 text-sm text-muted-foreground [&_svg]:size-4 [&_svg]:shrink-0">
-      {icon}
-      <span>{children}</span>
-    </p>
-  )
-}

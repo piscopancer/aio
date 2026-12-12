@@ -1,4 +1,6 @@
 import { motion } from 'motion/react'
+import type { ComponentProps } from 'react'
+import { TabsTrigger } from '@/components/ui/tabs'
 import { cn } from '@/lib/utils'
 
 export const tabPillClass =
@@ -6,6 +8,20 @@ export const tabPillClass =
 
 export const tabPillTrackClass = 'bg-[color-mix(in_srgb,var(--surface),var(--foreground)_5%)]'
 export const tabPillListClass = `flex shrink-0 items-center gap-0.5 rounded-full p-1 ${tabPillTrackClass}`
+
+export function PillTabsTrigger({
+  activeLayoutId,
+  className,
+  children,
+  ...props
+}: ComponentProps<typeof TabsTrigger> & { activeLayoutId: string | undefined }) {
+  return (
+    <TabsTrigger className={cn(tabPillClass, 'py-0 data-[state=active]:bg-transparent', className)} {...props}>
+      {activeLayoutId !== undefined && <ActiveTabPill layoutId={activeLayoutId} />}
+      {children}
+    </TabsTrigger>
+  )
+}
 
 export function CountPill({ count }: { count: number | undefined }) {
   if (count === undefined) return null

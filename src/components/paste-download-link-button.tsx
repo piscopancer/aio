@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { ClipboardIcon } from 'lucide-react'
-import { ServiceIcon, isDownloadLink, linkService } from '@/components/service-icon'
+import type { ClipboardEvent } from 'react'
+import { ServiceIcon, linkService, readDownloadLink } from '@/components/service-icon'
 import { Button } from '@/components/ui/button'
 import { queries } from '@/lib/query'
 
@@ -8,8 +9,14 @@ const CLIPBOARD_POLL_MS = 1000
 
 export function useClipboardDownloadLink(enabled = true) {
   const { data: text = null } = useQuery({ ...queries.clipboardText(), enabled, refetchInterval: CLIPBOARD_POLL_MS })
-  const link = text?.trim() ?? ''
-  return isDownloadLink(link) ? link : null
+  return readDownloadLink(text)
+}
+
+export function pasteDownloadLink(event: ClipboardEvent, onPaste: (link: string) => void) {
+  const link = readDownloadLink(event.clipboardData.getData('text'))
+  if (link === null) return
+  event.preventDefault()
+  onPaste(link)
 }
 
 export function PasteDownloadLinkButton({ link, onPaste }: { link: string | null; onPaste: (link: string) => void }) {

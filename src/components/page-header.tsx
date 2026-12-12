@@ -1,6 +1,7 @@
 import { CalendarDaysIcon, ClockIcon, Disc3Icon, type LucideIcon, Music2Icon } from 'lucide-react'
 import type { ReactNode } from 'react'
 
+import type { Track } from '@/bindings'
 import { CoverGradient } from '@/components/cover-gradient'
 import { Halftone } from '@/components/halftone'
 import { Hint } from '@/components/hint'
@@ -8,6 +9,7 @@ import { Marquee } from '@/components/marquee'
 import { type DragCollection, collectionDragProps } from '@/lib/dnd'
 import { formatLength, plural } from '@/lib/format'
 import { neutralTint } from '@/lib/tint'
+import { cn } from '@/lib/utils'
 
 export const pageHeaderCoverSize = 'clamp(7rem, 13vw, 10rem)'
 
@@ -89,6 +91,27 @@ export function PageHeader({
   )
 }
 
+export function PageHeaderCoverEditButton({
+  kind,
+  onClick,
+  children,
+}: { kind: 'album' | 'artist' | 'playlist'; onClick: () => void; children: ReactNode }) {
+  return (
+    <button
+      type="button"
+      aria-label={`Edit ${kind} details`}
+      className={cn(
+        'block cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
+        kind === 'playlist' ? 'rounded-md' : 'rounded-full',
+        kind === 'artist' && 'size-full overflow-hidden',
+      )}
+      onClick={onClick}
+    >
+      {children}
+    </button>
+  )
+}
+
 /** What each figure of a meta line shows, and the words its tooltip spells it out in. */
 const META_STATS = {
   albums: {
@@ -105,9 +128,18 @@ const META_STATS = {
   year: { icon: CalendarDaysIcon, value: String, hint: () => 'Release year' },
 } as const satisfies Record<string, { icon: LucideIcon; value: (n: number) => string; hint: (n: number) => string }>
 
-/** Dark translucent capsule holding the figures of a meta line, readable over any cover colour. */
-export function MetaStats({ children }: { children: ReactNode }) {
-  return <span className="flex shrink-0 items-center gap-3 rounded-full bg-black/40 px-3 py-1">{children}</span>
+export function TrackMetaStats({
+  trackCount,
+  durationMs,
+  children,
+}: { trackCount: number; durationMs: Track['durationMs'] | null; children?: ReactNode }) {
+  return (
+    <span className="flex shrink-0 items-center gap-3 rounded-full bg-black/40 px-3 py-1">
+      {children}
+      <MetaStat kind="songs" value={trackCount} />
+      {durationMs !== null && <MetaStat kind="length" value={durationMs} />}
+    </span>
+  )
 }
 
 /** One figure of a meta line: an icon and the number, named in full by its tooltip. */

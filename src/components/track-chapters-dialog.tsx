@@ -12,19 +12,28 @@ import {
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import type { Track, TrackChapter } from '@/bindings'
+import { ChapterHint } from '@/components/chapter-list'
 import { Cover } from '@/components/cover'
 import { PreviewIcon } from '@/components/found-song-row'
-import { Hint } from '@/components/hint'
-import { Marquee } from '@/components/marquee'
+import { HintIconButton } from '@/components/hint-icon-button'
 import { VolumeControl } from '@/components/player-bar'
+import { PlayerTrackText } from '@/components/player-track-text'
 import { SeekBar } from '@/components/seek-bar'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import {
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogFooter,
+  DialogForm,
+  DialogHeader,
+  DialogSaveButton,
+} from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { chapterTimePattern, parseChapterTime } from '@/lib/chapters'
 import { reportError } from '@/lib/errors'
-import { MS_PER_SECOND, formatClock } from '@/lib/format'
+import { MS_PER_SECOND, credit, formatClock } from '@/lib/format'
 import { commands, unwrap } from '@/lib/ipc'
 import { SEEK_STEP_SECONDS } from '@/lib/player'
 import {
@@ -106,9 +115,7 @@ export function TrackChaptersDialog({ track, onClose }: { track: Track; onClose:
       }}
     >
       <DialogContent aria-describedby={undefined} className="h-[44rem] w-[calc(100%-2rem)] max-w-5xl">
-        <DialogHeader>
-          <DialogTitle>Edit chapters</DialogTitle>
-        </DialogHeader>
+        <DialogHeader heading="Edit chapters" />
         {chapters != null && !loading ? (
           <ChapterForm
             track={track}
@@ -181,11 +188,10 @@ function ChapterForm({
   }
 
   return (
-    <form
-      className="flex min-h-0 flex-1 flex-col"
+    <DialogForm
+      className="flex-1"
       noValidate
       onSubmit={(event) => {
-        event.preventDefault()
         if (saving) return
         const invalidInput = event.currentTarget.querySelector<HTMLInputElement>('input:invalid')
         if (invalidInput !== null) {
@@ -256,12 +262,9 @@ function ChapterForm({
         <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
           Cancel
         </Button>
-        <Button type="submit" disabled={saving}>
-          {saving && <LoaderCircleIcon className="animate-spin" />}
-          Save
-        </Button>
+        <DialogSaveButton busy={saving} />
       </DialogFooter>
-    </form>
+    </DialogForm>
   )
 }
 
@@ -304,52 +307,34 @@ function ChapterPreview({
     <div className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-x-4 gap-y-2 border-t bg-background px-6 pt-3 pb-8">
       <div className="flex min-w-0 items-center gap-3">
         <Cover src={track.cover} kind="track" className="size-14 shrink-0" />
-        <div className="flex min-w-0 flex-col">
-          <Marquee play="always" className="text-sm font-medium">
-            {track.title}
-          </Marquee>
-          <Marquee play="always" className="text-xs text-muted-foreground">
-            {track.artists.map(({ name }) => name).join(', ')}
-          </Marquee>
-        </div>
+        <PlayerTrackText title={track.title} artists={credit(track.artists)} />
       </div>
       <div data-slot="transport-controls" className="flex items-center">
-        <Hint label={`Back ${SEEK_STEP_SECONDS} seconds`}>
-          <Button
-            type="button"
-            size="icon"
-            variant="ghost"
-            aria-label={`Back ${SEEK_STEP_SECONDS} seconds`}
-            disabled={disabled || duration === 0}
-            onClick={() => skip(-1)}
-          >
-            <StepBackIcon />
-          </Button>
-        </Hint>
-        <Hint label={playRequested ? 'Pause' : 'Play'}>
-          <Button
-            type="button"
-            size="icon"
-            variant="light"
-            aria-label={playRequested ? 'Pause' : 'Play'}
-            disabled={disabled}
-            onClick={onTogglePlayback}
-          >
-            <PreviewIcon status={playRequested ? 'playing' : 'paused'} />
-          </Button>
-        </Hint>
-        <Hint label={`Forward ${SEEK_STEP_SECONDS} seconds`}>
-          <Button
-            type="button"
-            size="icon"
-            variant="ghost"
-            aria-label={`Forward ${SEEK_STEP_SECONDS} seconds`}
-            disabled={disabled || duration === 0}
-            onClick={() => skip(1)}
-          >
-            <StepForwardIcon />
-          </Button>
-        </Hint>
+        <HintIconButton
+          type="button"
+          aria-label={`Back ${SEEK_STEP_SECONDS} seconds`}
+          disabled={disabled || duration === 0}
+          onClick={() => skip(-1)}
+        >
+          <StepBackIcon />
+        </HintIconButton>
+        <HintIconButton
+          type="button"
+          aria-label={playRequested ? 'Pause' : 'Play'}
+          variant="light"
+          disabled={disabled}
+          onClick={onTogglePlayback}
+        >
+          <PreviewIcon status={playRequested ? 'playing' : 'paused'} />
+        </HintIconButton>
+        <HintIconButton
+          type="button"
+          aria-label={`Forward ${SEEK_STEP_SECONDS} seconds`}
+          disabled={disabled || duration === 0}
+          onClick={() => skip(1)}
+        >
+          <StepForwardIcon />
+        </HintIconButton>
       </div>
       <div className="justify-self-end">
         <VolumeControl showShortcut={false} />
@@ -468,8 +453,7 @@ function ChapterMarker({
         </button>
       </TooltipTrigger>
       <TooltipContent updatePositionStrategy="always" className="text-center">
-        {draft === null && row.title && <span className="block">{row.title}</span>}
-        <span className="block text-muted-foreground tabular-nums">{formatClock(position)}</span>
+        <ChapterHint title={draft === null ? row.title : ''} startMs={position} />
       </TooltipContent>
     </Tooltip>
   )
@@ -501,6 +485,10 @@ function ChapterFields({
   const later = wholeSecond(start + MS_PER_SECOND, duration)
   const canDecrease = canAdjustTime && earlier < start
   const canIncrease = canAdjustTime && later > start
+  const steps = [
+    { direction: 'earlier', Icon: StepBackIcon, label: 'Subtract one second from', enabled: canDecrease },
+    { direction: 'later', Icon: StepForwardIcon, label: 'Add one second to', enabled: canIncrease },
+  ] as const
 
   function adjustTime(direction: 'earlier' | 'later') {
     if (direction === 'earlier' && canDecrease) onChange({ time: formatClock(earlier) })
@@ -563,28 +551,20 @@ function ChapterFields({
           }}
         />
         <div className="absolute inset-y-0 right-1 flex items-center">
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="rounded-sm hover:bg-foreground/10"
-            aria-label={`Subtract one second from chapter ${number}`}
-            disabled={!canDecrease}
-            onClick={() => adjustTime('earlier')}
-          >
-            <StepBackIcon />
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="rounded-sm hover:bg-foreground/10"
-            aria-label={`Add one second to chapter ${number}`}
-            disabled={!canIncrease}
-            onClick={() => adjustTime('later')}
-          >
-            <StepForwardIcon />
-          </Button>
+          {steps.map(({ direction, Icon, label, enabled }) => (
+            <Button
+              key={direction}
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="rounded-sm hover:bg-foreground/10"
+              aria-label={`${label} chapter ${number}`}
+              disabled={!enabled}
+              onClick={() => adjustTime(direction)}
+            >
+              <Icon />
+            </Button>
+          ))}
         </div>
       </div>
       <div className="relative min-w-0">
@@ -601,18 +581,15 @@ function ChapterFields({
           onChange={(event) => onChange({ title: event.target.value })}
         />
       </div>
-      <Hint label="Remove chapter">
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          aria-label={`Remove chapter ${number}`}
-          disabled={disabled}
-          onClick={onRemove}
-        >
-          <Trash2Icon />
-        </Button>
-      </Hint>
+      <HintIconButton
+        type="button"
+        label="Remove chapter"
+        aria-label={`Remove chapter ${number}`}
+        disabled={disabled}
+        onClick={onRemove}
+      >
+        <Trash2Icon />
+      </HintIconButton>
     </>
   )
 }

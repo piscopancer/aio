@@ -1,6 +1,7 @@
 import { motion, useReducedMotion } from 'motion/react'
 import { type ComponentProps, Fragment, memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { PlayerState, Track, TrackChapter } from '@/bindings'
+import { ChapterHint } from '@/components/chapter-list'
 import { PlayerSlider, useSliderDraft } from '@/components/player-slider'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { formatClock } from '@/lib/format'
@@ -214,7 +215,7 @@ const ChapterMarkers = memo(function ChapterMarkers({
               </TooltipTrigger>
               {!snap && visible && (
                 <TooltipContent className="text-center">
-                  <ChapterHint chapter={chapter} />
+                  <ChapterHint {...chapter} />
                 </TooltipContent>
               )}
             </Tooltip>
@@ -253,7 +254,7 @@ function AnimatedChapterHint({ chapter }: { chapter: TrackChapter }) {
     return () => observer.disconnect()
   }, [chapter.startMs, chapter.title, reducedMotion])
 
-  if (reducedMotion) return <ChapterHint chapter={chapter} />
+  if (reducedMotion) return <ChapterHint {...chapter} />
 
   return (
     <motion.div
@@ -264,17 +265,8 @@ function AnimatedChapterHint({ chapter }: { chapter: TrackChapter }) {
       transition={chapterHintTransition}
     >
       <div ref={measureRef} className="w-max shrink-0">
-        <ChapterHint chapter={chapter} />
+        <ChapterHint {...chapter} />
       </div>
     </motion.div>
-  )
-}
-
-function ChapterHint({ chapter: { title, startMs } }: { chapter: TrackChapter }) {
-  return (
-    <>
-      {title && <span className="block">{title}</span>}
-      <span className="block text-muted-foreground tabular-nums">{formatClock(startMs)}</span>
-    </>
   )
 }

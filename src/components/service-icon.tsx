@@ -31,9 +31,23 @@ const serviceColors = {
 export function linkService(text: string) {
   const trimmed = text.trim()
   if (trimmed.startsWith('spotify:')) return 'spotify'
-  const host = URL.parse(trimmed.includes('://') ? trimmed : `https://${trimmed}`)?.hostname.replace(/^www\./, '')
-  if (host === undefined) return null
+  const url = parseLink(trimmed)
+  return url === null ? null : serviceForHost(linkHost(url))
+}
+
+const parseLink = (link: string) => URL.parse(link.includes('://') ? link : `https://${link}`)
+const linkHost = (url: URL) => url.hostname.replace(/^www\./, '')
+
+function serviceForHost(host: string) {
   return services.find((service) => serviceHosts[service].some((known) => known === host)) ?? null
+}
+
+function webServiceLink(link: string) {
+  const url = parseLink(link)
+  if (url === null || (url.protocol !== 'https:' && url.protocol !== 'http:')) return null
+  const host = linkHost(url)
+  const service = link.startsWith('spotify:') ? 'spotify' : serviceForHost(host)
+  return service === null ? null : { url, host, service }
 }
 
 /** Recognizes the single-song link forms accepted by the downloader. */
@@ -42,10 +56,9 @@ export function isSongLink(text: string) {
   if (link === '' || /\s/.test(link)) return false
   if (link.startsWith('spotify:track:')) return spotifyId.test(link.slice('spotify:track:'.length))
 
-  const service = linkService(link)
-  if (service === null) return false
-  const url = URL.parse(link.includes('://') ? link : `https://${link}`)
-  if (url === null || (url.protocol !== 'https:' && url.protocol !== 'http:')) return false
+  const parsed = webServiceLink(link)
+  if (parsed === null) return false
+  const { url, host, service } = parsed
   const segments = url.pathname.split('/').filter(Boolean)
 
   if (service === 'spotify') {
@@ -55,7 +68,7 @@ export function isSongLink(text: string) {
 
   const [kind, pathId] = segments
   const youtubeId = /^[a-z\d_-]{11}$/i
-  if (url.hostname.replace(/^www\./, '') === 'youtu.be') return youtubeId.test(kind ?? '')
+  if (host === 'youtu.be') return youtubeId.test(kind ?? '')
   if (kind === 'watch') return youtubeId.test(url.searchParams.get('v') ?? '')
   return (kind === 'shorts' || kind === 'embed' || kind === 'live') && youtubeId.test(pathId ?? '')
 }
@@ -65,28 +78,32 @@ export function isPlaylistLink(text: string) {
   const trimmed = text.trim()
   if (trimmed === '' || /\s/.test(trimmed)) return false
   if (trimmed.startsWith('spotify:playlist:')) return spotifyId.test(trimmed.slice('spotify:playlist:'.length))
-  const service = linkService(trimmed)
-  if (service === null) return false
-  const url = URL.parse(trimmed.includes('://') ? trimmed : `https://${trimmed}`)
-  if (url === null || (url.protocol !== 'https:' && url.protocol !== 'http:')) return false
+  const parsed = webServiceLink(trimmed)
+  if (parsed === null) return false
+  const { url, host, service } = parsed
   const [kind, id] = url.pathname.split('/').filter((part) => part !== '' && !part.startsWith('intl-'))
   if (kind !== 'playlist') return false
   if (service === 'spotify') return spotifyId.test(id ?? '')
-  return url.hostname.replace(/^www\./, '') !== 'youtu.be' && /^[a-z\d_-]+$/i.test(url.searchParams.get('list') ?? '')
+  return host !== 'youtu.be' && /^[a-z\d_-]+$/i.test(url.searchParams.get('list') ?? '')
 }
 
 export function isDownloadLink(text: string) {
   return isSongLink(text) || isPlaylistLink(text) || isSpotifyProfileLink(text)
 }
 
+export function readDownloadLink(text: string | null) {
+  const link = text?.trim() ?? ''
+  return isDownloadLink(link) ? link : null
+}
+
 /** Spotify profile links can contain a user-chosen name instead of a catalog ID. */
 export function isSpotifyProfileLink(text: string) {
   const link = text.trim()
-  if (linkService(link) !== 'spotify' || /\s/.test(link)) return false
+  if (/\s/.test(link)) return false
   if (link.startsWith('spotify:user:')) return spotifyUser.test(link.slice('spotify:user:'.length))
-  const url = URL.parse(link.includes('://') ? link : `https://${link}`)
-  if (url === null || (url.protocol !== 'https:' && url.protocol !== 'http:')) return false
-  const segments = url.pathname.split('/').filter(Boolean)
+  const parsed = webServiceLink(link)
+  if (parsed?.service !== 'spotify') return false
+  const segments = parsed.url.pathname.split('/').filter(Boolean)
   const first = segments.findIndex((part) => !part.startsWith('intl-'))
   const [kind, id, section, extra] = segments.slice(first)
   return (

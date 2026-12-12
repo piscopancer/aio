@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
+import { wholeTransferPercent } from '@/components/tool-install'
 import { Button } from '@/components/ui/button'
 import { ExplainOnHover } from '@/components/ui/field-label'
 import { formatBytes } from '@/lib/format'
@@ -15,9 +16,8 @@ function describe(status: UpdateStatus) {
     case 'latest':
       return 'You are on the latest version.'
     case 'downloading': {
-      const progress = status.totalBytes
-        ? `${Math.min(100, Math.floor((status.doneBytes / status.totalBytes) * 100))}%`
-        : formatBytes(status.doneBytes)
+      const percent = wholeTransferPercent(status)
+      const progress = percent === undefined ? formatBytes(status.doneBytes) : `${percent}%`
       return `Downloading version ${status.version}, ${progress}.`
     }
     case 'ready':

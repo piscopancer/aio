@@ -6,9 +6,9 @@ import apricotIcon from '@/assets/apricot-color.svg'
 import type { FoundSong } from '@/bindings'
 import { DownloadsButton } from '@/components/downloads-button'
 import { Hint } from '@/components/hint'
+import { HintIconButton } from '@/components/hint-icon-button'
 import { Search } from '@/components/search'
 import { SettingsDialog } from '@/components/settings-dialog'
-import { Button } from '@/components/ui/button'
 import { BACK_KEYS, FORWARD_KEYS } from '@/lib/layout'
 import { queries } from '@/lib/query'
 
@@ -87,22 +87,20 @@ function ToolButton({
   label,
   keys,
   ...props
-}: Omit<ComponentProps<typeof Button>, 'children'> & {
+}: Omit<ComponentProps<typeof HintIconButton>, 'children'> & {
   icon: LucideIcon
   label: string
   keys?: ComponentProps<typeof Hint>['keys']
 }) {
   return (
-    <Hint label={label} {...(keys && { keys })}>
-      <Button
-        variant="ghost"
-        size="icon"
-        aria-label={label}
-        className="size-9 bg-surface hover:bg-surface-hover"
-        {...props}
-      >
-        <Icon className="size-5" />
-      </Button>
-    </Hint>
+    <HintIconButton
+      label={label}
+      aria-label={label}
+      className="size-9 bg-surface hover:bg-surface-hover"
+      {...(keys && { keys })}
+      {...props}
+    >
+      <Icon className="size-5" />
+    </HintIconButton>
   )
 }

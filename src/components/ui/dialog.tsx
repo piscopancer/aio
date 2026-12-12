@@ -1,12 +1,28 @@
-import { XIcon } from 'lucide-react'
+import { LoaderCircleIcon, XIcon } from 'lucide-react'
 import { Dialog as DialogPrimitive } from 'radix-ui'
-import type { ComponentProps, ComponentType } from 'react'
+import { type ComponentProps, type ComponentType, type ReactNode, useRef } from 'react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 
 export const dialogSurfaceClass = 'overflow-hidden rounded-xl border bg-card'
 export const dialogTitleClass = 'text-2xl leading-tight font-bold'
 export const dialogCloseButtonStyle = { variant: 'ghost', size: 'icon', className: 'hover:bg-accent' } as const
+
+/** Waits for the current overlay to release focus before opening a dialog from it. */
+export function useOpenDialogAfterClose(openDialog: () => void, { restoreFocus = true } = {}) {
+  const pending = useRef(false)
+  return {
+    openAfterClose: () => {
+      pending.current = true
+    },
+    onCloseAutoFocus: (event: Event) => {
+      if (!pending.current) return
+      pending.current = false
+      if (!restoreFocus) event.preventDefault()
+      openDialog()
+    },
+  }
+}
 
 function Dialog(props: ComponentProps<typeof DialogPrimitive.Root>) {
   return <DialogPrimitive.Root data-slot="dialog" {...props} />
@@ -16,8 +32,27 @@ function DialogTrigger(props: ComponentProps<typeof DialogPrimitive.Trigger>) {
   return <DialogPrimitive.Trigger data-slot="dialog-trigger" {...props} />
 }
 
-function DialogClose(props: ComponentProps<typeof DialogPrimitive.Close>) {
-  return <DialogPrimitive.Close data-slot="dialog-close" {...props} />
+function DialogCancel(props: Pick<ComponentProps<typeof Button>, 'disabled' | 'type'>) {
+  return (
+    <DialogPrimitive.Close data-slot="dialog-close" asChild>
+      <Button variant="ghost" {...props}>
+        Cancel
+      </Button>
+    </DialogPrimitive.Close>
+  )
+}
+
+function DialogSaveButton({
+  busy = false,
+  disabled,
+  variant,
+}: Pick<ComponentProps<typeof Button>, 'disabled' | 'variant'> & { busy?: boolean }) {
+  return (
+    <Button type="submit" variant={variant} disabled={disabled || busy}>
+      {busy && <LoaderCircleIcon className="animate-spin" />}
+      Save
+    </Button>
+  )
 }
 
 /** Centered card that never outgrows the window: a column of header, body and footer in which only `DialogBody` scrolls. */
@@ -43,17 +78,28 @@ function DialogContent({ className, children, ...props }: ComponentProps<typeof 
 /** Top band of title and description, divided from the body, with the close cross level with the first line of the title. */
 function DialogHeader({
   className,
+  heading,
   children,
   closeComponent: Close = DialogPrimitive.Close,
   ...props
-}: ComponentProps<'div'> & { closeComponent?: ComponentType<ComponentProps<typeof DialogPrimitive.Close>> }) {
+}: ComponentProps<'div'> & {
+  heading?: ReactNode
+  closeComponent?: ComponentType<ComponentProps<typeof DialogPrimitive.Close>>
+}) {
   return (
     <div
       data-slot="dialog-header"
       className={cn('flex shrink-0 items-start gap-4 border-b px-6 py-5', className)}
       {...props}
     >
-      <div className="flex min-w-0 flex-1 flex-col gap-1">{children}</div>
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        {heading !== undefined && (
+          <DialogPrimitive.Title data-slot="dialog-title" className={dialogTitleClass}>
+            {heading}
+          </DialogPrimitive.Title>
+        )}
+        {children}
+      </div>
       <div className="-mr-2 flex h-lh items-center text-2xl leading-tight">
         <Button asChild {...dialogCloseButtonStyle}>
           <Close>
@@ -78,7 +124,12 @@ function DialogBody({ className, ...props }: ComponentProps<'div'>) {
 }
 
 /** Darker band along the dialog's bottom edge, lying a step below the body, which casts a soft shadow onto its top. */
-function DialogFooter({ className, ...props }: ComponentProps<'div'>) {
+function DialogFooter({
+  className,
+  cancel,
+  children,
+  ...props
+}: ComponentProps<'div'> & { cancel?: true | ComponentProps<typeof DialogCancel> }) {
   return (
     <div
       data-slot="dialog-footer"
@@ -87,15 +138,25 @@ function DialogFooter({ className, ...props }: ComponentProps<'div'>) {
         className,
       )}
       {...props}
-    />
+    >
+      {cancel && <DialogCancel {...(cancel === true ? {} : cancel)} />}
+      {children}
+    </div>
   )
 }
 
-function DialogTitle({ className, ...props }: ComponentProps<typeof DialogPrimitive.Title>) {
+function DialogForm({
+  className,
+  onSubmit,
+  ...props
+}: ComponentProps<'form'> & { onSubmit: NonNullable<ComponentProps<'form'>['onSubmit']> }) {
   return (
-    <DialogPrimitive.Title
-      data-slot="dialog-title"
-      className={cn(dialogTitleClass, className)}
+    <form
+      className={cn('flex min-h-0 flex-col', className)}
+      onSubmit={(event) => {
+        event.preventDefault()
+        onSubmit(event)
+      }}
       {...props}
     />
   )
@@ -114,11 +175,11 @@ function DialogDescription({ className, ...props }: ComponentProps<typeof Dialog
 export {
   Dialog,
   DialogBody,
-  DialogClose,
   DialogContent,
   DialogDescription,
   DialogFooter,
+  DialogForm,
   DialogHeader,
-  DialogTitle,
+  DialogSaveButton,
   DialogTrigger,
 }

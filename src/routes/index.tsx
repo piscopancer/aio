@@ -3,15 +3,14 @@ import { createFileRoute, Link } from '@tanstack/react-router'
 import { ArrowDownAZIcon, ArrowDownWideNarrowIcon, Music2Icon } from 'lucide-react'
 import { useState } from 'react'
 import type { Folder, HomeEntry, PlaybackContext } from '@/bindings'
-import { Count } from '@/components/count'
 import { EmptyLibrary } from '@/components/empty-state'
 import { GenreArtwork } from '@/components/genre-artwork'
-import { AlbumCard, ArtistCard, PlaylistCard, TrackCard } from '@/components/library-cards'
+import { AlbumCard, ArtistCard, PlaylistCard, SongCountBadge, TrackCard } from '@/components/library-cards'
 import { LibrarySearchField } from '@/components/library-search-field'
 import { CardRow, MediaCard, cardLinkClass } from '@/components/media-card'
-import { OverlayBadge } from '@/components/overlay-badge'
 import { Button } from '@/components/ui/button'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger, SortMenuItem } from '@/components/ui/dropdown-menu'
+import { ScreenReaderStatus } from '@/components/ui/screen-reader-status'
 import { collectionDragProps } from '@/lib/dnd'
 import { trackLocationContext } from '@/lib/locate'
 import { queries } from '@/lib/query'
@@ -81,11 +80,7 @@ function HomeGenres() {
 
   return (
     <section>
-      {!cards[0]?.match && (
-        <p role="status" className="sr-only">
-          No matching genres
-        </p>
-      )}
+      {!cards[0]?.match && <ScreenReaderStatus>No matching genres</ScreenReaderStatus>}
       <CardRow
         header={<h2 className="text-3xl font-bold">Genres</h2>}
         scrollResetKey={`${order}:${query}`}
@@ -100,14 +95,9 @@ function HomeGenres() {
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
                 {GENRE_ORDERS.map(({ key, label, icon: Icon }) => (
-                  <DropdownMenuItem
-                    key={key}
-                    className={key === order ? 'bg-accent' : 'focus:bg-foreground/5'}
-                    onSelect={() => setOrder(key)}
-                  >
-                    <Icon className={cn(key === order && 'text-foreground')} />
+                  <SortMenuItem key={key} active={key === order} icon={Icon} onSelect={() => setOrder(key)}>
                     {label}
-                  </DropdownMenuItem>
+                  </SortMenuItem>
                 ))}
               </DropdownMenuContent>
             </DropdownMenu>
@@ -126,11 +116,7 @@ function HomeGenres() {
               title={name}
               cover={<GenreArtwork covers={covers} />}
               subtitle={null}
-              coverDetails={
-                <OverlayBadge placement="top-left" className="z-10">
-                  <Count kind="songs" value={trackCount} />
-                </OverlayBadge>
-              }
+              coverDetails={<SongCountBadge value={trackCount} />}
               link={
                 <Link to="/genres/$genreName" params={{ genreName: name }} aria-label={name} className={cardLinkClass} />
               }

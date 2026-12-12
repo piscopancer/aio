@@ -1,20 +1,25 @@
 import { ArrowRightIcon } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { type ReactNode, useState } from 'react'
 import { Marquee } from '@/components/marquee'
 import { pageHeaderCoverSize } from '@/components/page-header'
 import { Button } from '@/components/ui/button'
-import {
-  DialogBody,
-  DialogClose,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
+import { DialogBody, DialogContent, DialogFooter, DialogHeader } from '@/components/ui/dialog'
 
 const titleCapsuleClass = 'grid min-w-0 items-center rounded-full px-3'
 
 type MergeItem = { title: string; artwork: ReactNode }
+
+export function useMergeTarget<T>(onClose: () => void) {
+  const [target, setTarget] = useState<T | null>(null)
+
+  function changeOpen(open: boolean, pending: boolean) {
+    if (open || pending) return
+    if (target === null) onClose()
+    else setTarget(null)
+  }
+
+  return { target, setTarget, changeOpen }
+}
 
 export function MergeDialogContent({
   title,
@@ -31,9 +36,7 @@ export function MergeDialogContent({
 }) {
   return (
     <DialogContent aria-describedby={undefined} className="max-w-lg">
-      <DialogHeader>
-        <DialogTitle>{title}</DialogTitle>
-      </DialogHeader>
+      <DialogHeader heading={title} />
       <DialogBody>
         <div className="grid w-full max-w-92 gap-y-3 self-center">
           <div
@@ -56,12 +59,7 @@ export function MergeDialogContent({
           </div>
         </div>
       </DialogBody>
-      <DialogFooter>
-        <DialogClose asChild>
-          <Button variant="ghost" disabled={pending}>
-            Cancel
-          </Button>
-        </DialogClose>
+      <DialogFooter cancel={{ disabled: pending }}>
         <Button variant="light" disabled={pending} onClick={onMerge}>
           Merge
         </Button>

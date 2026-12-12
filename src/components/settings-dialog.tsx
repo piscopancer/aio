@@ -5,9 +5,9 @@ import { DownloadSettings } from '@/components/download-settings'
 import { PlaybackSettings } from '@/components/playback-settings'
 import { TraySettings } from '@/components/tray-settings'
 import { UpdateSection } from '@/components/update-section'
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
-import { ActiveTabPill, tabPillClass, tabPillListClass } from '@/components/ui/tab-pills'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Dialog, DialogContent, DialogHeader, DialogTrigger } from '@/components/ui/dialog'
+import { PillTabsTrigger, tabPillListClass } from '@/components/ui/tab-pills'
+import { Tabs, TabsContent, TabsList } from '@/components/ui/tabs'
 import { createDialogHistory } from '@/lib/dialog-history'
 import { cn } from '@/lib/utils'
 
@@ -45,11 +45,10 @@ function SettingsTabs({ active, onChange }: { active: SettingsTab; onChange: (ta
     >
       <TabsList aria-label="Settings sections" className={cn(tabPillListClass, 'self-start')}>
         {sections.map(({ value, label, icon: Icon }) => (
-          <TabsTrigger key={value} value={value} className={cn(tabPillClass, 'py-0 data-[state=active]:bg-transparent')}>
-            {active === value && <ActiveTabPill layoutId="settings-tab-chip" />}
+          <PillTabsTrigger key={value} value={value} activeLayoutId={active === value ? 'settings-tab-chip' : undefined}>
             <Icon />
             {label}
-          </TabsTrigger>
+          </PillTabsTrigger>
         ))}
       </TabsList>
       {sections.map(({ value, content: Content }) => (
@@ -75,9 +74,7 @@ export function SettingsDialog({ children }: { children: ReactNode }) {
     >
       <DialogTrigger asChild>{children}</DialogTrigger>
       <DialogContent aria-describedby={undefined} className="h-[calc(100dvh-4rem)] max-w-2xl bg-background">
-        <DialogHeader>
-          <DialogTitle>Settings</DialogTitle>
-        </DialogHeader>
+        <DialogHeader heading="Settings" />
         {view !== undefined && <SettingsTabs active={view.tab} onChange={(tab) => update(() => ({ tab }))} />}
       </DialogContent>
     </Dialog>

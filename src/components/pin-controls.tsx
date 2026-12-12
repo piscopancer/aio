@@ -1,8 +1,7 @@
 import { PinIcon, PinOffIcon } from 'lucide-react'
 import type { PinTarget } from '@/bindings'
-import { Hint } from '@/components/hint'
+import { HintIconButton } from '@/components/hint-icon-button'
 import { OverlayBadge } from '@/components/overlay-badge'
-import { Button } from '@/components/ui/button'
 import { ContextMenuItem } from '@/components/ui/context-menu'
 import { usePinToggle } from '@/lib/pins'
 import { cn } from '@/lib/utils'
@@ -49,16 +48,13 @@ export function PinMenuItem({ target }: { target: PinTarget }) {
 export function PinButton({ target }: { target: PinTarget }) {
   const { pinned, toggle } = usePinToggle(target)
   return (
-    <Hint label={pinned ? 'Unpin' : 'Pin'}>
-      <Button
-        variant="ghost"
-        size="icon"
-        aria-pressed={pinned}
-        onClick={toggle}
-        className={cn('size-10', pinned ? 'text-primary hover:text-primary' : 'text-muted-foreground')}
-      >
-        <PinIcon className={cn('size-6', pinned && 'fill-current')} />
-      </Button>
-    </Hint>
+    <HintIconButton
+      label={pinned ? 'Unpin' : 'Pin'}
+      aria-pressed={pinned}
+      onClick={toggle}
+      className={cn('size-10', pinned ? 'text-primary hover:text-primary' : 'text-muted-foreground')}
+    >
+      <PinIcon className={cn('size-6', pinned && 'fill-current')} />
+    </HintIconButton>
   )
 }

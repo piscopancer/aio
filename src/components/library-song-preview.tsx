@@ -1,14 +1,14 @@
 import { useQuery } from '@tanstack/react-query'
-import { CheckIcon, LocateFixedIcon } from 'lucide-react'
-import { type ComponentProps, type ReactElement, useEffect, useRef, useState } from 'react'
+import { CheckIcon } from 'lucide-react'
+import { type ComponentProps, type FocusEvent, type PointerEvent, type ReactElement, useEffect, useRef, useState } from 'react'
 import type { Track } from '@/bindings'
 import { Cover } from '@/components/cover'
-import { Hint } from '@/components/hint'
-import { Marquee } from '@/components/marquee'
+import { JumpToTrackButton } from '@/components/jump-to-track-button'
 import { OverlayBadge } from '@/components/overlay-badge'
+import { PlayerTrackText } from '@/components/player-track-text'
 import { trackRowCoverClass, trackRowStyle } from '@/components/track-row-layout'
-import { Button } from '@/components/ui/button'
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
+import { credit } from '@/lib/format'
 import { trackLocationContext, useLocateTrack } from '@/lib/locate'
 import { queries } from '@/lib/query'
 
@@ -53,6 +53,12 @@ export function LibrarySongPreview({
   }
   const inside = (target: EventTarget | null) =>
     target instanceof Node && (anchor.current?.contains(target) || content.current?.contains(target))
+  const onPointerLeave = (event: PointerEvent) => {
+    if (!inside(event.relatedTarget) && !content.current?.contains(document.activeElement)) schedule(false)
+  }
+  const onBlur = (event: FocusEvent) => {
+    if (!inside(event.relatedTarget)) schedule(false)
+  }
 
   return (
     <Popover
@@ -70,13 +76,9 @@ export function LibrarySongPreview({
         onPointerEnter={(event) => {
           if (event.pointerType !== 'touch') schedule(true)
         }}
-        onPointerLeave={(event) => {
-          if (!inside(event.relatedTarget) && !content.current?.contains(document.activeElement)) schedule(false)
-        }}
+        onPointerLeave={onPointerLeave}
         onFocus={anchorToDownload ? undefined : () => schedule(true)}
-        onBlur={(event) => {
-          if (!inside(event.relatedTarget)) schedule(false)
-        }}
+        onBlur={onBlur}
       >
         {children}
       </PopoverAnchor>
@@ -94,12 +96,8 @@ export function LibrarySongPreview({
           if (inside(event.target)) event.preventDefault()
         }}
         onPointerEnter={() => clearTimeout(timer.current)}
-        onPointerLeave={(event) => {
-          if (!inside(event.relatedTarget) && !content.current?.contains(document.activeElement)) schedule(false)
-        }}
-        onBlur={(event) => {
-          if (!inside(event.relatedTarget)) schedule(false)
-        }}
+        onPointerLeave={onPointerLeave}
+        onBlur={onBlur}
       >
         <LibrarySongPreviewContent tracks={tracks} onLocate={onLocate} />
       </PopoverContent>
@@ -122,27 +120,16 @@ function LibrarySongPreviewContent({
         {tracks.map((track) => (
           <li key={track.id} className="flex min-w-0 shrink-0 items-center gap-3" style={trackRowStyle}>
             <Cover src={track.cover} kind="track" className={trackRowCoverClass} />
-            <div className="flex min-w-0 flex-1 flex-col">
-              <Marquee play="always" className="text-sm font-medium">{track.title}</Marquee>
-              <Marquee play="always" className="text-xs text-muted-foreground">
-                {track.artists.map(({ name }) => name).join(', ')}
-              </Marquee>
-            </div>
-            <Hint label="Jump to" contentClassName="z-70">
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                aria-label={`Jump to ${track.title}`}
-                className="text-subtle-foreground hover:bg-foreground/10"
-                onClick={() => {
-                  onLocate?.()
-                  locate(trackLocationContext(track, folders), track.id, { replace: onLocate === undefined })
-                }}
-              >
-                <LocateFixedIcon />
-              </Button>
-            </Hint>
+            <PlayerTrackText title={track.title} artists={credit(track.artists)} className="flex-1" />
+            <JumpToTrackButton
+              type="button"
+              aria-label={`Jump to ${track.title}`}
+              contentClassName="z-70"
+              onClick={() => {
+                onLocate?.()
+                locate(trackLocationContext(track, folders), track.id, { replace: onLocate === undefined })
+              }}
+            />
           </li>
         ))}
       </ul>

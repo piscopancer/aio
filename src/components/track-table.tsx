@@ -2,7 +2,6 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { millisecondsInMinute } from 'date-fns/constants'
 import {
-  ClockIcon,
   EyeOffIcon,
   type LucideIcon,
   PauseIcon,
@@ -25,21 +24,21 @@ import {
 import type { Album, DownloadView, PlaybackContext, Presence, Track, TrackId } from '@/bindings'
 import { ArtistLinks } from '@/components/artist-menu'
 import { Cover, SourceCover } from '@/components/cover'
-import { downloadButtonPercent, isActive, stageLabel } from '@/components/downloads-button'
 import { Equalizer } from '@/components/equalizer'
 import { Hint } from '@/components/hint'
 import { Marquee } from '@/components/marquee'
 import { RecycleTrackDialog, TrackMenu, copyTrackFiles } from '@/components/track-menu'
 import { selectedTrackRowClass, trackRowCoverClass, trackRowHeight } from '@/components/track-row-layout'
-import { AddedTime, TrackSortHeader } from '@/components/track-table-cells'
+import { AddedTime, TrackDuration, TrackSortHeader, trackSortColumns } from '@/components/track-table-cells'
 import { type TrackRowStatus, trackArtistText, trackTitleColor } from '@/components/track-text'
+import { ScreenReaderStatus } from '@/components/ui/screen-reader-status'
 import { isNativeTrackDrag, trackDragProps } from '@/lib/dnd'
-import { formatClock } from '@/lib/format'
+import { isActiveDownload, songDownloadProgress } from '@/lib/downloads'
 import { useLocateRequest } from '@/lib/locate'
 import { contextKey, currentItem, player, sameContext, showOrder, usePlayer } from '@/lib/player'
 import { mutations, queries } from '@/lib/query'
 import { matcher, matchesFirst, trackMatcher } from '@/lib/search'
-import { emptyTrackSelection, selectAllTracks, selectTrack } from '@/lib/track-selection'
+import { useTrackSelection } from '@/lib/track-selection'
 import { type TrackSortKey, artistTrackOrder, cycleTrackSort, sortTracks, useTrackSorts } from '@/lib/track-sort'
 import { cn } from '@/lib/utils'
 import { ViewVisibilityContext, useMainListVirtualizer } from '@/lib/virtual'
@@ -50,6 +49,9 @@ const columns = {
   album: 'grid-cols-[2.5rem_minmax(0,1fr)_4.5rem]',
   withAdded: 'grid-cols-[2.5rem_minmax(0,6fr)_minmax(0,4fr)_4.5rem_8rem]',
 } as const
+
+const titleCellClass = 'flex min-w-0 items-center gap-3'
+const titleTextClass = 'flex min-w-0 flex-col'
 
 type DropEdge = 'before' | 'after'
 
@@ -86,7 +88,7 @@ export function useTrackDownloads(includes: (download: DownloadView) => boolean)
   const { data = noDownloads } = useQuery({
     ...queries.downloads(),
     select: (downloads) =>
-      downloads.filter((download) => isActive(download.stage) && includes(download)).map(trackDownload),
+      downloads.filter((download) => isActiveDownload(download.stage) && includes(download)).map(trackDownload),
   })
   return data
 }
@@ -165,21 +167,21 @@ function TrackTableView({
       trackRows.map(({ item }) => item.id),
     )
   }, [context, sort, grouped, trackRows, visible])
-  const { listRef, items, totalSize, scrollMargin, centerRow } = useMainListVirtualizer(rows.length, trackRowHeight)
-  const [selection, setSelection] = useState(emptyTrackSelection)
+  const { listRef, items, totalSize, rowTransform, centerRow } = useMainListVirtualizer(rows.length, trackRowHeight)
+  const { selected, select, selectOnly, selectAll, clear } = useTrackSelection(trackRows)
   const [recycling, setRecycling] = useState<readonly Track[] | null>(null)
   const { mutate: removeFromPlaylist } = useMutation(mutations.removeFromPlaylist())
   const selectedTracks = useMemo(
-    () => trackRows.flatMap(({ item }) => (selection.ids.has(item.id) ? [item] : [])),
-    [trackRows, selection.ids],
+    () => trackRows.flatMap(({ item }) => (selected.has(item.id) ? [item] : [])),
+    [trackRows, selected],
   )
 
   const selectRow = useCallback(
     (id: TrackId, event: MouseEvent<HTMLDivElement>) => {
       listRef.current?.focus({ preventScroll: true })
-      setSelection((previous) => selectTrack(previous, trackRows, id, event))
+      select(id, event)
     },
-    [listRef, trackRows],
+    [listRef, select],
   )
 
   const handleSelectionKeys = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -188,13 +190,13 @@ function TrackTableView({
     const withControl = event.ctrlKey || event.metaKey
     if (withControl && event.code === 'KeyA') {
       event.preventDefault()
-      setSelection(selectAllTracks(trackRows))
+      selectAll()
     } else if (withControl && event.code === 'KeyC' && selectedTracks.length > 0) {
       event.preventDefault()
       if (!event.repeat) copyTrackFiles(selectedTracks)
     } else if (!withControl && event.key === 'Escape' && selectedTracks.length > 0) {
       event.preventDefault()
-      setSelection(emptyTrackSelection)
+      clear()
     } else if (!withControl && event.key === 'Delete' && selectedTracks.length > 0) {
       event.preventDefault()
       if (event.repeat) return
@@ -214,20 +216,16 @@ function TrackTableView({
     const index = rows.findIndex(({ item }) => !('kind' in item) && item.id === locate.trackId)
     if (index < 0) return
     useLocateRequest.setState({ request: null })
-    setSelection({ ids: new Set([locate.trackId]), anchor: locate.trackId })
+    selectOnly(locate.trackId)
     centerRow(index)
-  }, [locate, key, rows, centerRow, visible])
+  }, [locate, key, rows, selectOnly, centerRow, visible])
   const playlistReorder = usePlaylistReorder(context, tracks)
   // drag positions refer to the playlist's own order, so pause reordering while the table groups matches
   const reorder = sort === undefined && !grouped ? playlistReorder : undefined
 
   return (
     <div className="px-6 pb-10">
-      {rows[0]?.match === false && (
-        <p role="status" className="sr-only">
-          No matching songs
-        </p>
-      )}
+      {rows[0]?.match === false && <ScreenReaderStatus>No matching songs</ScreenReaderStatus>}
       <div
         className={cn(
           'sticky top-0 z-10 -mx-6 mb-2 grid h-9 items-center gap-4 border-b bg-surface px-10 text-sm text-muted-foreground',
@@ -235,22 +233,17 @@ function TrackTableView({
         )}
       >
         <span className="text-center">#</span>
-        <TrackSortHeader onSort={onSort} column="title" sort={sort} label="Title">
-          Title
-        </TrackSortHeader>
-        {layout !== 'album' && (
-          <TrackSortHeader onSort={onSort} column="album" sort={sort} label="Album">
-            Album
-          </TrackSortHeader>
-        )}
-        <TrackSortHeader onSort={onSort} column="duration" sort={sort} label="Duration" align="end" className="pr-6">
-          <ClockIcon className="size-4" />
-        </TrackSortHeader>
-        {showAdded && (
-          <TrackSortHeader onSort={onSort} column="fileCreatedAt" sort={sort} label="Added" align="end" className="pr-6">
-            Added
-          </TrackSortHeader>
-        )}
+        {trackSortColumns
+          .filter(({ column }) => (column !== 'album' || layout !== 'album') && (column !== 'fileCreatedAt' || showAdded))
+          .map(({ column, align }) => (
+            <TrackSortHeader
+              key={column}
+              onSort={onSort}
+              column={column}
+              sort={sort}
+              className={align === 'end' ? 'pr-6' : undefined}
+            />
+          ))}
       </div>
       <div
         ref={listRef}
@@ -270,10 +263,7 @@ function TrackTableView({
             <div
               key={'kind' in track ? `download-${track.id}` : track.id}
               className="absolute top-0 left-0 w-full"
-              style={{
-                height: trackRowHeight,
-                transform: `translateY(${item.start - scrollMargin}px)`,
-              }}
+              style={{ height: trackRowHeight, transform: rowTransform(item.start) }}
             >
               {'kind' in track ? (
                 <DownloadingTrackRow download={track} layout={layout} dimmed={!match} />
@@ -284,8 +274,8 @@ function TrackTableView({
                   layout={layout}
                   now={now}
                   position={layout === 'album' ? (track.trackNo ?? item.index + 1) : item.index + 1}
-                  selected={selection.ids.has(track.id)}
-                  selection={selection.ids.has(track.id) && selectedTracks.length > 1 ? selectedTracks : undefined}
+                  selected={selected.has(track.id)}
+                  selection={selected.has(track.id) && selectedTracks.length > 1 ? selectedTracks : undefined}
                   dimmed={!match}
                   dropEdge={reorder?.drop?.trackId === track.id ? reorder.drop.edge : undefined}
                   reorder={reorder?.handlers}
@@ -322,13 +312,13 @@ const DownloadingTrackRow = memo(function DownloadingTrackRow({
     ...queries.downloads(),
     select: (downloads) => downloads.find(({ id }) => id === download.id)?.stage,
   })
-  if (stage === undefined || !isActive(stage)) return null
-  const percent = downloadButtonPercent(stage)
+  if (stage === undefined || !isActiveDownload(stage)) return null
+  const { label, percent } = songDownloadProgress(stage)
 
   return (
     <div className={cn('size-full', dimmed && 'opacity-35')}>
       <div className={cn('grid size-full items-center gap-4 rounded-md px-4 motion-safe:animate-pulse', columns[layout])}>
-        <Hint label={stageLabel(stage)}>
+        <Hint label={label}>
           <button
             type="button"
             aria-label={`Cancel downloading ${download.title}`}
@@ -361,17 +351,15 @@ const DownloadingTrackRow = memo(function DownloadingTrackRow({
             />
           </button>
         </Hint>
-        <div className="flex min-w-0 items-center gap-3">
+        <div className={titleCellClass}>
           {layout !== 'album' && <SourceCover source={download.cover} className={trackRowCoverClass} />}
-          <div className="flex min-w-0 flex-col">
+          <div className={titleTextClass}>
             <Marquee className="text-base">{download.title}</Marquee>
             {download.artist !== '' && <Marquee className={trackArtistText}>{download.artist}</Marquee>}
           </div>
         </div>
         {layout !== 'album' && <Marquee className="text-sm text-muted-foreground">{download.album}</Marquee>}
-        <span className="pr-4 text-right text-sm text-muted-foreground tabular-nums">
-          {download.durationMs === null ? null : formatClock(download.durationMs)}
-        </span>
+        <TrackDuration durationMs={download.durationMs} />
       </div>
     </div>
   )
@@ -446,9 +434,9 @@ const TrackRow = memo(function TrackRow({
         ) : (
           <UnplayableMark presence={track.presence} />
         )}
-        <div className="flex min-w-0 items-center gap-3">
+        <div className={titleCellClass}>
           {layout !== 'album' && <Cover src={track.cover} kind="track" className={trackRowCoverClass} />}
-          <div className="flex min-w-0 flex-col">
+          <div className={titleTextClass}>
             <Marquee className={cn('text-base', trackTitleColor[status])}>{track.title}</Marquee>
             <ArtistLinks artists={track.artists} className={trackArtistText} />
           </div>
@@ -464,9 +452,7 @@ const TrackRow = memo(function TrackRow({
               </Link>
             </Marquee>
           ))}
-        <span className="pr-4 text-right text-sm text-muted-foreground tabular-nums">
-          {formatClock(track.durationMs)}
-        </span>
+        <TrackDuration durationMs={track.durationMs} />
         {layout === 'withAdded' && track.fileCreatedAt !== null && (
           <AddedTime timestamp={track.fileCreatedAt} now={now} />
         )}

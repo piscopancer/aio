@@ -1,4 +1,5 @@
-import type { ComponentProps } from 'react'
+import type { ComponentProps, ReactNode } from 'react'
+import { ClearButton } from '@/components/ui/clear-button'
 import { cn } from '@/lib/utils'
 
 function Input({ className, type, ...props }: ComponentProps<'input'>) {
@@ -15,4 +16,19 @@ function Input({ className, type, ...props }: ComponentProps<'input'>) {
   )
 }
 
-export { Input }
+function InputFrame({
+  art,
+  onClear,
+  children,
+  ...props
+}: ComponentProps<'div'> & { art?: ReactNode; onClear?: (() => void) | undefined }) {
+  return (
+    <div className="relative flex items-center" {...props}>
+      {art !== undefined && <div className="pointer-events-none absolute left-1.5 size-6 *:size-full">{art}</div>}
+      {children}
+      {onClear !== undefined && <ClearButton onClear={onClear} />}
+    </div>
+  )
+}
+
+export { Input, InputFrame }

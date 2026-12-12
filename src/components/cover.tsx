@@ -135,9 +135,17 @@ function AlbumArtwork({ src, albumId }: { src: string; albumId: AlbumId | null }
   )
 }
 
-/** Artwork of a download, from the site or from a picked file, or a track icon when there is none. */
-export function SourceCover({ source, className }: { source: CoverSource | null; className?: string | undefined }) {
-  if (source === null) return <Cover src={null} kind="track" className={className} />
+/** Artwork from the site or a picked file, with an icon for items without artwork. */
+export function SourceCover({
+  source,
+  className,
+  fallbackKind = 'track',
+}: {
+  source: CoverSource | null
+  className?: string | undefined
+  fallbackKind?: ComponentProps<typeof Cover>['kind']
+}) {
+  if (source === null) return <Cover src={null} kind={fallbackKind} className={className} />
   return (
     <img
       src={source.kind === 'web' ? source.url : coverSrc(source.path)}

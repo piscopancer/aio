@@ -1,10 +1,9 @@
-import { useIsMutating, useMutation, useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { LoaderCircleIcon } from 'lucide-react'
 import type { DownloadRequest, DownloadView, FoundSong } from '@/bindings'
 import { DownloadButton, DownloadProgressButton, downloadButtonSize } from '@/components/download-progress-button'
-import { downloadButtonPercent, isActive, stageLabel } from '@/components/downloads-button'
 import { Hint } from '@/components/hint'
-import { foundDownloadRequest } from '@/lib/downloads'
+import { foundDownloadRequest, isActiveDownload, songDownloadProgress, useDownloadStart } from '@/lib/downloads'
 import { mutations, queries } from '@/lib/query'
 import { cn } from '@/lib/utils'
 
@@ -15,7 +14,7 @@ function indexSongDownloads(downloads: readonly DownloadView[]) {
   const active = new Map<DownloadView['videoUrl'], DownloadView>()
   for (const download of downloads) {
     latest.set(download.videoUrl, download)
-    if (isActive(download.stage)) active.set(download.videoUrl, download)
+    if (isActiveDownload(download.stage)) active.set(download.videoUrl, download)
   }
   return { latest, active }
 }
@@ -47,16 +46,14 @@ export function SongDownloadButton({
   showDownloadHint?: boolean
   className?: string
 }) {
-  const options = mutations.startDownload(song.videoUrl, { resolveMissingArtists: true })
-  const start = useMutation(options)
-  const starting = useIsMutating({ mutationKey: options.mutationKey }) > 0
+  const { start, starting } = useDownloadStart(mutations.startDownload(song.videoUrl, { resolveMissingArtists: true }))
   const cancel = useMutation(mutations.cancelDownload())
   const { data: download } = useQuery({
     ...queries.downloads(),
     select: (downloads) => {
       const { latest, active } = songDownloadIndex(downloads)
       const match = (activeDownloadsOnly ? active : latest).get(song.videoUrl)
-      if (match !== undefined && isActive(match.stage)) return { id: match.id, stage: match.stage }
+      if (match !== undefined && isActiveDownload(match.stage)) return { id: match.id, stage: match.stage }
       return undefined
     },
   })
@@ -65,8 +62,7 @@ export function SongDownloadButton({
     return (
       <DownloadProgressButton
         title={song.title}
-        label={stageLabel(stage)}
-        percent={downloadButtonPercent(stage)}
+        {...songDownloadProgress(stage)}
         onCancel={() => cancel.mutate(id)}
         canceling={cancel.isPending}
         className={className}
@@ -85,7 +81,7 @@ export function SongDownloadButton({
       onClick={(event) => {
         event.stopPropagation()
         if (!starting) {
-          start.mutate(foundDownloadRequest(song, folder, playlistIds))
+          start(foundDownloadRequest(song, folder, playlistIds))
         }
       }}
     >

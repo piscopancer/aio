@@ -19,9 +19,10 @@ import {
   SlidersHorizontalIcon,
   type LucideIcon,
 } from 'lucide-react'
-import { type ReactNode, useId, useState } from 'react'
+import { Fragment, type ReactNode, useId, useState } from 'react'
 import type { AudioStreamInfo, Track, TrackFileInfo } from '@/bindings'
 import { ArtistLinkList } from '@/components/artist-menu'
+import { ChapterList, chapterPopoverProps } from '@/components/chapter-list'
 import { Cover } from '@/components/cover'
 import { CoverGradient } from '@/components/cover-gradient'
 import { Halftone } from '@/components/halftone'
@@ -29,11 +30,12 @@ import { Hint } from '@/components/hint'
 import { Marquee } from '@/components/marquee'
 import { OverlayBadge } from '@/components/overlay-badge'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogHeader } from '@/components/ui/dialog'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { ScrollArea } from '@/components/ui/scroll-area'
-import { ActiveTabPill, tabPillClass, tabPillListClass } from '@/components/ui/tab-pills'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { PillTabsTrigger, tabPillListClass } from '@/components/ui/tab-pills'
+import { Tabs, TabsContent, TabsList } from '@/components/ui/tabs'
+import { TextSkeletonLine } from '@/components/ui/text-skeleton'
 import { reportError } from '@/lib/errors'
 import { formatBytes, formatClock, plural } from '@/lib/format'
 import { queries } from '@/lib/query'
@@ -63,9 +65,7 @@ export function TrackInfoDialog({ track, onClose }: { track: Track; onClose: () 
   return (
     <Dialog open onOpenChange={onClose}>
       <DialogContent className="h-dvh w-[calc(100%-2rem)] max-w-[600px]" aria-describedby={undefined}>
-        <DialogHeader className={loading ? 'invisible' : undefined}>
-          <DialogTitle>Song info</DialogTitle>
-        </DialogHeader>
+        <DialogHeader heading="Song info" className={loading ? 'invisible' : undefined} />
         <ScrollArea className="min-h-0 flex-1" aria-busy={loading}>
           <div className="relative isolate flex flex-col items-center gap-3 overflow-hidden px-6 pt-6 pb-5 text-center">
             {track.cover !== null && <CoverGradient cover={track.cover} />}
@@ -78,13 +78,9 @@ export function TrackInfoDialog({ track, onClose }: { track: Track; onClose: () 
               <>
                 <div aria-hidden className={cn(coverFrameClass, 'skeleton-pulse')} />
                 <div aria-hidden className="w-full">
-                  <div className="flex h-lh items-center justify-center text-xl">
-                    <div className="skeleton-pulse h-[1em] w-3/5 rounded-sm" />
-                  </div>
+                  <TextSkeletonLine barClassName="w-3/5" className="h-lh justify-center text-xl" />
                   {track.artists.length > 0 && (
-                    <div className="flex h-lh items-center justify-center text-sm">
-                      <div className="skeleton-pulse h-[1em] w-2/5 rounded-sm" />
-                    </div>
+                    <TextSkeletonLine barClassName="w-2/5" className="h-lh justify-center text-sm" />
                   )}
                 </div>
               </>
@@ -203,15 +199,15 @@ function AudioProperties({ info }: { info: TrackFileInfo }) {
         {info.audioStreams.map(({ index }, position) => {
           const value = String(index)
           return (
-            <TabsTrigger
+            <PillTabsTrigger
               key={index}
               value={value}
               disabled={info.audioStreams.length === 1}
-              className={cn(tabPillClass, 'py-0 disabled:pointer-events-none data-[state=active]:bg-transparent')}
+              activeLayoutId={activeStream === value ? tabPillId : undefined}
+              className="disabled:pointer-events-none"
             >
-              {activeStream === value && <ActiveTabPill layoutId={tabPillId} />}
               Track {position + 1}
-            </TabsTrigger>
+            </PillTabsTrigger>
           )
         })}
       </TabsList>
@@ -295,27 +291,21 @@ function ChapterListPopover({ chapters }: { chapters: NonNullable<TrackFileInfo[
           </Button>
         </PopoverTrigger>
       </Hint>
-      <PopoverContent
-        side="top"
-        align="center"
-        aria-label="Chapters"
-        className="w-72 max-w-(--radix-popover-content-available-width)"
-      >
+      <PopoverContent {...chapterPopoverProps} align="center">
         {chapters.length === 0 ? (
           <p className="px-2 py-1.5 text-center text-sm text-muted-foreground">{count}</p>
         ) : (
           <ScrollArea viewportClassName="max-h-[min(16rem,calc(var(--radix-popover-content-available-height)_-_1rem))]">
-            <ol className="grid grid-cols-[auto_minmax(0,1fr)] gap-y-0.5">
-              {chapters.map(({ startMs, title }, index) => (
-                <li
-                  key={`${startMs}-${index}`}
-                  className="col-span-full grid grid-cols-subgrid items-start gap-x-3 px-2 py-1.5 text-sm"
-                >
-                  <span className="tabular-nums">{formatClock(startMs)}</span>
+            <ChapterList
+              chapters={chapters}
+              rowClassName="items-start gap-x-3 px-2 py-1.5 text-sm"
+              renderChapter={({ title }, _index, time) => (
+                <>
+                  {time}
                   <span className="wrap-anywhere">{title}</span>
-                </li>
-              ))}
-            </ol>
+                </>
+              )}
+            />
           </ScrollArea>
         )}
       </PopoverContent>
@@ -342,93 +332,85 @@ function SignalFlow({ stream }: { stream: AudioStreamInfo }) {
   ]
     .filter(Boolean)
     .join(' / ')
-  const hasInput = channels !== null || channelLayout !== null || resolution !== ''
-  const hasEncoding = [codec, codecProfile, compression, encoder, bitrateMode].some((value) => value !== null)
-  if (!hasInput && !hasEncoding && bitrateKbps === null) return null
+  const stages = [
+    {
+      title: 'Input',
+      fields: [
+        {
+          icon: CircleDashedIcon,
+          label: 'Channels',
+          description: 'The number of audio channels in a stream.',
+          value: channels,
+        },
+        {
+          icon: AudioLinesIcon,
+          label: 'Channel layout',
+          description: 'How channels are assigned to speaker positions.',
+          value: channelLayout,
+        },
+        {
+          icon: ScalingIcon,
+          label: 'Bit depth / Sample rate',
+          description: 'Bits per audio sample and the number of samples per second.',
+          value: resolution || null,
+        },
+      ],
+    },
+    {
+      title: 'Encoding',
+      fields: [
+        { icon: FileAudioIcon, label: 'Codec', description: 'The method used to encode the audio.', value: codec },
+        {
+          icon: SlidersHorizontalIcon,
+          label: 'Bitrate mode',
+          description: 'Whether the bitrate stays constant or changes during playback.',
+          value: bitrateMode === null ? null : bitrateModeLabels[bitrateMode],
+        },
+        {
+          icon: ListFilterIcon,
+          label: 'Codec profile',
+          description: 'The set of features used within the codec.',
+          value: codecProfile,
+        },
+        {
+          icon: Minimize2Icon,
+          label: 'Compression',
+          description: 'Whether the audio is uncompressed or compressed with or without loss.',
+          value: compression === null ? null : compressionLabels[compression],
+        },
+        { icon: CpuIcon, label: 'Encoder', description: 'The software that encoded the audio.', value: encoder },
+      ],
+    },
+    {
+      title: 'Output',
+      fields: [
+        {
+          icon: GaugeIcon,
+          label: 'Bitrate',
+          description: 'The amount of audio data per second.',
+          value: bitrateKbps === null ? null : `${bitrateKbps.toLocaleString()} kbps`,
+        },
+      ],
+    },
+  ].filter(({ fields }) => fields.some(({ value }) => value !== null))
+  if (stages.length === 0) return null
 
   return (
     <div className="flex flex-col gap-1">
-      {hasInput && (
-        <FlowCard title="Input">
-          <dl className={propertyRowsClass}>
-            <Field
-              icon={CircleDashedIcon}
-              label="Channels"
-              description="The number of audio channels in a stream."
-              value={channels}
-            />
-            <Field
-              icon={AudioLinesIcon}
-              label="Channel layout"
-              description="How channels are assigned to speaker positions."
-              value={channelLayout}
-            />
-            <Field
-              icon={ScalingIcon}
-              label="Bit depth / Sample rate"
-              description="Bits per audio sample and the number of samples per second."
-              value={resolution || null}
-            />
-          </dl>
-        </FlowCard>
-      )}
-      {hasInput && hasEncoding && <ChevronDownIcon aria-hidden="true" className={arrowClass} />}
-      {hasEncoding && (
-        <FlowCard title="Encoding">
-          <dl className={propertyRowsClass}>
-            <Field
-              icon={FileAudioIcon}
-              label="Codec"
-              description="The method used to encode the audio."
-              value={codec}
-            />
-            <Field
-              icon={SlidersHorizontalIcon}
-              label="Bitrate mode"
-              description="Whether the bitrate stays constant or changes during playback."
-              value={bitrateMode === null ? null : bitrateModeLabels[bitrateMode]}
-            />
-            <Field
-              icon={ListFilterIcon}
-              label="Codec profile"
-              description="The set of features used within the codec."
-              value={codecProfile}
-            />
-            <Field
-              icon={Minimize2Icon}
-              label="Compression"
-              description="Whether the audio is uncompressed or compressed with or without loss."
-              value={compression === null ? null : compressionLabels[compression]}
-            />
-            <Field icon={CpuIcon} label="Encoder" description="The software that encoded the audio." value={encoder} />
-          </dl>
-        </FlowCard>
-      )}
-      {bitrateKbps !== null && (
-        <>
-          {(hasInput || hasEncoding) && <ChevronDownIcon aria-hidden="true" className={arrowClass} />}
-          <FlowCard title="Output">
-            <dl>
-              <Field
-                icon={GaugeIcon}
-                label="Bitrate"
-                description="The amount of audio data per second."
-                value={`${bitrateKbps.toLocaleString()} kbps`}
-              />
+      {stages.map(({ title, fields }, index) => (
+        <Fragment key={title}>
+          {index > 0 && <ChevronDownIcon aria-hidden="true" className={arrowClass} />}
+          <section className="flex flex-col gap-2 rounded-lg border bg-card p-3">
+            <h3 className="text-center text-sm font-semibold">{title}</h3>
+            <dl className={fields.length > 1 ? propertyRowsClass : undefined}>
+              {fields.map((field) => (
+                <Field key={field.label} {...field} />
+              ))}
             </dl>
-          </FlowCard>
-        </>
-      )}
+          </section>
+        </Fragment>
+      ))}
     </div>
-  )
-}
-
-function FlowCard({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <section className="flex flex-col gap-2 rounded-lg border bg-card p-3">
-      <h3 className="text-center text-sm font-semibold">{title}</h3>
-      {children}
-    </section>
   )
 }
 

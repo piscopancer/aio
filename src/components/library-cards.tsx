@@ -24,6 +24,22 @@ type CardProps = Omit<
 
 const cardTypeLabels = { album: 'Album', artist: 'Artist', playlist: 'Playlist', track: 'Song' } as const
 
+function libraryCardLinkProps(kind: keyof typeof cardTypeLabels, title: string, describeType?: boolean) {
+  return {
+    'aria-label': title,
+    'aria-description': describeType ? cardTypeLabels[kind] : undefined,
+    className: cardLinkClass,
+  }
+}
+
+export function SongCountBadge({ value }: Pick<ComponentProps<typeof Count>, 'value'>) {
+  return (
+    <OverlayBadge placement="top-left" className="z-10">
+      <Count kind="songs" value={value} />
+    </OverlayBadge>
+  )
+}
+
 /** Card of an album in a grid; memoized, as grids hold every album and a pin or an edit of one album would otherwise render all of them. */
 export const AlbumCard = memo(function AlbumCard({
   album,
@@ -60,9 +76,7 @@ export const AlbumCard = memo(function AlbumCard({
         coverDetails={
           showReleaseDetails ? (
             <>
-              <OverlayBadge placement="top-left" className="z-10">
-                <Count kind="songs" value={album.trackCount} />
-              </OverlayBadge>
+              <SongCountBadge value={album.trackCount} />
               {album.year !== null && (
                 <OverlayBadge placement="bottom-left" className="z-10">
                   <CalendarDaysIcon className="size-3.5 shrink-0" aria-hidden />
@@ -77,9 +91,7 @@ export const AlbumCard = memo(function AlbumCard({
           <Link
             to="/albums/$albumId"
             params={{ albumId: album.id }}
-            aria-label={album.title}
-            aria-description={describeType ? cardTypeLabels.album : undefined}
-            className={cardLinkClass}
+            {...libraryCardLinkProps('album', album.title, describeType)}
           />
         }
       />
@@ -103,19 +115,13 @@ export const PlaylistCard = memo(function PlaylistCard({
         cover={<PlaylistArtwork playlist={playlist} pinned={playlist.pin !== null} />}
         title={playlist.name}
         subtitle={null}
-        coverDetails={
-          <OverlayBadge placement="top-left" className="z-10">
-            <Count kind="songs" value={playlist.trackCount} />
-          </OverlayBadge>
-        }
+        coverDetails={<SongCountBadge value={playlist.trackCount} />}
         context={context}
         link={
           <Link
             to="/playlists/$playlistId"
             params={{ playlistId: playlist.id }}
-            aria-label={playlist.name}
-            aria-description={describeType ? cardTypeLabels.playlist : undefined}
-            className={cardLinkClass}
+            {...libraryCardLinkProps('playlist', playlist.name, describeType)}
           />
         }
       />
@@ -152,9 +158,7 @@ export const ArtistCard = memo(function ArtistCard({
           <Link
             to="/artists/$artistId"
             params={{ artistId: artist.id }}
-            aria-label={artist.name}
-            aria-description={describeType ? cardTypeLabels.artist : undefined}
-            className={cardLinkClass}
+            {...libraryCardLinkProps('artist', artist.name, describeType)}
           />
         }
       />
@@ -185,9 +189,7 @@ export const TrackCard = memo(function TrackCard({
         link={
           <button
             type="button"
-            aria-label={track.title}
-            aria-description={describeType ? cardTypeLabels.track : undefined}
-            className={cardLinkClass}
+            {...libraryCardLinkProps('track', track.title, describeType)}
             onClick={() => locate(location, track.id)}
           />
         }

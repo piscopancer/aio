@@ -1,5 +1,5 @@
 import { Popover as PopoverPrimitive } from 'radix-ui'
-import type { ComponentProps } from 'react'
+import type { ComponentProps, RefObject } from 'react'
 import { cn } from '@/lib/utils'
 
 function Popover(props: ComponentProps<typeof PopoverPrimitive.Root>) {
@@ -38,6 +38,17 @@ function PopoverContent({
       />
     </PopoverPrimitive.Portal>
   )
+}
+
+export function fieldPopoverProps(anchorRef: RefObject<HTMLElement | null>, className: string) {
+  return {
+    align: 'start',
+    className: cn('w-(--radix-popover-trigger-width)', className),
+    onOpenAutoFocus: (event) => event.preventDefault(),
+    onInteractOutside: (event) => {
+      if (event.target instanceof Node && anchorRef.current?.contains(event.target)) event.preventDefault()
+    },
+  } satisfies ComponentProps<typeof PopoverContent>
 }
 
 export { Popover, PopoverAnchor, PopoverClose, PopoverContent, PopoverTrigger }

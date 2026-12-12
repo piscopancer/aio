@@ -1,57 +1,30 @@
 import { Link, useNavigate } from '@tanstack/react-router'
-import { ListEndIcon, MicVocalIcon, PlayIcon } from 'lucide-react'
+import { MicVocalIcon } from 'lucide-react'
 import { type ComponentProps, Fragment, type ReactNode, useContext } from 'react'
 import type { ArtistId, ArtistName } from '@/bindings'
+import { CollectionContextMenu } from '@/components/collection-context-menu'
 import { Marquee, MarqueeCopyContext } from '@/components/marquee'
-import { PinMenuItem } from '@/components/pin-controls'
-import {
-  ContextMenu,
-  ContextMenuContent,
-  ContextMenuItem,
-  ContextMenuSeparator,
-  ContextMenuTrigger,
-} from '@/components/ui/context-menu'
-import { player } from '@/lib/player'
-import { queries, queryClient } from '@/lib/query'
+import { ContextMenuItem } from '@/components/ui/context-menu'
 
 /** Right-click menu of an artist name; it wins over the menu of the row the name sits in. */
 export function ArtistMenu({ artistId, children }: { artistId: ArtistId; children: ReactNode }) {
   return (
-    <ContextMenu>
-      <ContextMenuTrigger asChild onContextMenu={(event) => event.stopPropagation()}>
-        {children}
-      </ContextMenuTrigger>
-      <ContextMenuContent>
-        <ArtistMenuItems artistId={artistId} />
-      </ContextMenuContent>
-    </ContextMenu>
+    <CollectionContextMenu
+      trigger={children}
+      context={{ kind: 'artist', id: artistId }}
+      nested
+      beforePin={<GoToArtistMenuItem artistId={artistId} />}
+    />
   )
 }
 
-function ArtistMenuItems({ artistId }: { artistId: ArtistId }) {
+export function GoToArtistMenuItem({ artistId }: { artistId: ArtistId }) {
   const navigate = useNavigate()
   return (
-    <>
-      <ContextMenuItem onSelect={() => player.play({ kind: 'artist', id: artistId })}>
-        <PlayIcon />
-        Play artist
-      </ContextMenuItem>
-      <ContextMenuItem
-        onSelect={async () => {
-          const { tracks } = await queryClient.fetchQuery(queries.artist(artistId))
-          player.enqueue(tracks.map((track) => track.id))
-        }}
-      >
-        <ListEndIcon />
-        Add to queue
-      </ContextMenuItem>
-      <ContextMenuItem onSelect={() => navigate({ to: '/artists/$artistId', params: { artistId } })}>
-        <MicVocalIcon />
-        Go to artist
-      </ContextMenuItem>
-      <ContextMenuSeparator />
-      <PinMenuItem target={{ kind: 'artist', id: artistId }} />
-    </>
+    <ContextMenuItem onSelect={() => navigate({ to: '/artists/$artistId', params: { artistId } })}>
+      <MicVocalIcon />
+      Go to artist
+    </ContextMenuItem>
   )
 }
 

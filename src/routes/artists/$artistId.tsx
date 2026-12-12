@@ -1,24 +1,21 @@
 import { queryOptions, useSuspenseQuery } from '@tanstack/react-query'
-import { Navigate, createFileRoute, redirect } from '@tanstack/react-router'
-import { DownloadIcon, EllipsisIcon, PencilIcon } from 'lucide-react'
-import { useState } from 'react'
+import { Navigate, createFileRoute } from '@tanstack/react-router'
 import type { Album, ArtistId } from '@/bindings'
 import { ArtistEditDialog } from '@/components/artist-edit-dialog'
 import { Cover } from '@/components/cover'
-import { DownloadDialog } from '@/components/download-dialog'
+import { DownloadMoreButton } from '@/components/download-dialog'
 import { AlbumCard } from '@/components/library-cards'
 import { MediaGrid } from '@/components/media-card'
-import { MetaStat, MetaStats, PageHeader } from '@/components/page-header'
+import { MetaStat, PageHeader, PageHeaderCoverEditButton, TrackMetaStats } from '@/components/page-header'
 import { PinButton } from '@/components/pin-controls'
 import { PlayButton } from '@/components/play-button'
-import { ShareTracksDropdown } from '@/components/track-menu'
+import { PageHeaderTrackMenu } from '@/components/track-menu'
 import { TrackSearchActions, useTrackSearch } from '@/components/track-search-field'
 import { TrackTable, useTrackDownloads } from '@/components/track-table'
-import { Button } from '@/components/ui/button'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { downloadCreditsArtist } from '@/lib/downloads'
-import { totalDuration } from '@/lib/format'
+import { trackListDuration } from '@/lib/format'
 import { isMissingLibraryDetail } from '@/lib/ipc'
+import { loadLibraryDetail, useLibraryDetailEditor } from '@/lib/library-detail'
 import { idParam } from '@/lib/params'
 import { queries } from '@/lib/query'
 
@@ -26,14 +23,8 @@ const artistPageQuery = (id: ArtistId) => queryOptions({ ...queries.artist(id), 
 
 export const Route = createFileRoute('/artists/$artistId')({
   params: idParam('artistId'),
-  loader: async ({ context, params }) => {
-    try {
-      return await context.queryClient.fetchQuery(artistPageQuery(params.artistId))
-    } catch (error) {
-      if (isMissingLibraryDetail(error, 'artist')) throw redirect({ to: '/', replace: true })
-      throw error
-    }
-  },
+  loader: ({ context, params }) =>
+    loadLibraryDetail('artist', () => context.queryClient.fetchQuery(artistPageQuery(params.artistId))),
   component: ArtistPage,
 })
 
@@ -43,14 +34,13 @@ function ArtistPage() {
     data: { artist, albums, appearsOn, tracks },
     error,
   } = useSuspenseQuery(artistPageQuery(artistId))
-  const [editing, setEditing] = useState<ArtistId | null>(null)
+  const { editing, openEditor, closeEditor } = useLibraryDetailEditor(artist.id)
   const context = { kind: 'artist', id: artist.id } as const
   const downloads = useTrackDownloads((download) => downloadCreditsArtist(download, artist))
   const [query, setQuery] = useTrackSearch(context)
   const artistAlbums = [...albums, ...appearsOn]
   // an album whose files do not say what it is counts as an album
   const short = (album: Album) => album.releaseType === 'single' || album.releaseType === 'ep'
-  const openEditor = () => setEditing(artist.id)
 
   if (isMissingLibraryDetail(error, 'artist')) return <Navigate to="/" replace />
 
@@ -62,53 +52,26 @@ function ArtistPage() {
         title={artist.name}
         art={artist.cover}
         cover={
-          <button
-            type="button"
-            aria-label="Edit artist details"
-            className="block size-full cursor-pointer overflow-hidden rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-            onClick={openEditor}
-          >
+          <PageHeaderCoverEditButton kind="artist" onClick={openEditor}>
             <Cover src={artist.cover} kind="artist" className="size-full" />
-          </button>
+          </PageHeaderCoverEditButton>
         }
         onTitleClick={openEditor}
         meta={
-          <>
-            <MetaStats>
-              <MetaStat kind="albums" value={artist.albumCount} />
-              <MetaStat kind="songs" value={artist.trackCount} />
-              {tracks.length > 0 && <MetaStat kind="length" value={totalDuration(tracks)} />}
-            </MetaStats>
-          </>
+          <TrackMetaStats trackCount={artist.trackCount} durationMs={trackListDuration(tracks)}>
+            <MetaStat kind="albums" value={artist.albumCount} />
+          </TrackMetaStats>
         }
       >
         <PlayButton context={context} disabled={tracks.length === 0} />
         <PinButton target={{ kind: 'artist', id: artist.id }} />
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon" aria-label={`More options for ${artist.name}`} className="size-10">
-              <EllipsisIcon className="size-7" />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent>
-            <DropdownMenuItem onSelect={openEditor}>
-              <PencilIcon />
-              Edit details
-            </DropdownMenuItem>
-            <ShareTracksDropdown tracks={tracks} />
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <PageHeaderTrackMenu title={artist.name} tracks={tracks} onEdit={openEditor} />
         <TrackSearchActions query={query} onQueryChange={setQuery}>
-          <DownloadDialog
+          <DownloadMoreButton
             key={`download-${artist.id}`}
             origin={{ defaultFolder: true }}
             initialSearch={{ query: artist.name }}
-          >
-            <Button variant="secondary">
-              <DownloadIcon />
-              Download more
-            </Button>
-          </DownloadDialog>
+          />
         </TrackSearchActions>
       </PageHeader>
       {/* an album artist may have no songs of their own, only the albums below */}
@@ -120,14 +83,8 @@ function ArtistPage() {
       <AlbumSection title="Albums" albums={albums.filter((album) => !short(album))} showArtist={false} />
       <AlbumSection title="Singles & EPs" albums={albums.filter(short)} showArtist={false} />
       <AlbumSection title="Appears on" albums={appearsOn} showArtist />
-      {editing === artist.id && (
-        <ArtistEditDialog
-          key={artist.id}
-          artist={artist}
-          albums={artistAlbums}
-          tracks={tracks}
-          onClose={() => setEditing((current) => (current === artist.id ? null : current))}
-        />
+      {editing && (
+        <ArtistEditDialog key={artist.id} artist={artist} albums={artistAlbums} tracks={tracks} onClose={closeEditor} />
       )}
     </>
   )

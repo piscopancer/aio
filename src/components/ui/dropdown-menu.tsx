@@ -1,6 +1,6 @@
-import { ChevronRightIcon } from 'lucide-react'
+import { ChevronRightIcon, type LucideIcon } from 'lucide-react'
 import { DropdownMenu as DropdownMenuPrimitive } from 'radix-ui'
-import type { ComponentProps } from 'react'
+import type { ComponentProps, ReactNode } from 'react'
 import { menuClasses } from '@/components/ui/menu'
 import { cn } from '@/lib/utils'
 
@@ -46,6 +46,20 @@ function DropdownMenuItem({
   )
 }
 
+function SortMenuItem({
+  active,
+  icon: Icon,
+  onSelect,
+  children,
+}: { active: boolean; icon: LucideIcon; onSelect: () => void; children: ReactNode }) {
+  return (
+    <DropdownMenuItem className={active ? 'bg-accent' : 'focus:bg-foreground/5'} onSelect={onSelect}>
+      <Icon className={cn(active && 'text-foreground')} />
+      {children}
+    </DropdownMenuItem>
+  )
+}
+
 function DropdownMenuSub(props: ComponentProps<typeof DropdownMenuPrimitive.Sub>) {
   return <DropdownMenuPrimitive.Sub data-slot="dropdown-menu-sub" {...props} />
 }
@@ -87,4 +101,5 @@ export {
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
+  SortMenuItem,
 }

@@ -1,29 +1,30 @@
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { MicVocalIcon, XIcon } from 'lucide-react'
-import { type KeyboardEvent, type ReactNode, memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
+import { type KeyboardEvent, type ReactNode, memo, useCallback, useDeferredValue, useMemo, useRef, useState } from 'react'
 import type { Album, Artist, FoundSong, Genre, Playlist, Track } from '@/bindings'
 import { ArtistCounts } from '@/components/count'
 import { AlbumCover, Cover, PlaylistArtwork } from '@/components/cover'
-import { downloadMoreButtonStyle } from '@/components/downloads-button'
+import { CompactDownloadMoreButton } from '@/components/downloads-button'
 import { FoundSongRow } from '@/components/found-song-row'
 import { GenreArtwork } from '@/components/genre-artwork'
 import { Hint } from '@/components/hint'
-import { PasteDownloadLinkButton, useClipboardDownloadLink } from '@/components/paste-download-link-button'
-import { isDownloadLink, isPlaylistLink, isSpotifyProfileLink, linkService } from '@/components/service-icon'
+import { PasteDownloadLinkButton, pasteDownloadLink, useClipboardDownloadLink } from '@/components/paste-download-link-button'
+import { isPlaylistLink, isSpotifyProfileLink, linkService } from '@/components/service-icon'
 import { SongResultSkeletons, songResultLayout } from '@/components/song-result-skeletons'
 import { TrackMenu } from '@/components/track-menu'
 import { Button } from '@/components/ui/button'
 import { ClearButton } from '@/components/ui/clear-button'
-import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
+import { Popover, PopoverAnchor, PopoverContent, fieldPopoverProps } from '@/components/ui/popover'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { SearchInput } from '@/components/ui/search-input'
 import { Shortcut } from '@/components/ui/shortcut'
+import { useActiveOptionList } from '@/lib/active-option'
 import { useDebounced } from '@/lib/debounce'
-import { credit, plural } from '@/lib/format'
+import { albumCreditAndYear, credit, plural } from '@/lib/format'
 import { useLibrarySongMatches } from '@/lib/library-song-matches'
 import { player, songsContext } from '@/lib/player'
-import { stopPreview } from '@/lib/preview'
+import { useStopPreviewOnClose } from '@/lib/preview'
 import { queries } from '@/lib/query'
 import { type RecentEntry, clearSearches, forgetSearch, rememberSearch, useRecentSearches } from '@/lib/recent-searches'
 import { type SearchResults, indexSearchLyrics, searchLibrary } from '@/lib/search'
@@ -94,7 +95,6 @@ export function Search({
   const anchorRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
-  const listRef = useRef<HTMLDivElement>(null)
   const downloadButtonRef = useRef<HTMLButtonElement>(null)
   const clipboardLink = useClipboardDownloadLink()
   const updateQuery = (text: string) => {
@@ -167,11 +167,9 @@ export function Search({
     />
   )
 
-  useEffect(() => (open ? () => stopPreview('search') : undefined), [open])
+  useStopPreviewOnClose('search', open)
 
-  useEffect(() => {
-    listRef.current?.querySelector('[data-active=true]')?.scrollIntoView({ block: 'nearest' })
-  }, [active])
+  const listRef = useActiveOptionList(active)
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'Tab' && !event.shiftKey && shown && clipboardLink === null) {
@@ -221,12 +219,7 @@ export function Search({
               setOpen(true)
             }}
             onKeyDown={onKeyDown}
-            onPaste={(event) => {
-              const link = event.clipboardData.getData('text').trim()
-              if (!isDownloadLink(link)) return
-              event.preventDefault()
-              openLink(link)
-            }}
+            onPaste={(event) => pasteDownloadLink(event, openLink)}
             onBlur={(event) => {
               // Keep results open while a result button or a song's right-click menu has focus.
               const next = event.relatedTarget
@@ -265,10 +258,8 @@ export function Search({
         </div>
       </PopoverAnchor>
       <PopoverContent
+        {...fieldPopoverProps(anchorRef, 'p-0')}
         ref={contentRef}
-        align="start"
-        // typing goes on in the field while the results are open
-        onOpenAutoFocus={(event) => event.preventDefault()}
         // a press on the results leaves the focus in the field, so they stay open until the click lands
         onMouseDown={(event) => event.preventDefault()}
         onKeyDown={(event) => {
@@ -284,10 +275,6 @@ export function Search({
             previous?.focus()
           }
         }}
-        onInteractOutside={(event) => {
-          if (event.target instanceof Node && anchorRef.current?.contains(event.target)) event.preventDefault()
-        }}
-        className="w-(--radix-popover-trigger-width) p-0"
       >
         <ScrollArea
           className="rounded-[inherit]"
@@ -329,15 +316,11 @@ export function Search({
               <div>
                 <SearchSectionHeading section="online" className="pr-2">
                   <Hint keys={DOWNLOAD_MORE_KEYS}>
-                    <Button
+                    <CompactDownloadMoreButton
                       ref={downloadButtonRef}
-                      type="button"
-                      {...downloadMoreButtonStyle}
                       aria-keyshortcuts={`Control+${DOWNLOAD_MORE_KEYS[1]}`}
                       onClick={() => downloadSearch(query)}
-                    >
-                      Download more
-                    </Button>
+                    />
                   </Hint>
                 </SearchSectionHeading>
                 {songResults.length > 0 ? (
@@ -462,81 +445,69 @@ function useRows(query: string, done: () => void, open: boolean) {
 
   // the compiler leaves these rows unmemoized, and fresh rows on every keystroke or highlight move would render every `SearchRow` again
   return useMemo(() => {
-    const choose = (entry: RecentEntry, action: () => unknown) => () => {
-      rememberSearch(entry)
-      void action()
-      done()
+    const libraryRow = (
+      entry: RecentEntry,
+      section: LibrarySection,
+      { activate, subtitle, ...details }: Omit<LibraryRow, 'key' | 'section' | 'entry'>,
+    ): LibraryRow => {
+      const kind = kindLabels[entry.kind]
+      const id = entry.kind === 'genres' ? entry.name : entry.id
+      return {
+        key: `${section}:${kind.toLowerCase()}:${id}`,
+        section,
+        entry,
+        ...details,
+        subtitle: section === 'recent' ? [kind, subtitle].filter((part) => part !== '').join(' • ') : subtitle,
+        activate: () => {
+          rememberSearch(entry)
+          activate()
+          done()
+        },
+      }
     }
     const builders = {
-      songs: (track: Track, section: LibrarySection, lyricsMatch = false): LibraryRow => {
-        const entry = { kind: 'songs', id: track.id } as const
-        return {
-          key: `${section}:song:${track.id}`,
-          section,
-          entry,
+      songs: (track: Track, section: LibrarySection, lyricsMatch = false) =>
+        libraryRow({ kind: 'songs', id: track.id }, section, {
           cover: <Cover src={track.cover} kind="track" className="rounded-sm" />,
           title: track.title,
           subtitle: credit(track.artists),
           lyricsMatch,
-          activate: choose(entry, () => player.play(songsContext, track.id)),
+          activate: () => player.play(songsContext, track.id),
           wrap: (row) => (
             <TrackMenu track={track} context={songsContext}>
               {row}
             </TrackMenu>
           ),
-        }
-      },
-      artists: (artist: Artist, section: LibrarySection): LibraryRow => {
-        const entry = { kind: 'artists', id: artist.id } as const
-        return {
-          key: `${section}:artist:${artist.id}`,
-          section,
-          entry,
+        }),
+      artists: (artist: Artist, section: LibrarySection) =>
+        libraryRow({ kind: 'artists', id: artist.id }, section, {
           cover: <Cover src={artist.cover} kind="artist" />,
           title: artist.name,
           subtitle: plural(artist.trackCount, 'song'),
           counts: section === 'artists' ? <ArtistCounts artist={artist} /> : undefined,
-          activate: choose(entry, () => navigate({ to: '/artists/$artistId', params: { artistId: artist.id } })),
-        }
-      },
-      albums: (album: Album, section: LibrarySection): LibraryRow => {
-        const entry = { kind: 'albums', id: album.id } as const
-        return {
-          key: `${section}:album:${album.id}`,
-          section,
-          entry,
+          activate: () => void navigate({ to: '/artists/$artistId', params: { artistId: artist.id } }),
+        }),
+      albums: (album: Album, section: LibrarySection) =>
+        libraryRow({ kind: 'albums', id: album.id }, section, {
           cover: <AlbumCover src={album.cover} albumId={album.id} />,
           title: album.title,
-          subtitle: [credit(album.artists), album.year].filter((part) => part !== null && part !== '').join(' • '),
-          activate: choose(entry, () => navigate({ to: '/albums/$albumId', params: { albumId: album.id } })),
-        }
-      },
-      playlists: (playlist: Playlist, section: LibrarySection): LibraryRow => {
-        const entry = { kind: 'playlists', id: playlist.id } as const
-        return {
-          key: `${section}:playlist:${playlist.id}`,
-          section,
-          entry,
+          subtitle: albumCreditAndYear(album),
+          activate: () => void navigate({ to: '/albums/$albumId', params: { albumId: album.id } }),
+        }),
+      playlists: (playlist: Playlist, section: LibrarySection) =>
+        libraryRow({ kind: 'playlists', id: playlist.id }, section, {
           cover: <PlaylistArtwork playlist={playlist} className="rounded-sm" />,
           title: playlist.name,
           subtitle: plural(playlist.trackCount, 'song'),
-          activate: choose(entry, () =>
-            navigate({ to: '/playlists/$playlistId', params: { playlistId: playlist.id } }),
-          ),
-        }
-      },
-      genres: (genre: Genre, section: LibrarySection): LibraryRow => {
-        const entry = { kind: 'genres', name: genre.name } as const
-        return {
-          key: `${section}:genre:${genre.name}`,
-          section,
-          entry,
+          activate: () => void navigate({ to: '/playlists/$playlistId', params: { playlistId: playlist.id } }),
+        }),
+      genres: (genre: Genre, section: LibrarySection) =>
+        libraryRow({ kind: 'genres', name: genre.name }, section, {
           cover: <GenreArtwork covers={genre.covers} />,
           title: genre.name,
           subtitle: plural(genre.trackCount, 'song'),
-          activate: choose(entry, () => navigate({ to: '/genres/$genreName', params: { genreName: genre.name } })),
-        }
-      },
+          activate: () => void navigate({ to: '/genres/$genreName', params: { genreName: genre.name } }),
+        }),
     }
 
     const results = searchLibrary(query, { tracks, albums, artists, playlists, genres }, lyricsIndex)
@@ -551,8 +522,8 @@ function useRows(query: string, done: () => void, open: boolean) {
     }
 
     // a picked item may have left the library since; it is skipped until it is picked again
-    return recent.flatMap((entry): LibraryRow[] => {
-      const row = (() => {
+    return recent
+      .map((entry) => {
         switch (entry.kind) {
           case 'songs': {
             const track = tracks.find((item) => item.id === entry.id)
@@ -577,10 +548,7 @@ function useRows(query: string, done: () => void, open: boolean) {
           default:
             return entry satisfies never
         }
-      })()
-      if (row === undefined) return []
-      const subtitle = [kindLabels[entry.kind], row.subtitle].filter((part) => part !== '').join(' • ')
-      return [{ ...row, subtitle }]
-    })
+      })
+      .filter((row): row is LibraryRow => row !== undefined)
   }, [query, recent, tracks, albums, artists, playlists, genres, lyricsIndex, navigate, done])
 }

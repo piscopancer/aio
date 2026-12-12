@@ -17,13 +17,19 @@ export const tabClass = cn(tabPillClass, '[-webkit-user-drag:none] data-[status=
  * over the colours of hovering and of the current page. */
 const playingTabClass = 'text-primary!'
 
+const collectionTabs = [
+  { to: '/artists', kind: 'artist', label: 'Artists', Icon: MicVocalIcon },
+  { to: '/albums', kind: 'album', label: 'Albums', Icon: Disc3Icon },
+  { to: '/songs', kind: 'songs', label: 'Songs', Icon: Music2Icon },
+] as const
+
 /** Tabs of the library above the main view: Home and Folders each on its own, then Artists, Albums and Songs from general to specific. */
 export function LibraryTabs() {
   const matchRoute = useMatchRoute()
   const counts = {
     songs: useQuery({ ...queries.tracks(), select: (list) => list.length }).data,
-    albums: useQuery({ ...queries.albums(), select: (list) => list.length }).data,
-    artists: useQuery({ ...queries.artists(), select: (list) => list.length }).data,
+    album: useQuery({ ...queries.albums(), select: (list) => list.length }).data,
+    artist: useQuery({ ...queries.artists(), select: (list) => list.length }).data,
     folders: useQuery({ ...queries.folders(), select: (list) => list.length }).data,
   }
   // a folder's own page lives outside the settings route, yet belongs to the Folders tab
@@ -51,17 +57,11 @@ export function LibraryTabs() {
         </Link>
       </TabGroup>
       <TabGroup>
-        <Link to="/artists" className={cn(tabClass, playingFrom('artist'))}>
-          {({ isActive }) => (
-            <TabLabel active={isActive} icon={<MicVocalIcon />} label="Artists" count={counts.artists} />
-          )}
-        </Link>
-        <Link to="/albums" className={cn(tabClass, playingFrom('album'))}>
-          {({ isActive }) => <TabLabel active={isActive} icon={<Disc3Icon />} label="Albums" count={counts.albums} />}
-        </Link>
-        <Link to="/songs" className={cn(tabClass, playingFrom('songs'))}>
-          {({ isActive }) => <TabLabel active={isActive} icon={<Music2Icon />} label="Songs" count={counts.songs} />}
-        </Link>
+        {collectionTabs.map(({ to, kind, label, Icon }) => (
+          <Link key={to} to={to} className={cn(tabClass, playingFrom(kind))}>
+            {({ isActive }) => <TabLabel active={isActive} icon={<Icon />} label={label} count={counts[kind]} />}
+          </Link>
+        ))}
       </TabGroup>
     </nav>
   )

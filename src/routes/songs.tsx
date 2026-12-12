@@ -2,11 +2,11 @@ import { useSuspenseQuery } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { Music2Icon } from 'lucide-react'
 import { EmptyLibrary } from '@/components/empty-state'
-import { MetaStat, MetaStats, PageHeader } from '@/components/page-header'
+import { PageHeader, TrackMetaStats } from '@/components/page-header'
 import { PlayButton } from '@/components/play-button'
 import { TrackSearchActions, useTrackSearch } from '@/components/track-search-field'
 import { TrackTable } from '@/components/track-table'
-import { totalDuration } from '@/lib/format'
+import { trackListDuration } from '@/lib/format'
 import { songsContext as context } from '@/lib/player'
 import { queries } from '@/lib/query'
 import { libraryTint } from '@/lib/tint'
@@ -32,12 +32,7 @@ function Songs() {
           </div>
         }
         meta={
-          <>
-            <MetaStats>
-              <MetaStat kind="songs" value={tracks.length} />
-              {tracks.length > 0 && <MetaStat kind="length" value={totalDuration(tracks)} />}
-            </MetaStats>
-          </>
+          <TrackMetaStats trackCount={tracks.length} durationMs={trackListDuration(tracks)} />
         }
       >
         <PlayButton context={context} disabled={tracks.length === 0} />

@@ -23,17 +23,17 @@ type OpenDownload = (search?: DownloadOpening, trigger?: { id: string; origin: D
 export const DEFAULT_DOWNLOAD_SEARCH_TAB = 'songs'
 export const downloadHistory = createDialogHistory<DownloadSession>('download')
 
+export const emptyDownloadSelection = { picked: null, pickedPlaylist: null, profileQuery: '', draft: null } as const
+
 function initialInput(search: DownloadOpening | undefined): DownloadInput {
   const link = search !== undefined && 'link' in search ? search.link : null
   const query = search !== undefined && 'query' in search ? search : undefined
   return {
+    ...emptyDownloadSelection,
     text: link ?? query?.query ?? '',
     target: link,
     picked: query?.song ?? null,
-    pickedPlaylist: null,
     searchTab: DEFAULT_DOWNLOAD_SEARCH_TAB,
-    profileQuery: '',
-    draft: null,
   }
 }
 

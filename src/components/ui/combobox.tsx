@@ -1,8 +1,8 @@
-import { type ComponentProps, type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react'
-import { ClearButton } from '@/components/ui/clear-button'
-import { FieldLabel, type FieldLabelProps } from '@/components/ui/field-label'
-import { Input } from '@/components/ui/input'
-import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
+import { type ComponentProps, type KeyboardEvent, type ReactNode, useId, useRef, useState } from 'react'
+import { type FieldLabelProps, LabeledField } from '@/components/ui/field-label'
+import { Input, InputFrame } from '@/components/ui/input'
+import { Popover, PopoverAnchor, PopoverContent, fieldPopoverProps } from '@/components/ui/popover'
+import { useActiveOptionList } from '@/lib/active-option'
 import { cn } from '@/lib/utils'
 
 /** One suggestion: what it shows, and its key among the others. */
@@ -48,12 +48,8 @@ export function Combobox<const O extends Option>({
   /** The highlighted suggestion; none at first, so Enter keeps what was typed. */
   const [active, setActive] = useState<number | null>(null)
   const anchorRef = useRef<HTMLDivElement>(null)
-  const listRef = useRef<HTMLDivElement>(null)
+  const listRef = useActiveOptionList(active)
   const shown = open && options.length > 0
-
-  useEffect(() => {
-    listRef.current?.querySelector('[data-active=true]')?.scrollIntoView({ block: 'nearest' })
-  }, [active])
 
   const pick = (option: O) => {
     onPick(option)
@@ -90,14 +86,10 @@ export function Combobox<const O extends Option>({
   }
 
   return (
-    <div className={cn('flex flex-col gap-1.5', className)}>
-      <FieldLabel htmlFor={id} icon={icon} hint={hint}>
-        {label}
-      </FieldLabel>
+    <LabeledField htmlFor={id} label={label} icon={icon} hint={hint} className={className}>
       <Popover open={shown} onOpenChange={setOpen}>
         <PopoverAnchor asChild>
-          <div ref={anchorRef} className="relative flex items-center">
-            {art !== undefined && <div className="pointer-events-none absolute left-1.5 size-6 *:size-full">{art}</div>}
+          <InputFrame ref={anchorRef} art={art} onClear={value !== '' ? () => onValueChange('') : undefined}>
             <Input
               id={id}
               role="combobox"
@@ -122,17 +114,11 @@ export function Combobox<const O extends Option>({
               className={cn(art !== undefined && 'pl-9', value !== '' && 'pr-9')}
               {...props}
             />
-            {value !== '' && <ClearButton onClear={() => onValueChange('')} />}
-          </div>
+          </InputFrame>
         </PopoverAnchor>
         <PopoverContent
-          align="start"
+          {...fieldPopoverProps(anchorRef, 'max-h-72 min-w-64 overflow-y-auto p-1')}
           sideOffset={4}
-          onOpenAutoFocus={(event) => event.preventDefault()}
-          onInteractOutside={(event) => {
-            if (event.target instanceof Node && anchorRef.current?.contains(event.target)) event.preventDefault()
-          }}
-          className="max-h-72 w-(--radix-popover-trigger-width) min-w-64 overflow-y-auto p-1"
         >
           <div ref={listRef} role="listbox" aria-label={label}>
             {options.map((option, index) => (
@@ -160,6 +146,6 @@ export function Combobox<const O extends Option>({
         </PopoverContent>
       </Popover>
       {children}
-    </div>
+    </LabeledField>
   )
 }

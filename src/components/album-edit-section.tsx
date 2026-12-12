@@ -4,16 +4,16 @@ import type { ReleaseType } from '@/bindings'
 import { AlbumCover } from '@/components/cover'
 import { CoverPicker, editCoverPickerGap, editCoverPickerSize } from '@/components/cover-picker'
 import { ArtistsField } from '@/components/library-fields'
-import { YEAR_PATTERN, digitsOf } from '@/components/song-card'
 import { FieldLabel } from '@/components/ui/field-label'
-import { TextField } from '@/components/ui/text-field'
+import { NumericTextField } from '@/components/ui/text-field'
 import { RELEASE_TYPE_LABELS } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 export const ALBUM_TITLE_HINT =
   'The name of the album, kept in the album tag (`TALB`). Songs with the same album title and album artists make up one album.'
 
-export const albumYearValid = (year: string) => year === '' || YEAR_PATTERN.test(year)
+/** A year tag as typed, either empty or four digits. */
+export const albumYearValid = (year: string) => year === '' || /^\d{4}$/.test(year)
 
 const RELEASE_TYPES = Object.keys(RELEASE_TYPE_LABELS) as ReleaseType[] // keys of a literal record keyed by the union
 
@@ -92,18 +92,16 @@ export function AlbumYearField({
   valid?: boolean
 }) {
   return (
-    <TextField
+    <NumericTextField
       label="Year"
       icon={CalendarDaysIcon}
       hint="When the album came out, kept in the date tag (`TDRC`). Every song of the album carries the same year."
       placeholder={placeholder}
-      inputMode="numeric"
       maxLength={4}
       value={value}
       disabled={disabled}
       aria-invalid={!valid}
-      onChange={(event) => onValueChange(digitsOf(event.target.value))}
-      className="[&_input]:tabular-nums"
+      onValueChange={onValueChange}
     />
   )
 }

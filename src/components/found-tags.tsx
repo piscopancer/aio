@@ -1,15 +1,15 @@
 import { useMutation } from '@tanstack/react-query'
 import { LoaderCircleIcon, XIcon } from 'lucide-react'
-import { useState } from 'react'
+import { type ReactEventHandler, useState } from 'react'
 import type { FoundCover, TagMatch, TagSearch, TagSource } from '@/bindings'
 import { ChipLabel } from '@/components/chip-label'
 import { AlbumDisc } from '@/components/cover'
-import { coverSuggestionsLayout } from '@/components/cover-picker'
+import { CoverSuggestions } from '@/components/cover-picker'
 import { TumbleweedMessage } from '@/components/tumbleweed-message'
 import { Button } from '@/components/ui/button'
 import { dialogCloseButtonStyle } from '@/components/ui/dialog'
-import { FadedScrollArea } from '@/components/ui/faded-scroll-area'
 import { ScrollArea } from '@/components/ui/scroll-area'
+import { TextSkeletonLine } from '@/components/ui/text-skeleton'
 import { mutations } from '@/lib/query'
 
 /** How the databases the tag search asks are named to the user. */
@@ -31,6 +31,7 @@ const COVERS_MAX = 8
 
 const foundTagRow = 'flex items-center gap-3 rounded-md p-2'
 const foundTagCover = 'size-12 shrink-0 rounded-sm'
+const skeletonTextWidths = ['w-3/5', 'w-2/5', 'w-1/2'] as const
 
 /** Text compared the way a user reads it: case and surrounding spaces do not make two variants different. */
 const comparable = (text: string) => text.trim().toLocaleLowerCase()
@@ -76,6 +77,18 @@ function useCoverPick(onPick: (path: string) => void) {
   }
 }
 
+function FoundCoverImage({ cover, onError }: { cover: FoundCover; onError: ReactEventHandler<HTMLImageElement> }) {
+  return <img src={cover.thumb} alt="" loading="lazy" onError={onError} className="size-full object-cover" />
+}
+
+function CoverLoadingOverlay() {
+  return (
+    <span className="absolute inset-0 flex items-center justify-center bg-black/60">
+      <LoaderCircleIcon className="size-4 animate-spin" />
+    </span>
+  )
+}
+
 /** The covers the finds offer, as small pictures under the cover; pressing one makes it the song's cover. Pictures a
  * database names but does not have are left out. */
 export function CoverVariants({ matches, onPick }: { matches: readonly TagMatch[]; onPick: (path: string) => void }) {
@@ -90,33 +103,21 @@ export function CoverVariants({ matches, onPick }: { matches: readonly TagMatch[
     .slice(0, COVERS_MAX)
   if (covers.length === 0) return null
   return (
-    <FadedScrollArea className={coverSuggestionsLayout.area} viewportClassName={coverSuggestionsLayout.viewport}>
-      <div className={coverSuggestionsLayout.grid}>
-        {covers.map((cover) => (
-          <button
-            key={cover.thumb}
-            type="button"
-            onClick={() => pick(cover)}
-            className="relative aspect-square cursor-pointer overflow-hidden rounded-full ring-primary transition-shadow hover:ring-1"
-          >
-            <AlbumDisc className="size-full">
-              <img
-                src={cover.thumb}
-                alt=""
-                loading="lazy"
-                onError={() => setMissing((known) => new Set(known).add(cover.thumb))}
-                className="size-full object-cover"
-              />
-            </AlbumDisc>
-            {picking(cover) && (
-              <span className="absolute inset-0 flex items-center justify-center bg-black/60">
-                <LoaderCircleIcon className="size-4 animate-spin" />
-              </span>
-            )}
-          </button>
-        ))}
-      </div>
-    </FadedScrollArea>
+    <CoverSuggestions>
+      {covers.map((cover) => (
+        <button
+          key={cover.thumb}
+          type="button"
+          onClick={() => pick(cover)}
+          className="relative aspect-square cursor-pointer overflow-hidden rounded-full ring-primary transition-shadow hover:ring-1"
+        >
+          <AlbumDisc className="size-full">
+            <FoundCoverImage cover={cover} onError={() => setMissing((known) => new Set(known).add(cover.thumb))} />
+          </AlbumDisc>
+          {picking(cover) && <CoverLoadingOverlay />}
+        </button>
+      ))}
+    </CoverSuggestions>
   )
 }
 
@@ -156,15 +157,9 @@ export function FoundPanel({
               <div key={index} aria-hidden="true" className={foundTagRow}>
                 <div className={`${foundTagCover} skeleton-pulse`} />
                 <div className="flex min-w-0 flex-1 flex-col text-sm">
-                  <div className="flex h-[1lh] items-center">
-                    <div className="skeleton-pulse h-[1em] w-3/5 rounded-sm" />
-                  </div>
-                  <div className="flex h-[1lh] items-center">
-                    <div className="skeleton-pulse h-[1em] w-2/5 rounded-sm" />
-                  </div>
-                  <div className="flex h-[1lh] items-center text-xs">
-                    <div className="skeleton-pulse h-[1em] w-1/2 rounded-sm" />
-                  </div>
+                  {skeletonTextWidths.map((width, line) => (
+                    <TextSkeletonLine key={width} barClassName={width} className={line === 2 ? 'text-xs' : ''} />
+                  ))}
                 </div>
                 <div className="skeleton-pulse h-8 w-14 shrink-0 rounded-full" />
               </div>
@@ -177,19 +172,9 @@ export function FoundPanel({
             >
               <div className={`${foundTagCover} relative overflow-hidden bg-foreground/10`}>
                 {match.cover !== null && (
-                  <img
-                    src={match.cover.thumb}
-                    alt=""
-                    loading="lazy"
-                    onError={(event) => event.currentTarget.remove()}
-                    className="size-full object-cover"
-                  />
+                  <FoundCoverImage cover={match.cover} onError={(event) => event.currentTarget.remove()} />
                 )}
-                {match.cover !== null && picking(match.cover) && (
-                  <span className="absolute inset-0 flex items-center justify-center bg-black/60">
-                    <LoaderCircleIcon className="size-4 animate-spin" />
-                  </span>
-                )}
+                {match.cover !== null && picking(match.cover) && <CoverLoadingOverlay />}
               </div>
               <div className="flex min-w-0 flex-1 flex-col text-sm">
                 <span className="truncate font-medium">{match.title}</span>

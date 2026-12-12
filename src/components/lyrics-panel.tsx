@@ -26,26 +26,20 @@ import {
   useState,
 } from 'react'
 import type { LyricsView as FoundLyrics, LyricLine, LyricsOrigin, Track, TrackId } from '@/bindings'
+import { ConfirmationDialogContent } from '@/components/confirmation-dialog-content'
 import { Cover } from '@/components/cover'
 import { CoverGradient } from '@/components/cover-gradient'
-import { Hint } from '@/components/hint'
+import { HintIconButton } from '@/components/hint-icon-button'
 import { Marquee } from '@/components/marquee'
 import { Transport, VolumeControl } from '@/components/player-bar'
 import { TumbleweedMessage } from '@/components/tumbleweed-message'
-import { Button } from '@/components/ui/button'
-import {
-  Dialog,
-  DialogBody,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
+import { Dialog } from '@/components/ui/dialog'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ScrollArea } from '@/components/ui/scroll-area'
+import { ScreenReaderStatus } from '@/components/ui/screen-reader-status'
+import { TextSkeletonLine } from '@/components/ui/text-skeleton'
 import { reportError } from '@/lib/errors'
+import { credit } from '@/lib/format'
 import {
   FULLSCREEN_LYRICS_KEYS,
   LYRICS_COVER_KEYS,
@@ -58,7 +52,6 @@ import {
 } from '@/lib/layout'
 import { currentItem, player, usePlayer } from '@/lib/player'
 import { mutations, queries, queryClient } from '@/lib/query'
-import { credit } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { create } from 'zustand'
 
@@ -77,6 +70,7 @@ const usePlayingTrack = () => usePlayer((state) => currentItem(state)?.track)
 
 /** How long the mouse rests before the full-screen lyrics hide their controls and the pointer. */
 const IDLE_MS = 3000
+const idleControlsClass = 'opacity-0 focus-within:opacity-100 [&:not(:focus-within)]:pointer-events-none'
 
 /** How long the copy button shows that the lyrics were copied. */
 const COPIED_MS = 2000
@@ -115,34 +109,32 @@ function StageButton({
   children: ReactNode
 }) {
   return (
-    <Hint label={label} {...(keys && { keys })}>
-      <Button variant="ghost" size="icon" aria-label={label} className="hover:bg-foreground/10" onClick={onClick}>
-        {children}
-      </Button>
-    </Hint>
+    <HintIconButton
+      aria-label={label}
+      {...(keys && { keys })}
+      className="hover:bg-foreground/10"
+      onClick={onClick}
+    >
+      {children}
+    </HintIconButton>
   )
 }
+
+const viewChange = {
+  panel: { label: 'Expand', Icon: ArrowLeftToLineIcon, to: 'expanded' },
+  expanded: { label: 'Collapse', Icon: ArrowRightToLineIcon, to: 'panel' },
+  fullscreen: { label: 'Exit full screen', Icon: Minimize2Icon, to: 'panel' },
+} as const satisfies Record<LyricsView, { label: string; Icon: typeof ArrowLeftToLineIcon; to: LyricsView }>
 
 /** Buttons that move the lyrics between their views and close them; each view offers the ones leading elsewhere. */
 function ViewButtons({ view }: { view: LyricsView }) {
   const coverVisible = useLayout((state) => state.lyricsCoverVisible)
+  const { label, Icon, to } = viewChange[view]
   return (
     <div className="flex items-center">
-      {view === 'panel' && (
-        <StageButton label="Expand" onClick={() => setLyricsView('expanded')}>
-          <ArrowLeftToLineIcon />
-        </StageButton>
-      )}
-      {view === 'expanded' && (
-        <StageButton label="Collapse" onClick={() => setLyricsView('panel')}>
-          <ArrowRightToLineIcon />
-        </StageButton>
-      )}
-      {view === 'fullscreen' && (
-        <StageButton label="Exit full screen" onClick={() => setLyricsView('panel')}>
-          <Minimize2Icon />
-        </StageButton>
-      )}
+      <StageButton key={view} label={label} onClick={() => setLyricsView(to)}>
+        <Icon />
+      </StageButton>
       <StageButton
         label={coverVisible ? 'Hide cover' : 'Show cover'}
         keys={LYRICS_COVER_KEYS}
@@ -176,13 +168,7 @@ export function LyricsPanel() {
         </div>
         <ViewButtons view="panel" />
       </header>
-      {track === undefined ? (
-        <LyricsArea size="panel">
-          <Message>Nothing is playing</Message>
-        </LyricsArea>
-      ) : (
-        <TrackLyrics key={track.id} track={track} size="panel" />
-      )}
+      <PlayingLyrics track={track} size="panel" />
     </aside>
   )
 }
@@ -241,7 +227,7 @@ function FullscreenStage() {
       <footer
         className={cn(
           'absolute inset-x-0 bottom-0 z-10 grid grid-cols-[minmax(9rem,1fr)_minmax(0,42rem)_minmax(9rem,1fr)] items-center gap-2 px-4 pt-12 pb-6 transition-opacity duration-300',
-          !awake && 'opacity-0 focus-within:opacity-100 [&:not(:focus-within)]:pointer-events-none',
+          !awake && idleControlsClass,
         )}
       >
         <div className="col-start-2 min-w-0">
@@ -270,7 +256,8 @@ function Stage({
 }) {
   const track = usePlayingTrack()
   const coverVisible = useLayout((state) => state.lyricsCoverVisible)
-  const size = coverVisible && track !== undefined ? 'stage' : 'wide'
+  const showCover = coverVisible && track !== undefined
+  const size = showCover ? 'stage' : 'wide'
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -287,40 +274,32 @@ function Stage({
       <div
         className={cn(
           'absolute top-3 right-3 z-10 flex items-center gap-2 transition-opacity duration-300',
-          !awake && 'opacity-0 focus-within:opacity-100 [&:not(:focus-within)]:pointer-events-none',
+          !awake && idleControlsClass,
         )}
       >
         {track !== undefined && <LyricsActions track={track} />}
         <ViewButtons view={view} />
       </div>
-      {track === undefined ? (
-        <LyricsArea size={size}>
-          <Message>Nothing is playing</Message>
-        </LyricsArea>
-      ) : (
-        <>
-          <TrackLyrics key={track.id} track={track} size={size} />
-          {/* the cover lies over the scrolling lyrics, so their scroll bar can run along the stage's edge */}
-          {size === 'stage' && (
-            <div className="pointer-events-none absolute inset-0 flex items-center">
-              <div className={STAGE_BAND}>
-                <div className="pointer-events-auto flex w-2/5 max-w-[55vh] flex-col gap-6" data-lyrics-cover>
-                  <Cover src={track.cover} kind="track" className="aspect-square size-auto w-full shadow-2xl" />
-                  <div className="flex min-w-0 flex-col gap-1">
-                    <Marquee play="always" className="text-3xl font-bold">
-                      {track.title}
-                    </Marquee>
-                    {track.artists.length > 0 && (
-                      <Marquee play="always" className="text-xl text-foreground/70">
-                        {credit(track.artists)}
-                      </Marquee>
-                    )}
-                  </div>
-                </div>
+      <PlayingLyrics track={track} size={size} />
+      {/* the cover lies over the scrolling lyrics, so their scroll bar can run along the stage's edge */}
+      {showCover && (
+        <div className="pointer-events-none absolute inset-0 flex items-center">
+          <div className={STAGE_BAND}>
+            <div className="pointer-events-auto flex w-2/5 max-w-[55vh] flex-col gap-6" data-lyrics-cover>
+              <Cover src={track.cover} kind="track" className="aspect-square size-auto w-full shadow-2xl" />
+              <div className="flex min-w-0 flex-col gap-1">
+                <Marquee play="always" className="text-3xl font-bold">
+                  {track.title}
+                </Marquee>
+                {track.artists.length > 0 && (
+                  <Marquee play="always" className="text-xl text-foreground/70">
+                    {credit(track.artists)}
+                  </Marquee>
+                )}
               </div>
             </div>
-          )}
-        </>
+          </div>
+        </div>
       )}
       {children}
     </div>
@@ -362,6 +341,16 @@ function LyricsArea({
   )
 }
 
+function PlayingLyrics({ track, size }: { track: Track | undefined; size: Size }) {
+  return track === undefined ? (
+    <LyricsArea size={size}>
+      <Message>Nothing is playing</Message>
+    </LyricsArea>
+  ) : (
+    <TrackLyrics key={track.id} track={track} size={size} />
+  )
+}
+
 function TrackLyrics({ track, size }: { track: Track; size: Size }) {
   const { lyrics, shown: data } = useShownLyrics(track.id)
   const message = (icon: ReactNode, text: string) => (
@@ -373,14 +362,10 @@ function TrackLyrics({ track, size }: { track: Track; size: Size }) {
   if (data === undefined) {
     return (
       <LyricsArea size={size}>
-        <p role="status" className="sr-only">
-          Looking for lyrics…
-        </p>
+        <ScreenReaderStatus>Looking for lyrics…</ScreenReaderStatus>
         <div aria-hidden="true" className={cn(lineText[size], 'flex translate-y-[calc(50%_-_0.5lh)] flex-col gap-2')}>
           {['w-4/5', 'w-3/5', 'w-11/12', 'w-2/3', 'w-1/2'].map((width) => (
-            <div key={width} className="flex h-[1lh] items-center">
-              <div className={cn('skeleton-pulse h-[0.65em] rounded-sm', width)} />
-            </div>
+            <TextSkeletonLine key={width} barClassName={`h-[0.65em] ${width}`} />
           ))}
         </div>
       </LyricsArea>
@@ -751,29 +736,16 @@ function SaveLyrics({ track, lyrics }: { track: Track; lyrics: TextLyrics }) {
         <SaveIcon />
       </StageButton>
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Overwrite lyrics?</DialogTitle>
-          </DialogHeader>
-          <DialogBody>
-            <DialogDescription>
-              The lyrics in the file of <span className="font-semibold text-foreground">{track.title}</span> are
-              replaced with the ones from LRCLIB.
-            </DialogDescription>
-          </DialogBody>
-          <DialogFooter>
-            <DialogClose asChild>
-              <Button variant="ghost">Cancel</Button>
-            </DialogClose>
-            <Button
-              variant="light"
-              disabled={save.isPending}
-              onClick={() => save.mutate({ id: track.id, text: lyrics.text, origin: lyrics.origin })}
-            >
-              Overwrite
-            </Button>
-          </DialogFooter>
-        </DialogContent>
+        <ConfirmationDialogContent
+          title="Overwrite lyrics?"
+          action="Overwrite"
+          pending={save.isPending}
+          variant="light"
+          onConfirm={() => save.mutate({ id: track.id, text: lyrics.text, origin: lyrics.origin })}
+        >
+          The lyrics in the file of <span className="font-semibold text-foreground">{track.title}</span> are replaced
+          with the ones from LRCLIB.
+        </ConfirmationDialogContent>
       </Dialog>
     </>
   )

@@ -1,25 +1,14 @@
 import { useMutation } from '@tanstack/react-query'
-import { useNavigate, useRouter } from '@tanstack/react-router'
-import { TypeIcon } from 'lucide-react'
 import { useState } from 'react'
-import type { Album, AlbumId, Artist, ArtistId, CoverChange, Track } from '@/bindings'
+import type { Album, AlbumId, Artist, ArtistId, Track } from '@/bindings'
 import { AlbumCover, Cover } from '@/components/cover'
-import { CoverPicker, coverSuggestionsLayout } from '@/components/cover-picker'
+import { CoverPicker, CoverSuggestions, shownCover, useCoverChange } from '@/components/cover-picker'
+import { DetailsNameField, EditDetailsDialogContent } from '@/components/edit-details-dialog-content'
 import { Hint } from '@/components/hint'
-import { MergeDialogContent } from '@/components/merge-dialog-content'
-import { Button } from '@/components/ui/button'
-import {
-  Dialog,
-  DialogBody,
-  DialogClose,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
-import { FadedScrollArea } from '@/components/ui/faded-scroll-area'
-import { TextField } from '@/components/ui/text-field'
-import { invalidateLibrary, mutations, queries, queryClient } from '@/lib/query'
+import { MergeDialogContent, useMergeTarget } from '@/components/merge-dialog-content'
+import { Dialog } from '@/components/ui/dialog'
+import { useCompleteLibraryEdit } from '@/lib/library-detail'
+import { mutations } from '@/lib/query'
 import { cn } from '@/lib/utils'
 
 type ArtistEditProps = {
@@ -30,37 +19,22 @@ type ArtistEditProps = {
 
 export function ArtistEditDialog({ artist, albums, tracks, onClose }: ArtistEditProps & { onClose: () => void }) {
   const [name, setName] = useState(artist.name)
-  const [cover, setCover] = useState<CoverChange>({ kind: 'keep' })
+  const { cover, pickCover, removeCover } = useCoverChange()
   const [importing, setImporting] = useState(false)
-  const [target, setTarget] = useState<Artist | null>(null)
-  const navigate = useNavigate()
-  const router = useRouter()
+  const { target, setTarget, changeOpen } = useMergeTarget<Artist>(onClose)
+  const completeEdit = useCompleteLibraryEdit(onClose)
   const save = useMutation({
     ...mutations.editArtist(),
-    onSuccess: async (outcome) => {
+    onSuccess: (outcome) => {
       if (outcome.kind === 'needsMerge') {
         setTarget(outcome.artist)
         return
       }
 
-      onClose()
-      try {
-        if (outcome.id !== artist.id) {
-          const onSourcePage = router.state.matches.some(
-            (match) => match.routeId === '/artists/$artistId' && match.params.artistId === artist.id,
-          )
-          if (onSourcePage) {
-            await navigate({ to: '/artists/$artistId', params: { artistId: outcome.id }, replace: true })
-          }
-          queryClient.removeQueries(queries.artist(artist.id))
-        }
-      } finally {
-        await invalidateLibrary()
-      }
+      return completeEdit({ kind: 'artist', previousId: artist.id, id: outcome.id })
     },
   })
-  const coverPath = cover.kind === 'keep' ? artist.cover : cover.kind === 'set' ? cover.path : null
-  const changeCover = (path: Artist['cover']) => setCover(path === null ? { kind: 'remove' } : { kind: 'set', path })
+  const coverPath = shownCover(cover, artist.cover)
   const blocked = name.trim() === '' || (name.trim() === artist.name && cover.kind === 'keep')
   const submit = (mergeInto: ArtistId | null) => {
     if (save.isPending || importing || blocked) return
@@ -68,62 +42,29 @@ export function ArtistEditDialog({ artist, albums, tracks, onClose }: ArtistEdit
   }
 
   return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (open || save.isPending) return
-        if (target === null) onClose()
-        else setTarget(null)
-      }}
-    >
+    <Dialog open onOpenChange={(open) => changeOpen(open, save.isPending)}>
       {target === null ? (
-        <DialogContent key="edit" aria-describedby={undefined} className="max-w-lg">
-          <DialogHeader>
-            <DialogTitle>Edit details</DialogTitle>
-          </DialogHeader>
-          <form
-            className="flex min-h-0 flex-col"
-            onSubmit={(event) => {
-              event.preventDefault()
-              submit(null)
-            }}
-          >
-            <DialogBody>
-              <fieldset disabled={save.isPending} className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-3">
-                <CoverPicker
-                  animated
-                  removable={coverPath !== null}
-                  onPick={changeCover}
-                  onRemove={() => changeCover(null)}
-                  onImportingChange={setImporting}
-                  className="size-32"
-                >
-                  <Cover src={coverPath} kind="artist" className="size-full" />
-                </CoverPicker>
-                <TextField
-                  label="Name"
-                  icon={TypeIcon}
-                  autoFocus
-                  value={name}
-                  onChange={(event) => setName(event.target.value)}
-                  onClear={() => setName('')}
-                  onFocus={(event) => event.target.select()}
-                />
-                <ArtistCoverSuggestions albums={albums} tracks={tracks} cover={coverPath} onChange={changeCover} />
-              </fieldset>
-            </DialogBody>
-            <DialogFooter>
-              <DialogClose asChild>
-                <Button type="button" variant="ghost" disabled={save.isPending}>
-                  Cancel
-                </Button>
-              </DialogClose>
-              <Button type="submit" variant="light" disabled={blocked || importing || save.isPending}>
-                Save
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
+        <EditDetailsDialogContent
+          key="edit"
+          pending={save.isPending}
+          saveDisabled={blocked || importing}
+          onSave={() => submit(null)}
+        >
+          <fieldset disabled={save.isPending} className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-3">
+            <CoverPicker
+              animated
+              removable={coverPath !== null}
+              onPick={pickCover}
+              onRemove={removeCover}
+              onImportingChange={setImporting}
+              className="size-32"
+            >
+              <Cover src={coverPath} kind="artist" className="size-full" />
+            </CoverPicker>
+            <DetailsNameField label="Name" value={name} onValueChange={setName} />
+            <ArtistCoverSuggestions albums={albums} tracks={tracks} cover={coverPath} onChange={pickCover} />
+          </fieldset>
+        </EditDetailsDialogContent>
       ) : (
         <MergeDialogContent
           key="merge"
@@ -163,35 +104,30 @@ function ArtistCoverSuggestions({
   if (suggestions.size === 0) return null
 
   return (
-    <FadedScrollArea
-      className={cn('col-start-1', coverSuggestionsLayout.area)}
-      viewportClassName={coverSuggestionsLayout.viewport}
-    >
-      <ul aria-label="Album and track covers" className={coverSuggestionsLayout.grid}>
-        {Array.from(suggestions, ([path, { title, albumId }]) => (
-          <li key={path} className="min-w-0">
-            <Hint label={title}>
-              <button
-                type="button"
-                aria-label={title}
-                aria-pressed={cover === path}
-                onClick={() => onChange(path)}
-                className={cn(
-                  'block w-full cursor-pointer hover:bg-surface-hover',
-                  albumId === null ? 'rounded-md' : 'rounded-full',
-                  cover === path && 'bg-secondary ring-1 ring-primary',
-                )}
-              >
-                {albumId === null ? (
-                  <Cover src={path} kind="track" className="w-full" />
-                ) : (
-                  <AlbumCover src={path} albumId={albumId} className="w-full" />
-                )}
-              </button>
-            </Hint>
-          </li>
-        ))}
-      </ul>
-    </FadedScrollArea>
+    <CoverSuggestions className="col-start-1" listLabel="Album and track covers">
+      {Array.from(suggestions, ([path, { title, albumId }]) => (
+        <li key={path} className="min-w-0">
+          <Hint label={title}>
+            <button
+              type="button"
+              aria-label={title}
+              aria-pressed={cover === path}
+              onClick={() => onChange(path)}
+              className={cn(
+                'block w-full cursor-pointer hover:bg-surface-hover',
+                albumId === null ? 'rounded-md' : 'rounded-full',
+                cover === path && 'bg-secondary ring-1 ring-primary',
+              )}
+            >
+              {albumId === null ? (
+                <Cover src={path} kind="track" className="w-full" />
+              ) : (
+                <AlbumCover src={path} albumId={albumId} className="w-full" />
+              )}
+            </button>
+          </Hint>
+        </li>
+      ))}
+    </CoverSuggestions>
   )
 }

@@ -3,7 +3,6 @@ import { Link } from '@tanstack/react-router'
 import {
   ListMusicIcon,
   ListVideoIcon,
-  LocateFixedIcon,
   MicVocalIcon,
   PauseIcon,
   PencilIcon,
@@ -22,20 +21,22 @@ import {
 import { type ComponentProps, type ReactNode, useEffect, useRef, useState } from 'react'
 import { type Track, type TrackChapter, VOLUME_MAX } from '@/bindings'
 import { ArtistLinks } from '@/components/artist-menu'
+import { ChapterList, chapterPopoverProps } from '@/components/chapter-list'
 import { Cover } from '@/components/cover'
-import { Hint } from '@/components/hint'
+import { HintIconButton } from '@/components/hint-icon-button'
+import { JumpToTrackButton } from '@/components/jump-to-track-button'
 import { Marquee } from '@/components/marquee'
+import { PlayerTrackText } from '@/components/player-track-text'
 import { PlayerSlider, useSliderDraft } from '@/components/player-slider'
 import { SeekBar } from '@/components/seek-bar'
 import { TrackChaptersDialog } from '@/components/track-chapters-dialog'
 import { EditChaptersMenuItem, TrackMenu } from '@/components/track-menu'
 import { Button } from '@/components/ui/button'
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from '@/components/ui/context-menu'
-import { dialogCloseButtonStyle } from '@/components/ui/dialog'
+import { dialogCloseButtonStyle, useOpenDialogAfterClose } from '@/components/ui/dialog'
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { supportsChapters } from '@/lib/chapters'
-import { formatClock } from '@/lib/format'
 import {
   LOCATE_KEYS,
   LYRICS_KEYS,
@@ -85,28 +86,19 @@ function NowPlaying() {
     <TrackMenu track={track} context={context}>
       <div className="flex max-w-full min-w-0 items-center gap-3 justify-self-start pr-6">
         <Cover src={track.cover} kind="track" className="size-14" />
-        <div className="flex min-w-0 flex-col">
-          <Marquee play="always" className="text-sm font-medium">
-            {track.albumId === null ? (
+        <PlayerTrackText
+          title={
+            track.albumId === null ? (
               track.title
             ) : (
               <Link to="/albums/$albumId" params={{ albumId: track.albumId }} className="hover:underline">
                 {track.title}
               </Link>
-            )}
-          </Marquee>
-          <ArtistLinks artists={track.artists} play="always" className="text-xs text-muted-foreground" />
-        </div>
-        <Hint label="Jump to" keys={LOCATE_KEYS}>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="text-subtle-foreground hover:bg-foreground/10"
-            onClick={locatePlaying}
-          >
-            <LocateFixedIcon />
-          </Button>
-        </Hint>
+            )
+          }
+          artists={<ArtistLinks artists={track.artists} play="always" className="text-xs text-muted-foreground" />}
+        />
+        <JumpToTrackButton keys={LOCATE_KEYS} onClick={locatePlaying} />
       </div>
     </TrackMenu>
   )
@@ -139,44 +131,37 @@ export function Transport({
     <div className={cn('flex flex-col items-center gap-1', className)}>
       <div className={showChapters ? 'grid w-full grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center' : 'contents'}>
         <div data-slot="transport-controls" className="col-start-2 flex items-center">
-          <Hint label={shuffle ? 'Disable shuffle' : 'Enable shuffle'} keys={SHUFFLE_KEYS}>
-            <Button
-              variant="ghost"
-              size="icon"
-              className={cn(shuffle && toggledClass)}
-              onClick={() => player.setShuffle(!shuffle)}
-            >
-              <ShuffleIcon />
-            </Button>
-          </Hint>
-          <Hint label="Previous" keys={PREVIOUS_KEYS}>
-            <Button variant="ghost" size="icon" disabled={!hasTrack} onClick={player.previous}>
-              <SkipBackIcon className="fill-current" />
-            </Button>
-          </Hint>
-          <Hint label={isPlaying ? 'Pause' : 'Play'} keys={PLAY_KEYS}>
-            <Button variant="light" size="icon" disabled={!hasTrack} onClick={player.toggle}>
-              <PlayPauseIcon className="fill-current" />
-            </Button>
-          </Hint>
-          <Hint label="Next" keys={NEXT_KEYS}>
-            <Button variant="ghost" size="icon" disabled={!hasTrack} onClick={player.next}>
-              <SkipForwardIcon className="fill-current" />
-            </Button>
-          </Hint>
-          <Hint
+          <HintIconButton
+            label={shuffle ? 'Disable shuffle' : 'Enable shuffle'}
+            keys={SHUFFLE_KEYS}
+            className={cn(shuffle && toggledClass)}
+            onClick={() => player.setShuffle(!shuffle)}
+          >
+            <ShuffleIcon />
+          </HintIconButton>
+          <HintIconButton label="Previous" keys={PREVIOUS_KEYS} disabled={!hasTrack} onClick={player.previous}>
+            <SkipBackIcon className="fill-current" />
+          </HintIconButton>
+          <HintIconButton
+            label={isPlaying ? 'Pause' : 'Play'}
+            keys={PLAY_KEYS}
+            variant="light"
+            disabled={!hasTrack}
+            onClick={player.toggle}
+          >
+            <PlayPauseIcon className="fill-current" />
+          </HintIconButton>
+          <HintIconButton label="Next" keys={NEXT_KEYS} disabled={!hasTrack} onClick={player.next}>
+            <SkipForwardIcon className="fill-current" />
+          </HintIconButton>
+          <HintIconButton
             label={{ off: 'Enable repeat', all: 'Enable repeat one', one: 'Disable repeat' }[repeat]}
             keys={REPEAT_KEYS}
+            className={cn(repeat !== 'off' && toggledClass)}
+            onClick={() => player.setRepeat(nextRepeat[repeat])}
           >
-            <Button
-              variant="ghost"
-              size="icon"
-              className={cn(repeat !== 'off' && toggledClass)}
-              onClick={() => player.setRepeat(nextRepeat[repeat])}
-            >
-              <RepeatModeIcon />
-            </Button>
-          </Hint>
+            <RepeatModeIcon />
+          </HintIconButton>
         </div>
         {showChapters && editChapters !== undefined && (
           <PlaybackChaptersPopover key={queueKey} chapters={chapters} onEdit={editChapters} />
@@ -197,7 +182,7 @@ function PlaybackChaptersPopover({
   chapters: readonly TrackChapter[] | null | undefined
   onEdit: () => void
 }) {
-  const editOnClose = useRef(false)
+  const { openAfterClose, onCloseAutoFocus } = useOpenDialogAfterClose(onEdit)
 
   return (
     <Popover>
@@ -213,10 +198,8 @@ function PlaybackChaptersPopover({
         </Button>
       </PopoverTrigger>
       <PopoverContent
-        side="top"
+        {...chapterPopoverProps}
         alignOffset={-8}
-        aria-label="Chapters"
-        className="w-72 max-w-(--radix-popover-content-available-width)"
         onOpenAutoFocus={(event) => {
           if (!(event.currentTarget instanceof HTMLElement)) return
           const current = event.currentTarget.querySelector<HTMLButtonElement>(currentChapterSelector)
@@ -224,24 +207,12 @@ function PlaybackChaptersPopover({
           event.preventDefault()
           current.focus({ preventScroll: true })
         }}
-        onCloseAutoFocus={() => {
-          if (!editOnClose.current) return
-          editOnClose.current = false
-          onEdit()
-        }}
+        onCloseAutoFocus={onCloseAutoFocus}
       >
         {chapters != null && chapters.length > 0 && <PlaybackChapterList chapters={chapters} />}
         <div className="flex items-center gap-2">
           <PopoverClose asChild>
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              className="flex-1"
-              onClick={() => {
-                editOnClose.current = true
-              }}
-            >
+            <Button type="button" variant="secondary" size="sm" className="flex-1" onClick={openAfterClose}>
               <PencilIcon /> Edit chapters
             </Button>
           </PopoverClose>
@@ -276,27 +247,26 @@ function PlaybackChapterList({ chapters }: { chapters: readonly TrackChapter[] }
       viewportRef={viewportRef}
       viewportClassName="max-h-[min(16rem,calc(var(--radix-popover-content-available-height)_-_3.5rem))]"
     >
-      <ol className="grid grid-cols-[auto_minmax(0,1fr)] gap-y-0.5">
-        {chapters.map(({ startMs, title }, index) => (
-          <li key={`${startMs}-${index}`} className="col-span-full grid grid-cols-subgrid">
-            <PopoverClose asChild>
-              <button
-                type="button"
-                aria-current={index === currentChapter ? true : undefined}
-                className={cn(
-                  'group col-span-full grid cursor-pointer grid-cols-subgrid items-start gap-x-3 rounded-md px-2 py-1.5 text-left text-sm hover:bg-foreground/10 focus-visible:outline-1 focus-visible:-outline-offset-1',
-                  index <= currentChapter ? 'text-foreground' : 'text-muted-foreground',
-                  index === currentChapter && 'bg-foreground/10',
-                )}
-                onClick={() => player.seek(startMs)}
-              >
-                <span className="tabular-nums">{formatClock(startMs)}</span>
-                <Marquee className="min-w-0">{title}</Marquee>
-              </button>
-            </PopoverClose>
-          </li>
-        ))}
-      </ol>
+      <ChapterList
+        chapters={chapters}
+        renderChapter={({ startMs, title }, index, time) => (
+          <PopoverClose asChild>
+            <button
+              type="button"
+              aria-current={index === currentChapter ? true : undefined}
+              className={cn(
+                'group col-span-full grid cursor-pointer grid-cols-subgrid items-start gap-x-3 rounded-md px-2 py-1.5 text-left text-sm hover:bg-foreground/10 focus-visible:outline-1 focus-visible:-outline-offset-1',
+                index <= currentChapter ? 'text-foreground' : 'text-muted-foreground',
+                index === currentChapter && 'bg-foreground/10',
+              )}
+              onClick={() => player.seek(startMs)}
+            >
+              {time}
+              <Marquee className="min-w-0">{title}</Marquee>
+            </button>
+          </PopoverClose>
+        )}
+      />
     </ScrollArea>
   )
 }
@@ -358,16 +328,14 @@ function PanelToggle({
 }) {
   const open = useLayout((state) => state.panel === panel)
   return (
-    <Hint label={label} {...(keys && { keys })}>
-      <Button
-        variant="ghost"
-        size="icon"
-        className={cn('relative', open && toggledClass)}
-        onClick={() => togglePanel(panel)}
-      >
-        {children}
-      </Button>
-    </Hint>
+    <HintIconButton
+      label={label}
+      {...(keys && { keys })}
+      className={cn('relative', open && toggledClass)}
+      onClick={() => togglePanel(panel)}
+    >
+      {children}
+    </HintIconButton>
   )
 }
 
@@ -388,17 +356,14 @@ export function VolumeControl({ showShortcut = true }: { showShortcut?: boolean 
 
   return (
     <div className="flex items-center gap-1">
-      <Hint label={muted ? 'Unmute' : 'Mute'} {...(showShortcut && { keys: MUTE_KEYS })}>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          aria-label={muted ? 'Unmute' : 'Mute'}
-          onClick={() => player.setMuted(!muted)}
-        >
-          <Icon />
-        </Button>
-      </Hint>
+      <HintIconButton
+        type="button"
+        aria-label={muted ? 'Unmute' : 'Mute'}
+        {...(showShortcut && { keys: MUTE_KEYS })}
+        onClick={() => player.setMuted(!muted)}
+      >
+        <Icon />
+      </HintIconButton>
       <PlayerSlider
         aria-label="Volume"
         thumbHint={sliding || hovered ? `${shown}%` : null}

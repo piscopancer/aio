@@ -1,0 +1,57 @@
+import { useCallback } from 'react'
+import type { DownloadRequest, FoundPlaylist, FoundSong, PlaylistId } from '@/bindings'
+import { createDialogHistory } from '@/lib/dialog-history'
+
+/** Where the dialog was opened from: the playlist it pre-checks, or the folder it saves into. */
+export type DownloadOrigin = { playlistId: PlaylistId } | { folder: string } | { defaultFolder: true }
+
+export type DownloadInput = {
+  text: string
+  target: string | null
+  picked: FoundSong | null
+  pickedPlaylist: FoundPlaylist | null
+  searchTab: string
+  profileQuery: string
+  draft: DownloadRequest | null
+}
+
+export type DownloadOpening = { query: string; song?: FoundSong } | { link: string }
+
+type DownloadSession = { origin: DownloadOrigin; input: DownloadInput; triggerId?: string | undefined }
+type OpenDownload = (search?: DownloadOpening, trigger?: { id: string; origin: DownloadOrigin }) => void
+
+export const DEFAULT_DOWNLOAD_SEARCH_TAB = 'songs'
+export const downloadHistory = createDialogHistory<DownloadSession>('download')
+
+function initialInput(search: DownloadOpening | undefined): DownloadInput {
+  const link = search !== undefined && 'link' in search ? search.link : null
+  const query = search !== undefined && 'query' in search ? search : undefined
+  return {
+    text: link ?? query?.query ?? '',
+    target: link,
+    picked: query?.song ?? null,
+    pickedPlaylist: null,
+    searchTab: DEFAULT_DOWNLOAD_SEARCH_TAB,
+    profileQuery: '',
+    draft: null,
+  }
+}
+
+export function useOpenDownloadDialog() {
+  const open = downloadHistory.useOpen()
+  return useCallback<OpenDownload>(
+    (search, trigger) =>
+      open((previous, active) => {
+        if (active && previous !== undefined) {
+          return search === undefined ? previous : { ...previous, input: initialInput(search) }
+        }
+        const reuseInput = search === undefined || trigger !== undefined
+        return {
+          origin: trigger?.origin ?? { defaultFolder: true },
+          input: reuseInput && previous !== undefined ? previous.input : initialInput(search),
+          triggerId: trigger?.id,
+        }
+      }, trigger?.id),
+    [open],
+  )
+}

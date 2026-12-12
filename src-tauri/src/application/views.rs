@@ -4,6 +4,7 @@ use serde::Serialize;
 use specta::Type;
 
 use crate::application::error::AppError;
+use crate::domain::chapters::TrackChapter;
 use crate::domain::download::{AudioQuality, Service};
 use crate::domain::ids::{AlbumId, ArtistId, DownloadId, FolderId, PlaylistId, TrackId};
 use crate::domain::playback::{PlaybackContext, QueueKey, RepeatMode};
@@ -120,20 +121,28 @@ pub struct TrackFileInfo {
   /// The exact byte count as decimal text, so JSON consumers can preserve its precision.
   pub size_bytes: String,
   pub duration_ms: u32,
+  pub container: Option<String>,
+  pub embedded_cover: Option<EmbeddedCoverInfo>,
+  pub audio_streams: Vec<AudioStreamInfo>,
+  pub default_audio_stream_index: u32,
+  pub chapters: Option<Vec<TrackChapter>>,
+}
+
+#[derive(Debug, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioStreamInfo {
+  pub index: u32,
+  pub duration_ms: Option<u32>,
   pub bitrate_kbps: Option<u32>,
   pub sample_rate_hz: Option<u32>,
-  pub channels: Option<u8>,
-  pub bit_depth: Option<u8>,
-  pub container: Option<String>,
+  pub channels: Option<u32>,
+  pub bit_depth: Option<u32>,
   pub codec: Option<String>,
   pub codec_profile: Option<String>,
   pub compression: Option<AudioCompression>,
   pub bitrate_mode: Option<AudioBitrateMode>,
   pub channel_layout: Option<String>,
   pub encoder: Option<String>,
-  pub embedded_cover: Option<EmbeddedCoverInfo>,
-  pub audio_stream_count: Option<u32>,
-  pub chapter_count: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Type)]
@@ -351,9 +360,11 @@ pub struct DownloadPreview {
 #[serde(rename_all = "camelCase")]
 pub struct PlaylistPreview {
   pub title: String,
+  pub cover_url: Option<String>,
   pub songs: Vec<PlaylistSong>,
   pub skipped: u32,
   pub limit: Option<u32>,
+  pub total: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, serde::Deserialize, Type)]
@@ -375,6 +386,15 @@ pub struct FoundPlaylist {
   pub author: Option<String>,
   pub cover_url: Option<String>,
   pub track_count: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SpotifyProfile {
+  pub name: String,
+  pub image_url: Option<String>,
+  pub playlist_count: u32,
+  pub playlists: Vec<FoundPlaylist>,
 }
 
 /// A song found by its name to download, either a release on YouTube Music or an uploaded video.

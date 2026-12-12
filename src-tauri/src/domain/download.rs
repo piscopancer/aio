@@ -162,6 +162,47 @@ impl PlaylistLink {
   }
 }
 
+/// A link to a Spotify user's public profile.
+pub struct SpotifyProfileLink(String);
+
+impl SpotifyProfileLink {
+  pub fn parse(text: &str) -> Result<Self, DownloadError> {
+    let text = text.trim();
+    let id = if let Some(id) = text.strip_prefix("spotify:user:") {
+      id.to_owned()
+    } else {
+      let url = Url::parse(text)
+        .or_else(|_| Url::parse(&format!("https://{text}")))
+        .map_err(|_| DownloadError::UnsupportedLink)?;
+      let host = url.host_str().ok_or(DownloadError::UnsupportedLink)?;
+      if !matches!(url.scheme(), "http" | "https")
+        || !matches!(host.strip_prefix("www.").unwrap_or(host), "open.spotify.com" | "play.spotify.com")
+      {
+        return Err(DownloadError::UnsupportedLink);
+      }
+      let mut segments = url.path_segments().into_iter().flatten().filter(|part| !part.is_empty());
+      if segments.find(|part| !part.starts_with("intl-")) != Some("user") {
+        return Err(DownloadError::UnsupportedLink);
+      }
+      let id = segments.next().ok_or(DownloadError::UnsupportedLink)?;
+      if !matches!(segments.next(), None | Some("playlists")) || segments.next().is_some() {
+        return Err(DownloadError::UnsupportedLink);
+      }
+      id.to_owned()
+    };
+    if id.is_empty() || matches!(id.as_str(), "." | "..")
+      || !id.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+    {
+      return Err(DownloadError::UnsupportedLink);
+    }
+    Ok(Self(id))
+  }
+
+  pub fn id(&self) -> &str {
+    &self.0
+  }
+}
+
 fn query(url: &Url, key: &str) -> Option<String> {
   url
     .query_pairs()

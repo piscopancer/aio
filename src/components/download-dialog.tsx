@@ -21,7 +21,7 @@ import {
   SkipForwardIcon,
 } from 'lucide-react'
 import { Slot } from 'radix-ui'
-import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef } from 'react'
+import { type ReactNode, useEffect, useId, useMemo, useRef } from 'react'
 import type {
   AudioQuality,
   DownloadPreview,
@@ -32,6 +32,7 @@ import type {
   PlaylistId,
   PlaylistPreview,
   SongSearchPage,
+  SpotifyProfile,
 } from '@/bindings'
 import { ChipLabel } from '@/components/chip-label'
 import { Count } from '@/components/count'
@@ -39,6 +40,7 @@ import { Cover, PlaylistArtwork, SourceCover, coverIcons } from '@/components/co
 import { DownloadButton } from '@/components/download-progress-button'
 import { isActive } from '@/components/downloads-button'
 import { FoundSongColumns, FoundSongCover, FoundSongRow, PreviewIcon } from '@/components/found-song-row'
+import { LibrarySearchField } from '@/components/library-search-field'
 import { LibrarySongPreview, likelyLibraryRowClass } from '@/components/library-song-preview'
 import { Marquee } from '@/components/marquee'
 import { MediaGrid } from '@/components/media-card'
@@ -50,6 +52,7 @@ import {
   ServiceStack,
   isDownloadLink,
   isPlaylistLink,
+  isSpotifyProfileLink,
   linkService,
   serviceNames,
 } from '@/components/service-icon'
@@ -75,12 +78,20 @@ import { Shortcut } from '@/components/ui/shortcut'
 import { ActiveTabPill, tabPillClass, tabPillListClass, tabPillTrackClass } from '@/components/ui/tab-pills'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useDebounced } from '@/lib/debounce'
-import { createDialogHistory } from '@/lib/dialog-history'
+import {
+  DEFAULT_DOWNLOAD_SEARCH_TAB,
+  type DownloadInput,
+  type DownloadOpening,
+  type DownloadOrigin as Origin,
+  downloadHistory,
+  useOpenDownloadDialog,
+} from '@/lib/download-dialog-history'
 import { formatBytes, plural } from '@/lib/format'
 import { useLibrarySongMatches } from '@/lib/library-song-matches'
 import { useOrderedPlaylists } from '@/lib/playlists'
 import { pausePreview, playPreview, seekPreview, stopPreview, usePreview } from '@/lib/preview'
 import { mutations, prioritizePlaylistPreview, queries } from '@/lib/query'
+import { matcher, matchesFirst } from '@/lib/search'
 import { DOWNLOAD_SEARCH_INPUT_ID, SEARCH_KEYS } from '@/lib/shortcuts'
 import { cn } from '@/lib/utils'
 
@@ -91,7 +102,7 @@ const LOOKUP_DELAY_MS = 400
 const SUGGESTED_ARTISTS = 12
 
 const searchTabs = [
-  { value: 'songs', label: 'Songs', icon: coverIcons.track },
+  { value: DEFAULT_DOWNLOAD_SEARCH_TAB, label: 'Songs', icon: coverIcons.track },
   { value: 'playlists', label: 'Playlists', icon: coverIcons.playlist },
 ] as const
 
@@ -106,48 +117,11 @@ const qualityLabels = {
   'mp3-128': 'MP3 128',
 } as const satisfies Record<AudioQuality, string>
 
-/** Where the dialog was opened from: the playlist it pre-checks, or the folder it saves into. */
-type Origin = { playlistId: PlaylistId } | { folder: string } | { defaultFolder: true }
-
 /** The folder a download from `origin` saves into, null for the one in the settings. */
 const originFolder = (origin: Origin) => ('folder' in origin ? origin.folder : null)
 
 /** The playlists a download from `origin` goes into. */
 const originPlaylists = (origin: Origin) => ('playlistId' in origin ? [origin.playlistId] : [])
-
-type DownloadInput = {
-  text: string
-  target: string | null
-  picked: FoundSong | null
-  pickedPlaylist: FoundPlaylist | null
-  searchTab: string
-  draft: DownloadRequest | null
-}
-
-type DownloadOpening = { query: string; song?: FoundSong } | { link: string }
-
-type DownloadSession = { origin: Origin; input: DownloadInput; triggerId?: string | undefined }
-type OpenDownload = (search?: DownloadOpening, trigger?: { id: string; origin: Origin }) => void
-const downloadHistory = createDialogHistory<DownloadSession>('download')
-
-export function useOpenDownloadDialog() {
-  const open = downloadHistory.useOpen()
-  return useCallback<OpenDownload>(
-    (search, trigger) =>
-      open((previous, active) => {
-        if (active && previous !== undefined) {
-          return search === undefined ? previous : { ...previous, input: initialInput(search) }
-        }
-        const reuseInput = search === undefined || trigger !== undefined
-        return {
-          origin: trigger?.origin ?? { defaultFolder: true },
-          input: reuseInput && previous !== undefined ? previous.input : initialInput(search),
-          triggerId: trigger?.id,
-        }
-      }, trigger?.id),
-    [open],
-  )
-}
 
 /** Triggers on library pages keep the download folder or playlist associated with their entry. */
 export function DownloadDialog({
@@ -162,19 +136,6 @@ export function DownloadDialog({
       {children}
     </Slot.Root>
   )
-}
-
-function initialInput(search: DownloadOpening | undefined): DownloadInput {
-  const link = search !== undefined && 'link' in search ? search.link : null
-  const query = search !== undefined && 'query' in search ? search : undefined
-  return {
-    text: link ?? query?.query ?? '',
-    target: link,
-    picked: query?.song ?? null,
-    pickedPlaylist: null,
-    searchTab: searchTabs[0].value,
-    draft: null,
-  }
 }
 
 export function DownloadDialogWindow() {
@@ -199,7 +160,7 @@ export function DownloadDialogWindow() {
 
 function DownloadForm({
   origin,
-  input: { text, target, picked, pickedPlaylist, searchTab, draft },
+  input: { text, target, picked, pickedPlaylist, searchTab, profileQuery, draft },
   triggerId,
   updateInput,
   updateDraft,
@@ -216,35 +177,44 @@ function DownloadForm({
   const settled = useDebounced(text.trim(), LOOKUP_DELAY_MS)
   // a typed link is looked up, and locked, once typing pauses
   useEffect(() => {
-    if (target === null && settled === text.trim() && linkService(settled) !== null) updateInput({ target: settled })
+    if (target !== null || settled !== text.trim()) return
+    const service = linkService(settled)
+    if (service !== null && (service !== 'spotify' || isDownloadLink(settled))) updateInput({ target: settled })
   }, [settled, target, text, updateInput])
   // closing the dialog ends the preview, and the main player carries on
   useEffect(() => () => stopPreview('dialog'), [])
   /** Looks up a pasted link, also in place of the song shown, which it replaces. */
   const lookUp = (link: string) => {
-    updateInput({ text: link, target: link, picked: null, pickedPlaylist: null, draft: null })
+    updateInput({ text: link, target: link, picked: null, pickedPlaylist: null, profileQuery: '', draft: null })
     inputRef.current?.focus()
   }
   const prepare = useQuery(queries.prepareDownloads())
-  const shown = target ?? picked?.videoUrl ?? null
+  const shown = picked?.videoUrl ?? target
+  const profileLink = target !== null && isSpotifyProfileLink(target) ? target : null
   const playlistLink = pickedPlaylist?.url ?? (target !== null && isPlaylistLink(target) ? target : null)
   const showingPlaylist = playlistLink !== null && picked === null
+  const spotifyCollection = profileLink !== null || (playlistLink !== null && linkService(playlistLink) === 'spotify')
+  const profile = useQuery({
+    ...queries.downloadSpotifyProfile(profileLink ?? ''),
+    enabled: profileLink !== null,
+  })
+  const profilePlaylistCounts = usePlaylistPreviewCounts(profile.data?.playlists ?? [], profileLink !== null)
   const playlist = useQuery({
     ...queries.downloadPlaylistPreview(playlistLink ?? ''),
     enabled: playlistLink !== null && prepare.isSuccess,
   })
   const preview = useQuery({
     ...queries.downloadPreview(shown ?? ''),
-    enabled: shown !== null && !showingPlaylist && prepare.isSuccess,
+    enabled: shown !== null && !showingPlaylist && (profileLink === null || picked !== null) && prepare.isSuccess,
   })
-  const downloadUrl = picked?.videoUrl ?? preview.data?.videoUrl ?? shown
   const inputService = linkService(text)
   const clipboardLink = useClipboardDownloadLink(inputService === null)
   const service = shown === null ? inputService : linkService(shown)
   const isSearchText = text.trim() !== '' && inputService === null
   /** The name last searched for, kept while a picked song is shown, so the dialog's player can step through its results. */
   const searched = isSearchText && linkService(settled) === null ? settled : ''
-  const showSearchTabs = picked !== null || (shown === null && (isSearchText || pickedPlaylist !== null))
+  const showSearchTabs =
+    !spotifyCollection && (picked !== null || (shown === null && (isSearchText || pickedPlaylist !== null)))
   const setupFeedback = !prepare.isSuccess ? (
     <ToolsSetupFeedback
       preparing={prepare.isPending || prepare.isFetching}
@@ -282,6 +252,10 @@ function DownloadForm({
     [playlist.data],
   )
   const pickSong = (found: FoundSong) => updateInput({ picked: found, draft: null })
+  const pickPlaylist = (playlist: FoundPlaylist) => {
+    prioritizePlaylistPreview(playlist.url)
+    updateInput({ pickedPlaylist: playlist })
+  }
   const returnToResults = () => {
     updateInput({ picked: null, pickedPlaylist: picked === null ? null : pickedPlaylist, draft: null })
     inputRef.current?.focus()
@@ -302,10 +276,11 @@ function DownloadForm({
       preview.data !== undefined && (
         <PreviewForm
           key={preview.data.videoUrl}
+          link={shown}
           preview={preview.data}
           found={picked}
           origin={origin}
-          draft={draft?.videoUrl === downloadUrl ? draft : null}
+          draft={draft}
           updateDraft={updateDraft}
           onDone={picked === null ? onDone : returnToResults}
         />
@@ -322,7 +297,7 @@ function DownloadForm({
                 link={playlistLink}
                 playlist={playlist}
                 origin={origin}
-                found={{ playlist: pickedPlaylist, songs: playlistSongs, onPick: pickSong }}
+                found={{ coverUrl: pickedPlaylist.coverUrl, songs: playlistSongs, onPick: pickSong }}
               />
             ),
           }
@@ -343,7 +318,7 @@ function DownloadForm({
         <DialogTitle>Download more</DialogTitle>
         {/* the marks in the empty field say it to the eye, this to screen readers */}
         <DialogDescription className="sr-only">
-          Search YouTube Music by song name or paste a song or playlist link from YouTube or Spotify.
+          Search YouTube Music by song name or paste a link to a song, playlist or Spotify profile.
         </DialogDescription>
       </DialogHeader>
       <div className={cn('shrink-0 px-6 pt-6', showSearchTabs ? 'pb-4' : 'pb-6')}>
@@ -384,7 +359,9 @@ function DownloadForm({
           {text !== '' && (
             <ClearButton
               className="static shrink-0"
-              onClear={() => updateInput({ text: '', target: null, picked: null, pickedPlaylist: null, draft: null })}
+              onClear={() =>
+                updateInput({ text: '', target: null, picked: null, pickedPlaylist: null, profileQuery: '', draft: null })
+              }
             />
           )}
           {inputService === null && <PasteDownloadLinkButton link={clipboardLink} onPaste={lookUp} />}
@@ -403,12 +380,40 @@ function DownloadForm({
           }
           onBack={returnToResults}
           onPick={pickSong}
-          onPickPlaylist={(playlist) => {
-            prioritizePlaylistPreview(playlist.url)
-            updateInput({ pickedPlaylist: playlist })
-          }}
+          onPickPlaylist={pickPlaylist}
           detail={searchDetail}
         />
+      ) : spotifyCollection ? (
+        <>
+          {(picked !== null || pickedPlaylist !== null) && (
+            <div className="shrink-0 px-6 pb-3">
+              <Button type="button" variant="ghost" className="px-3" onClick={returnToResults}>
+                <ArrowLeftIcon />
+                {picked === null ? 'Back to profile' : 'Back to playlist'}
+              </Button>
+            </div>
+          )}
+          {profileLink !== null && playlistLink === null ? (
+            <SpotifyProfileDownload
+              profile={profile}
+              playlistCounts={profilePlaylistCounts}
+              query={profileQuery}
+              onQueryChange={(query) => updateInput({ profileQuery: query })}
+              onPickPlaylist={pickPlaylist}
+            />
+          ) : setupFeedback !== null ? (
+            setupFeedback
+          ) : showingPlaylist ? (
+            <PlaylistDownload
+              link={playlistLink}
+              playlist={playlist}
+              origin={origin}
+              found={{ coverUrl: pickedPlaylist?.coverUrl ?? null, songs: playlistSongs, onPick: pickSong }}
+            />
+          ) : (
+            songDetail
+          )}
+        </>
       ) : setupFeedback !== null ? (
         setupFeedback
       ) : (
@@ -422,13 +427,91 @@ function DownloadForm({
       )}
       {/* outside both views, so the song keeps playing when it is picked and while its form is shown */}
       {prepare.isSuccess && (
-        <PreviewBar songs={pickedPlaylist !== null ? playlistSongs : searched === '' ? [] : songs} />
+        <PreviewBar songs={pickedPlaylist !== null || spotifyCollection ? playlistSongs : searched === '' ? [] : songs} />
       )}
     </DialogContent>
   )
 }
 
-type FoundPlaylistTracks = { playlist: FoundPlaylist; songs: FoundSong[]; onPick: (song: FoundSong) => void }
+function SpotifyProfileDownload({
+  profile,
+  playlistCounts,
+  query,
+  onQueryChange,
+  onPickPlaylist,
+}: {
+  profile: UseQueryResult<SpotifyProfile>
+  playlistCounts: ReturnType<typeof usePlaylistPreviewCounts>
+  query: string
+  onQueryChange: (query: string) => void
+  onPickPlaylist: (playlist: FoundPlaylist) => void
+}) {
+  if (profile.isPending) {
+    return (
+      <DialogBody className="gap-0.5 px-4 pt-0">
+        <SongResultSkeletons label="Loading profile…" />
+      </DialogBody>
+    )
+  }
+  if (profile.isError) {
+    return <CollectionLookupError message={profile.error.message} retry={() => void profile.refetch()} />
+  }
+  const { name, imageUrl, playlistCount, playlists } = profile.data
+  const matches = matcher(query)
+  const cards = matchesFirst(playlists, (playlist) => matches(playlist.title))
+  return (
+    <ScrollArea className="min-h-0 flex-1">
+      <div className="flex flex-col gap-3 pb-6">
+        <PageHeader
+          inDialog
+          eyebrow="Spotify profile"
+          title={name}
+          remoteArt={imageUrl}
+          cover={
+            imageUrl === null ? (
+              <Cover src={null} kind="artist" />
+            ) : (
+              <SourceCover source={{ kind: 'web', url: imageUrl }} className="rounded-full" />
+            )
+          }
+          meta={<span>{plural(playlistCount, 'public playlist')}</span>}
+        />
+        {playlists.length < playlistCount && (
+          <p className="px-6 text-sm text-muted-foreground">
+            Showing {playlists.length} of {plural(playlistCount, 'public playlist')}.
+          </p>
+        )}
+        <div className="flex justify-end px-6">
+          <LibrarySearchField label="Search playlists" query={query} onQueryChange={onQueryChange} />
+        </div>
+        <MediaGrid>
+          {cards.map(({ item: playlist, match }) => (
+            <PlaylistSearchCard
+              key={playlist.url}
+              playlist={playlist}
+              trackCount={playlist.trackCount ?? playlistCounts[playlist.url] ?? null}
+              onPick={() => onPickPlaylist(playlist)}
+              className={cn(!match && 'opacity-35')}
+            />
+          ))}
+        </MediaGrid>
+      </div>
+    </ScrollArea>
+  )
+}
+
+type FoundPlaylistTracks = { coverUrl: FoundPlaylist['coverUrl']; songs: FoundSong[]; onPick: (song: FoundSong) => void }
+
+function CollectionLookupError({ message, retry }: { message: Error['message']; retry: () => void }) {
+  return (
+    <DialogBody className="pt-0">
+      <Status icon={<CircleAlertIcon className="text-destructive" />}>{message}</Status>
+      <Button type="button" variant="secondary" className="self-start" onClick={retry}>
+        Retry
+      </Button>
+    </DialogBody>
+  )
+}
 
 function PlaylistDownload({
   link,
@@ -452,14 +535,7 @@ function PlaylistDownload({
     )
   }
   if (playlist.isError) {
-    return (
-      <DialogBody className="pt-0">
-        <Status icon={<CircleAlertIcon className="text-destructive" />}>{playlist.error.message}</Status>
-        <Button type="button" variant="secondary" className="self-start" onClick={() => void playlist.refetch()}>
-          Retry
-        </Button>
-      </DialogBody>
-    )
+    return <CollectionLookupError message={playlist.error.message} retry={() => void playlist.refetch()} />
   }
   return <PlaylistDownloadPreview link={link} preview={playlist.data} origin={origin} found={found} />
 }
@@ -485,13 +561,16 @@ function PlaylistDownloadPreview({
   })
   const destination = 'playlistId' in origin ? origin.playlistId : null
   const count = preview.songs.length
+  const coverUrl = preview.coverUrl ?? found?.coverUrl ?? null
   const durationMs = preview.songs.reduce<number | null>(
     (total, song) => (total === null || song.durationMs === null ? null : total + song.durationMs),
     0,
   )
   const limitNotice = preview.limit !== null && (
     <p className="text-sm text-muted-foreground">
-      Spotify provides up to the first {preview.limit} tracks for this link.
+      {preview.total === null
+        ? `Spotify provides up to the first ${preview.limit} tracks for this link.`
+        : `Showing ${preview.limit} of ${plural(preview.total, 'track')}.`}
     </p>
   )
   const startDownload = (savePlaylist: boolean | null) => {
@@ -506,12 +585,12 @@ function PlaylistDownloadPreview({
               inDialog
               eyebrow="Playlist"
               title={preview.title}
-              remoteArt={found.playlist.coverUrl}
+              remoteArt={coverUrl}
               cover={
-                found.playlist.coverUrl === null ? (
+                coverUrl === null ? (
                   <Cover src={null} kind="playlist" />
                 ) : (
-                  <SourceCover source={{ kind: 'web', url: found.playlist.coverUrl }} />
+                  <SourceCover source={{ kind: 'web', url: coverUrl }} />
                 )
               }
               meta={
@@ -650,14 +729,7 @@ function SearchResults({
     placeholderData: keepPreviousData,
   })
   const playlists = playlistSearch.data ?? []
-  const playlistCounts = useQueries({
-    queries: playlists.map(({ url }) => ({
-      ...queries.downloadPlaylistPreview(url),
-      enabled: canSearchPlaylists && !playlistSearch.isPlaceholderData,
-      select: (preview: PlaylistPreview) => preview.songs.length + preview.skipped,
-    })),
-    combine: (results) => Object.fromEntries(playlists.map(({ url }, index) => [url, results[index]?.data] as const)),
-  })
+  const playlistCounts = usePlaylistPreviewCounts(playlists, canSearchPlaylists && !playlistSearch.isPlaceholderData)
 
   return (
     <Tabs value={tab} onValueChange={onTabChange} className="min-h-0 flex-1">
@@ -739,14 +811,29 @@ function SearchResults({
   )
 }
 
+/** Load the same preview that opens on click, and use its total on the playlist card. */
+function usePlaylistPreviewCounts(playlists: readonly FoundPlaylist[], enabled = true) {
+  return useQueries({
+    queries: playlists.map(({ url }) => ({
+      ...queries.downloadPlaylistPreview(url),
+      enabled,
+      select: ({ total, songs, skipped, limit }: PlaylistPreview) =>
+        total ?? (limit === null ? songs.length + skipped : null),
+    })),
+    combine: (results) => Object.fromEntries(playlists.map(({ url }, index) => [url, results[index]?.data] as const)),
+  })
+}
+
 function PlaylistSearchCard({
   playlist,
   trackCount,
   onPick,
+  className,
 }: {
   playlist: FoundPlaylist
   trackCount: number | null
   onPick: () => void
+  className?: string
 }) {
   const songCount = trackCount === null ? null : plural(trackCount, 'song')
   const description = [songCount, playlist.author].filter((part) => part !== null).join(' · ')
@@ -755,6 +842,7 @@ function PlaylistSearchCard({
       className={cn(
         playlistCardLayout,
         'group transition-colors hover:bg-surface-hover focus-within:bg-surface-hover',
+        className,
       )}
     >
       <div className="relative">
@@ -1030,6 +1118,7 @@ function Status({ icon, children }: { icon: ReactNode; children: ReactNode }) {
 
 /** The song about to be downloaded, its tags taken from the search result it was picked from, when it was, over those guessed from the video. */
 function PreviewForm({
+  link,
   preview,
   found,
   origin,
@@ -1037,6 +1126,7 @@ function PreviewForm({
   updateDraft,
   onDone,
 }: {
+  link: string
   preview: DownloadPreview
   found: FoundSong | null
   origin: Origin
@@ -1046,8 +1136,12 @@ function PreviewForm({
 }) {
   const coverUrl = found?.cover?.full ?? preview.coverUrl
   const durationMs = found?.durationMs ?? preview.durationMs
-  const form: DownloadRequest = draft ?? {
-    videoUrl: found?.videoUrl ?? preview.videoUrl,
+  const sourceUrl = preview.service === 'spotify' ? link : found?.videoUrl ?? preview.videoUrl
+  const savedDraft = draft !== null && (draft.videoUrl === sourceUrl || draft.videoUrl === preview.videoUrl)
+    ? { ...draft, videoUrl: sourceUrl }
+    : null
+  const form: DownloadRequest = savedDraft ?? {
+    videoUrl: sourceUrl,
     title: found?.title ?? preview.title,
     artists: found !== null && found.artists.length > 0 ? found.artists : preview.artists,
     album: found?.album ?? preview.album,
@@ -1067,13 +1161,13 @@ function PreviewForm({
   const { data: downloading = false } = useQuery({
     ...queries.downloads(),
     select: (downloads) =>
-      downloads.some((d) => (d.videoUrl === form.videoUrl || d.videoUrl === preview.videoUrl) && isActive(d.stage)),
+      downloads.some((d) => (d.videoUrl === sourceUrl || d.videoUrl === preview.videoUrl) && isActive(d.stage)),
   })
   const { data: check } = useQuery(queries.downloadFolder(folder))
   const blocked = title.trim() === '' || check === undefined || check.kind === 'overlaps'
   const downloadDisabled = blocked || starting || downloading
   const song: FoundSong = {
-    videoUrl: form.videoUrl,
+    videoUrl: sourceUrl,
     title,
     artists,
     album: form.album,
@@ -1088,7 +1182,8 @@ function PreviewForm({
       onSubmit={(event) => {
         event.preventDefault()
         if (downloadDisabled) return
-        start.mutate(form, { onSuccess: onDone })
+        const videoUrl = preview.service === 'spotify' && quality !== 'original' ? preview.videoUrl : sourceUrl
+        start.mutate({ ...form, videoUrl }, { onSuccess: onDone })
       }}
     >
       <div className="shrink-0 px-4 pb-4">
@@ -1099,64 +1194,66 @@ function PreviewForm({
           downloadAction={<DownloadButton type="submit" aria-label="Download" disabled={downloadDisabled} />}
         />
       </div>
-      <DialogBody className="pt-0">
-        <Section title="Quality">
-          <RadioGroup
-            aria-label="Quality"
-            orientation="horizontal"
-            value={quality}
-            onValueChange={(value) =>
-              edit({ quality: preview.qualities.find((q) => q.quality === value)?.quality ?? quality })
-            }
-            className={cn('grid-cols-4 rounded-md', tabPillTrackClass)}
-          >
-            {preview.qualities.map((option) => (
-              <RadioCard
-                key={option.quality}
-                value={option.quality}
-                className="relative isolate flex-col items-start gap-0.5 border-transparent text-muted-foreground data-[state=checked]:border-transparent data-[state=checked]:bg-transparent data-[state=checked]:text-foreground"
-              >
-                {option.quality === quality && <ActiveTabPill layoutId="download-quality-tab" className="rounded-md" />}
-                <span className="font-semibold">{qualityLabels[option.quality]}</span>
-                <span className="text-xs text-muted-foreground tabular-nums">
-                  {option.quality === 'original' ? `AAC ${option.kbps}` : option.kbps} kbps
-                </span>
-                <span className="text-xs text-muted-foreground tabular-nums">
-                  ~{formatBytes(option.estimatedBytes)}
-                </span>
-              </RadioCard>
-            ))}
-          </RadioGroup>
-        </Section>
-        <PlaylistPicker selected={playlistIds} onChange={(playlistIds) => edit({ playlistIds })} />
-        <Section title="Save to">
-          <div className="flex items-center gap-3 rounded-md bg-secondary px-3 py-2 text-sm">
-            <FolderIcon className="size-4 shrink-0 text-muted-foreground" />
-            <span className="min-w-0 flex-1 truncate select-text">{check?.path ?? '…'}</span>
-            {folder !== null && !('folder' in origin) && (
-              <Button type="button" variant="ghost" size="sm" onClick={() => edit({ folder: null })}>
-                Default
-              </Button>
-            )}
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={async () => {
-                const picked = await open({
-                  directory: true,
-                  title: 'Save the song to',
-                  ...(check && { defaultPath: check.path }),
-                })
-                if (picked !== null) edit({ folder: picked })
-              }}
+      <ScrollArea className="min-h-0 flex-1">
+        <div className="flex flex-col gap-5 px-6 pb-6 *:shrink-0">
+          <Section title="Quality">
+            <RadioGroup
+              aria-label="Quality"
+              orientation="horizontal"
+              value={quality}
+              onValueChange={(value) =>
+                edit({ quality: preview.qualities.find((q) => q.quality === value)?.quality ?? quality })
+              }
+              className={cn('grid-cols-4 rounded-md', tabPillTrackClass)}
             >
-              Change
-            </Button>
-          </div>
-          {check !== undefined && <FolderNote check={check} />}
-        </Section>
-      </DialogBody>
+              {preview.qualities.map((option) => (
+                <RadioCard
+                  key={option.quality}
+                  value={option.quality}
+                  className="relative isolate flex-col items-start gap-0.5 border-transparent text-muted-foreground data-[state=checked]:border-transparent data-[state=checked]:bg-transparent data-[state=checked]:text-foreground"
+                >
+                  {option.quality === quality && <ActiveTabPill layoutId="download-quality-tab" className="rounded-md" />}
+                  <span className="font-semibold">{qualityLabels[option.quality]}</span>
+                  <span className="text-xs text-muted-foreground tabular-nums">
+                    {option.quality === 'original' ? `AAC ${option.kbps}` : option.kbps} kbps
+                  </span>
+                  <span className="text-xs text-muted-foreground tabular-nums">
+                    ~{formatBytes(option.estimatedBytes)}
+                  </span>
+                </RadioCard>
+              ))}
+            </RadioGroup>
+          </Section>
+          <PlaylistPicker selected={playlistIds} onChange={(playlistIds) => edit({ playlistIds })} />
+          <Section title="Save to">
+            <div className="flex items-center gap-3 rounded-md bg-secondary px-3 py-2 text-sm">
+              <FolderIcon className="size-4 shrink-0 text-muted-foreground" />
+              <span className="min-w-0 flex-1 truncate select-text">{check?.path ?? '…'}</span>
+              {folder !== null && !('folder' in origin) && (
+                <Button type="button" variant="ghost" size="sm" onClick={() => edit({ folder: null })}>
+                  Default
+                </Button>
+              )}
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={async () => {
+                  const picked = await open({
+                    directory: true,
+                    title: 'Save the song to',
+                    ...(check && { defaultPath: check.path }),
+                  })
+                  if (picked !== null) edit({ folder: picked })
+                }}
+              >
+                Change
+              </Button>
+            </div>
+            {check !== undefined && <FolderNote check={check} />}
+          </Section>
+        </div>
+      </ScrollArea>
     </form>
   )
 }

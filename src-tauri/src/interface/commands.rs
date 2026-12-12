@@ -440,6 +440,15 @@ pub async fn rename_genre(state: Ctx<'_>, name: String, new_name: String) -> App
   blocking(move || tags.rename_genre(&name, &new_name)).await
 }
 
+/// Adds a genre to the selected library audio files.
+#[tauri::command]
+#[specta::specta]
+pub async fn add_to_genre(state: Ctx<'_>, name: String, track_ids: Vec<TrackId>) -> AppResult<()> {
+  let tags = state.tags.clone();
+  let library = state.library.clone();
+  blocking(move || library.while_not_scanning(|| tags.add_to_genre(&name, track_ids))).await
+}
+
 /// Puts the available song files on the clipboard in one file list.
 #[tauri::command]
 #[specta::specta]
@@ -928,6 +937,13 @@ pub async fn preview_playlist_download(state: Ctx<'_>, link: String) -> AppResul
 
 #[tauri::command]
 #[specta::specta]
+pub async fn preview_spotify_profile(state: Ctx<'_>, link: String) -> AppResult<SpotifyProfile> {
+  let downloads = state.downloads.clone();
+  blocking(move || downloads.preview_spotify_profile(&link)).await
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn start_playlist_download(
   state: Ctx<'_>,
   preview: PlaylistPreview,
@@ -972,12 +988,12 @@ pub async fn download_playlist_track_counts(state: Ctx<'_>, links: Vec<String>) 
   blocking(move || downloads.playlist_track_counts(&links)).await
 }
 
-/// A direct address of a found song's audio, to listen to it before downloading.
+/// A playback address of a found song's audio, to listen to it before downloading.
 #[tauri::command]
 #[specta::specta]
 pub async fn stream_download(state: Ctx<'_>, link: String) -> AppResult<String> {
   let downloads = state.downloads.clone();
-  blocking(move || downloads.stream(&link)).await
+  blocking(move || downloads.stream(&link).map(super::preview_audio::url)).await
 }
 
 #[tauri::command]

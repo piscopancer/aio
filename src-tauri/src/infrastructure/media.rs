@@ -1,7 +1,7 @@
 //! Streaming sites read through yt-dlp and plain HTTP, and the tags written into downloaded files with lofty.
 
 use std::collections::HashSet;
-use std::io::{BufRead, BufReader, Read};
+use std::io::{self, BufRead, BufReader, Read};
 use std::path::Path;
 use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -16,10 +16,12 @@ use serde_json::Value;
 
 use super::covers::square_jpeg;
 use super::files::{main_tag, set_song_tags};
+use super::preview_audio::PreviewAudioCache;
+use super::spotify::SpotifyCatalog;
 use super::tools::{ToolKit, command, fetch_error, kill_tree, last_error};
 use crate::application::error::{AppError, AppResult};
-use crate::application::ports::{FetchJob, FetchProgress, MediaSource, SpotifyTrack, VideoInfo};
-use crate::application::views::{CoverSource, FoundPlaylist, PlaylistPreview, PlaylistSong};
+use crate::application::ports::{AudioPreview, FetchJob, FetchProgress, MediaSource, SpotifyTrack, VideoInfo};
+use crate::application::views::{CoverSource, FoundPlaylist, PlaylistPreview, PlaylistSong, SpotifyProfile};
 use crate::domain::artists::Artists;
 use crate::domain::download::{
   AudioQuality, Candidate, DownloadError, PlaylistLink, SongLink, VideoFacts, guess_tags, year_of,
@@ -32,6 +34,7 @@ const SEARCH_RESULTS: u32 = 5;
 const SPOTIFY_EMBED_LIMIT: u32 = 100;
 /// Marks the progress lines Aio asks yt-dlp for, among everything else it prints.
 const PROGRESS_MARK: &str = "aio-progress";
+const ORIGINAL_AUDIO_FORMAT: &str = "bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]";
 /// Some sites send a stripped page to clients that do not look like a browser.
 const BROWSER_AGENT: &str =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36";
@@ -39,12 +42,50 @@ const BROWSER_AGENT: &str =
 pub struct YtDlpMedia {
   tools: Arc<ToolKit>,
   http: ureq::Agent,
+  spotify: SpotifyCatalog,
+  previews: Arc<PreviewAudioCache>,
 }
 
 impl YtDlpMedia {
-  pub fn new(tools: Arc<ToolKit>) -> Self {
+  pub fn new(tools: Arc<ToolKit>, previews: Arc<PreviewAudioCache>) -> Self {
     let http = ureq::Agent::config_builder().user_agent(BROWSER_AGENT).build().into();
-    Self { tools, http }
+    Self { tools, http, spotify: SpotifyCatalog::new(), previews }
+  }
+
+  fn audio_address(&self, url: &str, format: &str) -> AppResult<String> {
+    let output = self.output(&["--format", format, "--get-url", url])?;
+    String::from_utf8_lossy(&output)
+      .lines()
+      .next()
+      .map(str::to_owned)
+      .ok_or_else(|| fetch_error("yt-dlp gave no audio address"))
+  }
+
+  fn open_preview_body(&self, url: &str) -> io::Result<(u64, impl Read + Send + 'static)> {
+    let address = self.audio_address(url, ORIGINAL_AUDIO_FORMAT).map_err(io::Error::other)?;
+    let response = self
+      .http
+      .get(&address)
+      .header("accept-encoding", "identity")
+      .config()
+      .timeout_global(Some(Duration::from_secs(120)))
+      .build()
+      .call()
+      .map_err(io::Error::other)?;
+    let content_type = response
+      .headers()
+      .get("content-type")
+      .and_then(|value| value.to_str().ok())
+      .and_then(|value| value.split(';').next());
+    if response.status() != 200 || !matches!(content_type, Some("audio/mp4" | "audio/x-m4a")) {
+      return Err(io::Error::other("the audio source is not an MP4 file"));
+    }
+    let len = response
+      .headers()
+      .get("content-length")
+      .and_then(|value| value.to_str().ok()?.parse().ok())
+      .ok_or_else(|| io::Error::other("missing audio size"))?;
+    Ok((len, response.into_body().into_reader()))
   }
 
   /// yt-dlp pointed at the fetched ffmpeg and deno, quiet apart from what is asked for.
@@ -187,8 +228,29 @@ impl MediaSource for YtDlpMedia {
   }
 
   fn spotify_playlist(&self, id: &str) -> AppResult<PlaylistPreview> {
-    let playlist = self.spotify_entity("playlist", id)?;
-    playlist_preview(&playlist, "trackList", spotify_playlist_song, Some(SPOTIFY_EMBED_LIMIT))
+    let guest = self.spotify.playlist(id);
+    if matches!(&guest, Ok(preview) if preview.limit.is_none()) {
+      return guest;
+    }
+    let embed = self.spotify_entity("playlist", id).and_then(|playlist| {
+      let mut preview = playlist_preview(&playlist, "trackList", spotify_playlist_song, Some(SPOTIFY_EMBED_LIMIT))?;
+      let received = u32::try_from(preview.songs.len()).unwrap_or(u32::MAX).saturating_add(preview.skipped);
+      preview.total = guest.as_ref().ok().and_then(|preview| preview.total)
+        .or_else(|| preview.limit.and_then(|_| self.spotify.playlist_total(id)));
+      if let Some(total) = preview.total {
+        preview.limit = (received < total).then_some(received);
+      }
+      Ok(preview)
+    });
+    match (guest, embed) {
+      (Ok(guest), Ok(embed)) if embed.songs.len() > guest.songs.len() => Ok(embed),
+      (Ok(guest), _) => Ok(guest),
+      (Err(_), embed) => embed,
+    }
+  }
+
+  fn spotify_profile(&self, id: &str) -> AppResult<SpotifyProfile> {
+    self.spotify.profile(id)
   }
 
   fn video(&self, url: &str) -> AppResult<VideoInfo> {
@@ -265,13 +327,11 @@ impl MediaSource for YtDlpMedia {
     )
   }
 
-  fn audio_stream(&self, url: &str) -> AppResult<String> {
-    let output = self.output(&["--format", "bestaudio[ext=m4a]/bestaudio", "--get-url", url])?;
-    String::from_utf8_lossy(&output)
-      .lines()
-      .next()
-      .map(str::to_owned)
-      .ok_or_else(|| fetch_error("yt-dlp gave no audio address"))
+  fn audio_stream(&self, source: &SongLink, url: &str) -> AppResult<AudioPreview> {
+    if let Some(token) = self.previews.open(source.id(), || self.open_preview_body(url)) {
+      return Ok(AudioPreview::Cached(token));
+    }
+    self.audio_address(url, "bestaudio[ext=m4a]/bestaudio").map(AudioPreview::Remote)
   }
 
   /// Reads the track from Spotify's embed page, which carries its data as JSON and needs no account.
@@ -319,13 +379,22 @@ impl MediaSource for YtDlpMedia {
   }
 
   fn fetch(&self, job: &FetchJob<'_>, progress: &mut dyn FnMut(FetchProgress)) -> AppResult<()> {
-    self.fetch_audio(job, progress, &[]).or_else(|error| {
+    if matches!(job.quality, AudioQuality::Original)
+      && self.previews.save(job.source.id(), job, progress).map_err(fetch_error)?
+    {
+      return Ok(());
+    }
+    let url = (job.resolve_url)()?;
+    if job.cancelled.load(Ordering::Relaxed) {
+      return Err(fetch_error("the download was cancelled"));
+    }
+    self.fetch_audio(&url, job, progress, &[]).or_else(|error| {
       if !matches!(&error, AppError::YoutubeDownloadBlocked(_)) || job.cancelled.load(Ordering::Relaxed) {
         return Err(error);
       }
 
       self
-        .fetch_audio(job, progress, &["--ignore-config", "--extractor-args", "youtube:player_client=android_vr"])
+        .fetch_audio(&url, job, progress, &["--ignore-config", "--extractor-args", "youtube:player_client=android_vr"])
         .map_err(|fallback| {
           eprintln!("guest YouTube download failed: {fallback}");
           error
@@ -357,7 +426,13 @@ impl MediaSource for YtDlpMedia {
 }
 
 impl YtDlpMedia {
-  fn fetch_audio(&self, job: &FetchJob<'_>, progress: &mut dyn FnMut(FetchProgress), args: &[&str]) -> AppResult<()> {
+  fn fetch_audio(
+    &self,
+    url: &str,
+    job: &FetchJob<'_>,
+    progress: &mut dyn FnMut(FetchProgress),
+    args: &[&str],
+  ) -> AppResult<()> {
     let stem = job.target.with_extension("");
     // a percent sign in the song name would otherwise start an output template field
     let output = format!("{}.%(ext)s", stem.display().to_string().replace('%', "%%"));
@@ -377,7 +452,7 @@ impl YtDlpMedia {
       &output,
     ]);
     match job.quality {
-      AudioQuality::Original => command.args(["-f", "bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]"]),
+      AudioQuality::Original => command.args(["-f", ORIGINAL_AUDIO_FORMAT]),
       quality => command.args([
         "-f",
         "bestaudio",
@@ -389,7 +464,7 @@ impl YtDlpMedia {
       ]),
     };
     let mut child = command
-      .arg(job.video_url)
+      .arg(url)
       .stdout(Stdio::piped())
       .stderr(Stdio::piped())
       .spawn()
@@ -472,8 +547,10 @@ fn playlist_preview(
       .or_else(|| data["name"].as_str())
       .unwrap_or("Imported playlist")
       .to_owned(),
+    cover_url: None,
     skipped: u32::try_from(entries.len() - songs.len()).unwrap_or(u32::MAX),
     limit: max_entries.filter(|limit| entries.len() == *limit as usize),
+    total: None,
     songs,
   })
 }
@@ -528,7 +605,7 @@ fn spotify_playlist_song(entry: &Value) -> Option<PlaylistSong> {
     title: title.to_owned(),
     artists,
     album: None,
-    duration_ms: None,
+    duration_ms: entry["duration"].as_u64().and_then(|duration| u32::try_from(duration).ok()),
     cover_url: None,
   })
 }
@@ -618,7 +695,7 @@ mod tests {
     let tools = Arc::new(ToolKit::new(dir.join("tools")));
     tools.install_missing(&std::sync::atomic::AtomicBool::new(false), &mut |_| {}).unwrap();
     assert!(tools.versions().complete(), "{:?}", tools.versions());
-    let media = YtDlpMedia::new(tools);
+    let media = YtDlpMedia::new(tools, Arc::default());
 
     let link = SongLink::parse("https://www.youtube.com/watch?v=dQw4w9WgXcQ").unwrap();
     let video = media.video(&link.url()).unwrap();
@@ -643,7 +720,8 @@ mod tests {
       media
         .fetch(
           &FetchJob {
-            video_url: &video.url,
+            source: &link,
+            resolve_url: &|| Ok(video.url.clone()),
             quality,
             target: &target,
             cancelled: &AtomicBool::new(false),

@@ -12,6 +12,7 @@ const serviceHosts = {
 
 const services = ['youtube', 'youtubeMusic', 'spotify'] as const satisfies readonly Service[]
 const spotifyId = /^[a-z\d]{22}$/i
+const spotifyUser = /^(?!\.{1,2}$)[a-z\d_.-]+$/i
 
 export const serviceNames = {
   youtube: 'YouTube',
@@ -75,7 +76,25 @@ export function isPlaylistLink(text: string) {
 }
 
 export function isDownloadLink(text: string) {
-  return isSongLink(text) || isPlaylistLink(text)
+  return isSongLink(text) || isPlaylistLink(text) || isSpotifyProfileLink(text)
+}
+
+/** Spotify profile links can contain a user-chosen name instead of a catalog ID. */
+export function isSpotifyProfileLink(text: string) {
+  const link = text.trim()
+  if (linkService(link) !== 'spotify' || /\s/.test(link)) return false
+  if (link.startsWith('spotify:user:')) return spotifyUser.test(link.slice('spotify:user:'.length))
+  const url = URL.parse(link.includes('://') ? link : `https://${link}`)
+  if (url === null || (url.protocol !== 'https:' && url.protocol !== 'http:')) return false
+  const segments = url.pathname.split('/').filter(Boolean)
+  const first = segments.findIndex((part) => !part.startsWith('intl-'))
+  const [kind, id, section, extra] = segments.slice(first)
+  return (
+    kind === 'user' &&
+    spotifyUser.test(id ?? '') &&
+    (section === undefined || section === 'playlists') &&
+    extra === undefined
+  )
 }
 
 /** Simplified mark of a streaming service, or a plain link icon when the service is unknown. */

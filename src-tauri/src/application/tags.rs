@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -209,10 +210,7 @@ impl TagService {
   }
 
   pub fn rename_genre(&self, name: &str, new_name: &str) -> AppResult<()> {
-    let new_name = new_name.trim();
-    if new_name.is_empty() || new_name.contains([';', '\0']) || is_placeholder(new_name) {
-      return Err(TagError::GenreNameInvalid.into());
-    }
+    let new_name = genre_name(new_name)?;
     if name == new_name {
       return Ok(());
     }
@@ -244,6 +242,42 @@ impl TagService {
         None => Ok(()),
       });
       (result, Vec::new())
+    });
+    self.notifier.library_changed();
+    result
+  }
+
+  pub fn add_to_genre(&self, name: &str, mut ids: Vec<TrackId>) -> AppResult<()> {
+    let name = genre_name(name)?;
+    let mut seen = HashSet::new();
+    ids.retain(|id| seen.insert(*id));
+    if ids.is_empty() {
+      return Ok(());
+    }
+
+    let _writing = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
+    let tracks = self.queries.tracks_by_ids(&ids)?;
+    if tracks.len() != ids.len() {
+      let found: HashSet<_> = tracks.iter().map(|track| track.id).collect();
+      if let Some(id) = ids.into_iter().find(|id| !found.contains(id)) {
+        return Err(AppError::NotFound(Missing::Track(id)));
+      }
+    }
+
+    let paths = tracks.iter().map(|track| track.path.clone()).collect();
+    let result = self.player.while_released(paths, || {
+      let mut changed = Vec::new();
+      let mut first_error = None;
+      for track in tracks {
+        match self.songs.add_genre(Path::new(&track.path), name) {
+          Ok(genres) => changed.push((track.id, genres)),
+          Err(error) => {
+            first_error.get_or_insert(error);
+          }
+        }
+      }
+      let indexed = self.index.retag_genres(&changed);
+      (indexed.and_then(|()| first_error.map_or(Ok(()), Err)), Vec::new())
     });
     self.notifier.library_changed();
     result
@@ -448,6 +482,14 @@ impl TagService {
       .next()
       .ok_or(AppError::NotFound(Missing::Track(id)))
   }
+}
+
+fn genre_name(name: &str) -> AppResult<&str> {
+  let name = name.trim();
+  if name.is_empty() || name.contains([';', '\0']) || is_placeholder(name) {
+    return Err(TagError::GenreNameInvalid.into());
+  }
+  Ok(name)
 }
 
 /// Whether the album is filed under exactly these artists, in this order.

@@ -1,6 +1,7 @@
 import { useMutation, useSuspenseQuery } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { useRef, useState } from 'react'
+import { AddGenreSongsDialog } from '@/components/add-songs-dialog'
 import { GenreArtwork } from '@/components/genre-artwork'
 import { MetaStat, MetaStats, PageHeader } from '@/components/page-header'
 import { PlayButton } from '@/components/play-button'
@@ -58,7 +59,9 @@ function GenrePage() {
         }
       >
         <PlayButton context={context} disabled={tracks.length === 0} />
-        <TrackSearchActions query={query} onQueryChange={setQuery} />
+        <TrackSearchActions query={query} onQueryChange={setQuery}>
+          <AddGenreSongsDialog key={genreName} name={genreName} tracks={tracks} />
+        </TrackSearchActions>
       </PageHeader>
       {tracks.length > 0 ? (
         <TrackTable tracks={tracks} context={context} query={query} />

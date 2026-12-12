@@ -36,6 +36,7 @@ use crate::infrastructure::files::LocalAudioFiles;
 use crate::infrastructure::folder_monitor::FolderMonitor;
 use crate::infrastructure::lrclib::Lrclib;
 use crate::infrastructure::media::YtDlpMedia;
+use crate::infrastructure::preview_audio::PreviewAudioCache;
 use crate::infrastructure::sqlite::SqliteStore;
 use crate::infrastructure::tag_sources::{
   AcoustId, Bandcamp, CoverDownloads, Deezer, Itunes, MusicBrainz, YoutubeMusic,
@@ -44,6 +45,7 @@ use crate::infrastructure::tools::ToolKit;
 use crate::interface::cli::{AUTOSTART_FLAG, Cli};
 use crate::interface::commands::{self, AppState};
 use crate::interface::events::{self, TauriNotifier};
+use crate::interface::preview_audio;
 use crate::interface::window;
 
 /// Single registry of every command and event, used at runtime and to generate `src/bindings.ts`.
@@ -91,6 +93,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
       commands::edit_album,
       commands::edit_artist,
       commands::rename_genre,
+      commands::add_to_genre,
       commands::copy_track_files,
       commands::prepare_track_drag,
       commands::drag_track_files,
@@ -132,6 +135,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
       commands::cancel_download_tools,
       commands::preview_download,
       commands::preview_playlist_download,
+      commands::preview_spotify_profile,
       commands::start_playlist_download,
       commands::search_downloads,
       commands::search_download_song_page,
@@ -223,11 +227,17 @@ pub fn run() {
   let cli = Cli::parse();
   let scenario = cli.scenario();
   let builder = specta_builder();
+  let preview_cache = Arc::new(PreviewAudioCache::default());
+  let preview_protocol_cache = preview_cache.clone();
 
   #[cfg(debug_assertions)]
   export_bindings(&builder);
 
   tauri::Builder::default()
+    .register_asynchronous_uri_scheme_protocol(preview_audio::SCHEME, move |_, request, responder| {
+      let cache = preview_protocol_cache.clone();
+      tauri::async_runtime::spawn_blocking(move || preview_audio::serve(cache, request, responder));
+    })
     // first, so a second launch hands over to the running app before anything else of it starts
     .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
       window::reveal(app)
@@ -292,7 +302,7 @@ pub fn run() {
       let covers = Arc::new(CoverService::new(cover_store.clone()));
       let music_dir = app.path().audio_dir().unwrap_or_else(|_| data_dir.join("downloads"));
       let downloads = Arc::new(DownloadService::new(
-        Arc::new(YtDlpMedia::new(tools.clone())),
+        Arc::new(YtDlpMedia::new(tools.clone(), preview_cache.clone())),
         Arc::new(YoutubeMusic::new()),
         tools.clone(),
         store.clone(),

@@ -12,7 +12,7 @@ use super::error::AppResult;
 use super::views::*;
 use crate::domain::artists::{ArtistRename, Artists};
 use crate::domain::chapters::{Chapters, TrackChapter};
-use crate::domain::download::{AudioQuality, Candidate, VideoFacts};
+use crate::domain::download::{AudioQuality, Candidate, SongLink, VideoFacts};
 use crate::domain::ids::{AlbumId, ArtistId, DownloadId, FolderId, PlayId, PlaylistId, TrackId};
 use crate::domain::library::{FolderPath, LibraryFolders};
 use crate::domain::pins::{PinKind, Pins};
@@ -172,6 +172,7 @@ pub trait SongFiles: Send + Sync {
     index: &mut dyn FnMut(&[AudioFile]) -> AppResult<()>,
   ) -> AppResult<()>;
   fn rename_genre(&self, path: &Path, name: &str, new_name: &str) -> AppResult<Vec<String>>;
+  fn add_genre(&self, path: &Path, name: &str) -> AppResult<Vec<String>>;
   fn write_artist_credits(
     &self,
     paths: &[String],
@@ -362,9 +363,10 @@ pub struct SpotifyTrack {
   pub year: Option<u16>,
 }
 
-/// One file to fetch: the video, the quality and the exact path the audio must end up at.
+/// One file to fetch, with the audio URL resolved only if the preview cannot be reused.
 pub struct FetchJob<'a> {
-  pub video_url: &'a str,
+  pub source: &'a SongLink,
+  pub resolve_url: &'a dyn Fn() -> AppResult<String>,
   pub quality: AudioQuality,
   pub target: &'a Path,
   /// Set when the user cancels; the fetch then stops the tool, removes what it wrote and fails.
@@ -411,6 +413,11 @@ pub enum FetchProgress {
   Converting,
 }
 
+pub enum AudioPreview {
+  Cached(String),
+  Remote(String),
+}
+
 /// The streaming sites and the tools that read them.
 pub trait MediaSource: Send + Sync {
   fn video(&self, url: &str) -> AppResult<VideoInfo>;
@@ -418,11 +425,11 @@ pub trait MediaSource: Send + Sync {
   fn youtube_playlist_count(&self, id: &str) -> AppResult<Option<u32>>;
   fn search_youtube_playlists(&self, query: &str) -> AppResult<Vec<FoundPlaylist>>;
   fn spotify_playlist(&self, id: &str) -> AppResult<PlaylistPreview>;
+  fn spotify_profile(&self, id: &str) -> AppResult<SpotifyProfile>;
   /// Songs on YouTube Music matching the query, best first.
   fn search_songs(&self, query: &str) -> AppResult<Vec<Candidate>>;
   fn spotify_track(&self, id: &str) -> AppResult<SpotifyTrack>;
-  /// A direct address of the audio of the video at `url`, which plays for a few hours before it expires.
-  fn audio_stream(&self, url: &str) -> AppResult<String>;
+  fn audio_stream(&self, source: &SongLink, url: &str) -> AppResult<AudioPreview>;
   fn fetch(&self, job: &FetchJob<'_>, progress: &mut dyn FnMut(FetchProgress)) -> AppResult<()>;
   /// Writes the tags and, when given, a square cover made from the image `cover` points to.
   fn write_tags(&self, path: &Path, tags: &SongTags, cover: Option<&CoverSource>) -> AppResult<()>;

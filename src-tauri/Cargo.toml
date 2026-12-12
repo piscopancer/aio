@@ -1,6 +1,6 @@
 [package]
 name = "aio"
-version = "0.10.1"
+version = "0.11.0"
 description = "Local music player"
 authors = ["piscopancer <piscopancer@gmail.com>"]
 edition = "2024"
@@ -32,6 +32,7 @@ mp4ameta = "0.13"
 walkdir = "2"
 notify = "9"
 rand = "0.9"
+ring = "0.17"
 blake3 = "1"
 diesel = { version = "2.3", features = ["sqlite", "returning_clauses_for_sqlite_3_35"] }
 diesel_migrations = "2.3"
@@ -87,3 +88,6 @@ windows = { version = "0.62", features = [
   "Win32_UI_WindowsAndMessaging",
 ] }
 resvg = { version = "0.45", default-features = false }
+
+[profile.dev]
+incremental = false

@@ -27,18 +27,15 @@ export const useTrackSorts = create<TrackSorts>()(
   }),
 )
 
-/** Sort a click on the `key` header leads to: descending first, then ascending, then back to the page's own order. */
+/** Cycles a column from descending to ascending, then back to the table's own order. */
+export function nextTrackSort(current: TrackSort | undefined, key: TrackSortKey): TrackSort | undefined {
+  if (current?.key !== key) return { key, direction: 'desc' }
+  if (current.direction === 'desc') return { key, direction: 'asc' }
+  return undefined
+}
+
 export function cycleTrackSort(kind: PageKind, key: TrackSortKey) {
-  useTrackSorts.setState((sorts) => {
-    const current = sorts[kind]
-    const next: TrackSort | undefined =
-      current?.key !== key
-        ? { key, direction: 'desc' }
-        : current.direction === 'desc'
-          ? { key, direction: 'asc' }
-          : undefined
-    return { ...sorts, [kind]: next }
-  })
+  useTrackSorts.setState((sorts) => ({ ...sorts, [kind]: nextTrackSort(sorts[kind], key) }))
 }
 
 /** Text order that ignores case and accents and puts "2" before "10". */

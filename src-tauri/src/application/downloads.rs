@@ -9,13 +9,14 @@ use super::error::{AppError, AppResult};
 use super::library::LibraryService;
 use super::playlists::PlaylistService;
 use super::ports::{
-  DownloadOutcome, DownloadStore, DownloadTools, FetchJob, FetchProgress, LibraryQueries, MediaSource, Notifier,
-  SavedDownload, SongFinder,
+  AudioPreview, DownloadOutcome, DownloadStore, DownloadTools, FetchJob, FetchProgress, LibraryQueries, MediaSource,
+  Notifier, SavedDownload, SongFinder, SpotifyTrack,
 };
 use super::views::*;
 use crate::domain::artists::Artists;
 use crate::domain::download::{
-  AudioQuality, Candidate, DownloadError, PlaylistLink, SongLink, closest_match, guess_tags, unique_file_name,
+  AudioQuality, Candidate, DownloadError, PlaylistLink, SongLink, SpotifyProfileLink, closest_match, guess_tags,
+  unique_file_name,
 };
 use crate::domain::ids::{DownloadId, PlaylistId, TrackId};
 use crate::domain::playlist::PlaylistName;
@@ -373,9 +374,7 @@ impl DownloadService {
       }
     } else {
       let track = self.media.spotify_track(song.id())?;
-      let query = format!("{} {}", track.artists.join(" "), track.title);
-      let candidates: Vec<Candidate> = self.media.search_songs(&query)?;
-      let best = closest_match(candidates, track.duration_ms)?;
+      let best = self.spotify_match(&track)?;
       let video = self.media.video(&best.url)?;
       DownloadPreview {
         service: song.service(),
@@ -390,6 +389,19 @@ impl DownloadService {
       }
     };
     Ok(preview)
+  }
+
+  fn spotify_match(&self, track: &SpotifyTrack) -> AppResult<Candidate> {
+    let query = format!("{} {}", track.artists.join(" "), track.title);
+    Ok(closest_match(self.media.search_songs(&query)?, track.duration_ms)?)
+  }
+
+  fn audio_source_url(&self, song: &SongLink) -> AppResult<String> {
+    if song.has_audio() {
+      return Ok(song.url());
+    }
+    let track = self.media.spotify_track(song.id())?;
+    Ok(self.spotify_match(&track)?.url)
   }
 
   /// Songs and videos found by a typed name, for the user to pick the one to download.
@@ -454,10 +466,11 @@ impl DownloadService {
   }
 
   /// The address the dialog streams a found song from, so it can be heard before it is downloaded.
-  pub fn stream(&self, link: &str) -> AppResult<String> {
+  pub fn stream(&self, link: &str) -> AppResult<AudioPreview> {
     let song = SongLink::parse(link)?;
     self.install_missing()?;
-    self.media.audio_stream(&song.url())
+    let url = self.audio_source_url(&song)?;
+    self.media.audio_stream(&song, &url)
   }
 
   pub fn downloads(&self) -> Vec<DownloadView> {
@@ -472,6 +485,10 @@ impl DownloadService {
       }
       PlaylistLink::Spotify(id) => self.media.spotify_playlist(&id),
     }
+  }
+
+  pub fn preview_spotify_profile(&self, link: &str) -> AppResult<SpotifyProfile> {
+    self.media.spotify_profile(SpotifyProfileLink::parse(link)?.id())
   }
 
   /// Queues a playlist as individual saved jobs, in the order they will be added to the local playlist.
@@ -580,11 +597,6 @@ impl DownloadService {
   pub fn start(self: &Arc<Self>, mut request: DownloadRequest) -> AppResult<DownloadId> {
     request.reuse_library_track = None;
     let song = SongLink::parse(&request.video_url)?;
-    if !song.has_audio() {
-      return Err(AppError::Fetch(
-        "the song must be matched to a YouTube video first".into(),
-      ));
-    }
     let tags = tags_of(&request)?;
     let folder = self.checked_target(request.folder.as_deref())?;
     let id = self.store.add_download(&request, &folder)?;
@@ -782,13 +794,6 @@ impl DownloadService {
       return Ok(track);
     }
     self.install_missing()?;
-    let url = if source.has_audio() {
-      source.url()
-    } else {
-      let track = self.media.spotify_track(source.id())?;
-      let query = format!("{} {}", track.artists.join(" "), track.title);
-      closest_match(self.media.search_songs(&query)?, track.duration_ms)?.url
-    };
     if cancelled.load(Ordering::Relaxed) {
       return Err(AppError::Fetch("the download was cancelled".into()));
     }
@@ -796,14 +801,20 @@ impl DownloadService {
       .map_err(|e| AppError::Fetch(format!("cannot create {}: {e}", folder.display())))?;
     let reservation = self.reserve_target(id, &folder, &tags, request.quality, file_name.as_deref());
     let target = &reservation.path;
+    let url = OnceLock::new();
+    let resolve_url = || url.get_or_init(|| self.audio_source_url(&source)).clone();
     let job = FetchJob {
-      video_url: &url,
+      source: &source,
+      resolve_url: &resolve_url,
       quality: request.quality,
       target,
       cancelled,
     };
     if let Err(first) = self.fetch(id, &job) {
-      if cancelled.load(Ordering::Relaxed) || matches!(&first, AppError::YoutubeDownloadBlocked(_)) {
+      if cancelled.load(Ordering::Relaxed)
+        || url.get().is_some_and(Result::is_err)
+        || matches!(&first, AppError::YoutubeDownloadBlocked(_))
+      {
         return Err(first);
       }
       // an outdated extractor is the usual reason; update it and try once more
@@ -864,19 +875,12 @@ impl DownloadService {
 
   fn fetch(&self, id: DownloadId, job: &FetchJob<'_>) -> AppResult<()> {
     // whole percents, so a download sends about a hundred updates at most
-    let mut reported = 0u8;
-    self.set_stage(
-      id,
-      DownloadStage::Downloading {
-        percent: 0,
-        total_bytes: None,
-      },
-    );
+    let mut reported = None;
     self.media.fetch(job, &mut |progress| match progress {
       FetchProgress::Downloading { fraction, total_bytes } => {
         let percent = (fraction * 100.0).round().clamp(0.0, 100.0) as u8;
-        if percent != reported {
-          reported = percent;
+        if Some(percent) != reported {
+          reported = Some(percent);
           self.set_stage(
             id,
             DownloadStage::Downloading {

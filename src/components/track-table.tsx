@@ -1,10 +1,7 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { formatDistance, formatDistanceStrict, fromUnixTime } from 'date-fns'
 import { millisecondsInMinute } from 'date-fns/constants'
 import {
-  ChevronDownIcon,
-  ChevronUpIcon,
   ClockIcon,
   EyeOffIcon,
   type LucideIcon,
@@ -17,7 +14,6 @@ import {
   type DragEvent,
   type KeyboardEvent,
   type MouseEvent,
-  type ReactNode,
   memo,
   use,
   useCallback,
@@ -34,7 +30,8 @@ import { Equalizer } from '@/components/equalizer'
 import { Hint } from '@/components/hint'
 import { Marquee } from '@/components/marquee'
 import { RecycleTrackDialog, TrackMenu, copyTrackFiles } from '@/components/track-menu'
-import { trackRowCoverClass, trackRowHeight } from '@/components/track-row-layout'
+import { selectedTrackRowClass, trackRowCoverClass, trackRowHeight } from '@/components/track-row-layout'
+import { AddedTime, TrackSortHeader } from '@/components/track-table-cells'
 import { type TrackRowStatus, trackArtistText, trackTitleColor } from '@/components/track-text'
 import { isNativeTrackDrag, trackDragProps } from '@/lib/dnd'
 import { formatClock } from '@/lib/format'
@@ -42,14 +39,8 @@ import { useLocateRequest } from '@/lib/locate'
 import { contextKey, currentItem, player, sameContext, showOrder, usePlayer } from '@/lib/player'
 import { mutations, queries } from '@/lib/query'
 import { matcher, matchesFirst, trackMatcher } from '@/lib/search'
-import {
-  type TrackSort,
-  type TrackSortKey,
-  artistTrackOrder,
-  cycleTrackSort,
-  sortTracks,
-  useTrackSorts,
-} from '@/lib/track-sort'
+import { emptyTrackSelection, selectAllTracks, selectTrack } from '@/lib/track-selection'
+import { type TrackSortKey, artistTrackOrder, cycleTrackSort, sortTracks, useTrackSorts } from '@/lib/track-sort'
 import { cn } from '@/lib/utils'
 import { ViewVisibilityContext, useMainListVirtualizer } from '@/lib/virtual'
 
@@ -59,7 +50,6 @@ const columns = {
   album: 'grid-cols-[2.5rem_minmax(0,1fr)_4.5rem]',
   withAdded: 'grid-cols-[2.5rem_minmax(0,6fr)_minmax(0,4fr)_4.5rem_8rem]',
 } as const
-const addedDateFormatter = new Intl.DateTimeFormat(undefined, { dateStyle: 'long', timeStyle: 'medium' })
 
 type DropEdge = 'before' | 'after'
 
@@ -70,9 +60,6 @@ type TrackTableProps = {
   context: PlaybackContext
   query: string
 }
-
-type Selection = { ids: ReadonlySet<TrackId>; anchor: TrackId | null }
-const emptySelection: Selection = { ids: new Set(), anchor: null }
 
 type TrackDownload = ReturnType<typeof trackDownload>
 const noDownloads: readonly TrackDownload[] = []
@@ -137,6 +124,7 @@ function TrackTableView({
     }
   }, [pageTracks, showAdded])
   const sort = useTrackSorts((sorts) => sorts[context.kind])
+  const onSort = (key: TrackSortKey) => cycleTrackSort(context.kind, key)
   const tracks = useMemo(() => sortTracks(pageTracks, sort), [pageTracks, sort])
   const trackRows = useMemo(() => matchesFirst(tracks, trackMatcher(query)), [tracks, query])
   const rows = useMemo(() => {
@@ -178,7 +166,7 @@ function TrackTableView({
     )
   }, [context, sort, grouped, trackRows, visible])
   const { listRef, items, totalSize, scrollMargin, centerRow } = useMainListVirtualizer(rows.length, trackRowHeight)
-  const [selection, setSelection] = useState(emptySelection)
+  const [selection, setSelection] = useState(emptyTrackSelection)
   const [recycling, setRecycling] = useState<readonly Track[] | null>(null)
   const { mutate: removeFromPlaylist } = useMutation(mutations.removeFromPlaylist())
   const selectedTracks = useMemo(
@@ -189,32 +177,7 @@ function TrackTableView({
   const selectRow = useCallback(
     (id: TrackId, event: MouseEvent<HTMLDivElement>) => {
       listRef.current?.focus({ preventScroll: true })
-      const { ctrlKey, metaKey, shiftKey, type } = event
-      const toggle = ctrlKey || metaKey
-
-      setSelection((previous) => {
-        if (type === 'contextmenu') {
-          return previous.ids.has(id) ? previous : { ids: new Set([id]), anchor: id }
-        }
-        if (shiftKey) {
-          const anchor = trackRows.findIndex(({ item }) => item.id === previous.anchor)
-          const target = trackRows.findIndex(({ item }) => item.id === id)
-          if (anchor >= 0 && target >= 0) {
-            const ids = new Set(toggle ? previous.ids : undefined)
-            for (const { item } of trackRows.slice(Math.min(anchor, target), Math.max(anchor, target) + 1)) {
-              ids.add(item.id)
-            }
-            return { ids, anchor: previous.anchor }
-          }
-        }
-        if (toggle) {
-          const ids = new Set(previous.ids)
-          if (ids.has(id)) ids.delete(id)
-          else ids.add(id)
-          return { ids, anchor: id }
-        }
-        return { ids: new Set([id]), anchor: id }
-      })
+      setSelection((previous) => selectTrack(previous, trackRows, id, event))
     },
     [listRef, trackRows],
   )
@@ -225,13 +188,13 @@ function TrackTableView({
     const withControl = event.ctrlKey || event.metaKey
     if (withControl && event.code === 'KeyA') {
       event.preventDefault()
-      setSelection({ ids: new Set(trackRows.map(({ item }) => item.id)), anchor: trackRows[0]?.item.id ?? null })
+      setSelection(selectAllTracks(trackRows))
     } else if (withControl && event.code === 'KeyC' && selectedTracks.length > 0) {
       event.preventDefault()
       if (!event.repeat) copyTrackFiles(selectedTracks)
     } else if (!withControl && event.key === 'Escape' && selectedTracks.length > 0) {
       event.preventDefault()
-      setSelection(emptySelection)
+      setSelection(emptyTrackSelection)
     } else if (!withControl && event.key === 'Delete' && selectedTracks.length > 0) {
       event.preventDefault()
       if (event.repeat) return
@@ -272,21 +235,21 @@ function TrackTableView({
         )}
       >
         <span className="text-center">#</span>
-        <SortHeader kind={context.kind} column="title" sort={sort} label="Title">
+        <TrackSortHeader onSort={onSort} column="title" sort={sort} label="Title">
           Title
-        </SortHeader>
+        </TrackSortHeader>
         {layout !== 'album' && (
-          <SortHeader kind={context.kind} column="album" sort={sort} label="Album">
+          <TrackSortHeader onSort={onSort} column="album" sort={sort} label="Album">
             Album
-          </SortHeader>
+          </TrackSortHeader>
         )}
-        <SortHeader kind={context.kind} column="duration" sort={sort} label="Duration" align="end" className="pr-6">
+        <TrackSortHeader onSort={onSort} column="duration" sort={sort} label="Duration" align="end" className="pr-6">
           <ClockIcon className="size-4" />
-        </SortHeader>
+        </TrackSortHeader>
         {showAdded && (
-          <SortHeader kind={context.kind} column="fileCreatedAt" sort={sort} label="Added" align="end" className="pr-6">
+          <TrackSortHeader onSort={onSort} column="fileCreatedAt" sort={sort} label="Added" align="end" className="pr-6">
             Added
-          </SortHeader>
+          </TrackSortHeader>
         )}
       </div>
       <div
@@ -467,7 +430,7 @@ const TrackRow = memo(function TrackRow({
           'group grid size-full items-center gap-4 rounded-md px-4 hover:bg-foreground/10',
           'data-[drop=after]:shadow-[inset_0_-2px_0_var(--primary)] data-[drop=before]:shadow-[inset_0_2px_0_var(--primary)]',
           columns[layout],
-          selected && 'bg-foreground/20 hover:bg-foreground/20',
+          selected && selectedTrackRowClass,
           dimmed && 'opacity-35',
           track.presence !== 'present' && 'text-muted-foreground *:not-first:opacity-50',
         )}
@@ -511,64 +474,6 @@ const TrackRow = memo(function TrackRow({
     </TrackMenu>
   )
 })
-
-function AddedTime({ timestamp, now }: { timestamp: NonNullable<Track['fileCreatedAt']>; now: number }) {
-  const date = fromUnixTime(timestamp)
-  const relative =
-    Math.abs(now - date.getTime()) < millisecondsInMinute
-      ? formatDistance(date, now, { addSuffix: true })
-      : formatDistanceStrict(date, now, { addSuffix: true, roundingMethod: 'floor' })
-
-  return (
-    <div className="flex min-w-0 justify-end pr-4">
-      <Hint label={addedDateFormatter.format(date)}>
-        <time dateTime={date.toISOString()} className="truncate text-right text-sm text-muted-foreground tabular-nums">
-          {relative}
-        </time>
-      </Hint>
-    </div>
-  )
-}
-
-/** Column header that cycles the table through descending, ascending and the page's own order, with a chevron while it sorts; a header aligned to the `end` puts the chevron before its content, so the content stays in line with the cells below. */
-function SortHeader({
-  kind,
-  column,
-  sort,
-  label,
-  align = 'start',
-  className,
-  children,
-}: {
-  kind: PlaybackContext['kind']
-  column: TrackSortKey
-  sort: TrackSort | undefined
-  label: string
-  align?: 'start' | 'end'
-  className?: string
-  children: ReactNode
-}) {
-  const direction = sort?.key === column ? sort.direction : undefined
-  const Chevron = direction === 'desc' ? ChevronDownIcon : ChevronUpIcon
-  return (
-    <button
-      type="button"
-      aria-label={`Sort by ${label.toLowerCase()}`}
-      onClick={() => cycleTrackSort(kind, column)}
-      className={cn(
-        // the whole cell and a little of the gaps beside it take the click
-        '-mx-2 flex cursor-pointer items-center gap-1.5 self-stretch px-2 hover:text-foreground',
-        direction !== undefined && 'text-foreground',
-        // reversed, the row starts at the right edge, so the content keeps it and the chevron goes to its left
-        align === 'end' && 'flex-row-reverse',
-        className,
-      )}
-    >
-      {children}
-      {direction !== undefined && <Chevron className="size-4 text-primary" />}
-    </button>
-  )
-}
 
 /** Why a song a playlist still lists cannot be played, told where its play button would be. */
 const unplayable = {

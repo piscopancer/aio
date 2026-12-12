@@ -9,7 +9,10 @@ import { queries, queryClient } from '@/lib/query'
 /** Playback state of a song being previewed. */
 export type PreviewStatus = 'loading' | 'playing' | 'paused'
 type OnlinePreviewSource = 'dialog' | 'search'
-type PreviewSelection = { source: OnlinePreviewSource; song: FoundSong } | { source: 'chapters'; trackId: Track['id'] }
+type LocalPreviewSource = 'chapters' | 'playlist-picker'
+type PreviewSelection =
+  | { source: OnlinePreviewSource; song: FoundSong }
+  | { source: LocalPreviewSource; trackId: Track['id'] }
 type PreviewSource = PreviewSelection['source']
 
 /** The current preview and its position. */
@@ -52,8 +55,9 @@ function audio() {
   // the finished song stays in the dialog's player, to be played again from its start
   made.addEventListener('ended', () => pausePreview())
   made.addEventListener('error', () => {
-    if (made.error === null || usePreview.getState().selection?.source !== 'chapters') return
-    failPreview('chapters', new Error(made.error.message || 'The song could not be played.'))
+    const selection = usePreview.getState().selection
+    if (made.error === null || selection === null || !('trackId' in selection)) return
+    failPreview(selection.source, new Error(made.error.message || 'The song could not be played.'))
   })
   element = made
   return made
@@ -118,15 +122,15 @@ async function playWhenMainIsSilent(
 
 function failPreview(source: PreviewSource, error: unknown) {
   stopPreview(source)
-  if (source === 'chapters') reportError(error)
+  if (source === 'chapters' || source === 'playlist-picker') reportError(error)
 }
 
 function isSamePreview(current: PreviewSelection | null, next: PreviewSelection) {
   if (current === null) return false
-  if (current.source === 'chapters') {
-    return next.source === 'chapters' && current.trackId === next.trackId
+  if ('trackId' in current) {
+    return 'trackId' in next && current.source === next.source && current.trackId === next.trackId
   }
-  return next.source !== 'chapters' && current.source === next.source && current.song.videoUrl === next.song.videoUrl
+  return 'song' in next && current.source === next.source && current.song.videoUrl === next.song.videoUrl
 }
 
 async function playSelection(selection: PreviewSelection, resolveUrl: () => Promise<string>, positionMs = 0) {
@@ -173,12 +177,21 @@ export function playPreview(song: FoundSong, source: OnlinePreviewSource = 'dial
   return playSelection({ source, song }, () => queryClient.fetchQuery(queries.downloadStream(song.videoUrl)))
 }
 
-export function playChapterPreview(trackId: Track['id'], positionMs: Track['durationMs']) {
+function playLocalPreview(source: LocalPreviewSource, trackId: Track['id'], positionMs?: Track['durationMs']) {
   return playSelection(
-    { source: 'chapters', trackId },
+    { source, trackId },
     async () => convertFileSrc(await unwrap(commands.chapterPreviewFile(trackId))),
     positionMs,
   )
+}
+
+export function playChapterPreview(trackId: Track['id'], positionMs: Track['durationMs']) {
+  return playLocalPreview('chapters', trackId, positionMs)
+}
+
+export function playPlaylistSongPreview(trackId: Track['id']) {
+  if (chapterSession !== undefined) return Promise.resolve()
+  return playLocalPreview('playlist-picker', trackId)
 }
 
 /** Holds the main player paused for the lifetime of the chapter editor, including preview pauses and file writes. */

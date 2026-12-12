@@ -13,8 +13,10 @@ pub mod lrclib;
 pub mod media;
 pub mod oklch;
 pub mod opus;
+pub mod preview_audio;
 mod schema;
 pub mod sqlite;
+mod spotify;
 pub mod tag_sources;
 pub mod tools;
 #[cfg(feature = "transcription")]

@@ -2,16 +2,19 @@ use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Cursor};
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 use lofty::file::{AudioFile as _, FileType, TaggedFile, TaggedFileExt as _};
 use lofty::picture::Picture;
 use lofty::tag::ItemKey;
 use serde::Deserialize;
-use serde::de::IgnoredAny;
 
 use super::files::{audio_extension, displayed_picture, duration_ms};
 use super::tools::{ToolKit, command};
-use crate::application::views::{AudioBitrateMode, AudioCompression, EmbeddedCoverInfo, TrackFileInfo};
+use crate::application::views::{
+  AudioBitrateMode, AudioCompression, AudioStreamInfo, EmbeddedCoverInfo, TrackFileInfo,
+};
+use crate::domain::chapters::TrackChapter;
 
 pub(super) fn describe(path: &Path, size_bytes: u64, tagged: &TaggedFile, tools: &ToolKit) -> TrackFileInfo {
   let properties = tagged.properties();
@@ -20,37 +23,20 @@ pub(super) fn describe(path: &Path, size_bytes: u64, tagged: &TaggedFile, tools:
   let executable = tools.ffprobe();
   let probe = executable.as_deref().and_then(|exe| probe_file(exe, path));
   let format = probe.as_ref().and_then(|probe| probe.format.as_ref());
-  let mut audio = probe
+  let audio: Vec<_> = probe
     .iter()
     .flat_map(|probe| &probe.streams)
-    .filter(|stream| stream.kind == "audio");
-  let first = audio.next();
-  let stream = first
-    .filter(|stream| stream.disposition.is_default == 1)
-    .or_else(|| audio.clone().find(|stream| stream.disposition.is_default == 1))
-    .or(first);
-  let codec = stream
-    .and_then(|stream| stream.codec.as_deref())
-    .and_then(known_text)
-    .or_else(|| native_codec(kind));
-  let compression = codec.and_then(compression);
-  let bitrate_mode = match codec {
-    Some("mp3") => executable
-      .as_deref()
-      .zip(stream)
-      .and_then(|(exe, stream)| mp3_bitrate_mode(exe, path, stream.index)),
-    _ if matches!(compression, Some(AudioCompression::Uncompressed)) => Some(AudioBitrateMode::Constant),
-    _ => None,
-  };
+    .filter(|stream| stream.kind == "audio")
+    .collect();
+  let default_audio_stream_index = audio
+    .iter()
+    .find(|stream| stream.disposition.is_default == 1)
+    .or_else(|| audio.first())
+    .map_or(0, |stream| stream.index);
   let tag = tagged.primary_tag().or_else(|| tagged.first_tag());
-  let encoder = stream
-    .and_then(|stream| tag_value(&stream.tags, "encoder"))
+  let file_encoder = tag
+    .and_then(|tag| tag.get_string(ItemKey::EncoderSoftware))
     .and_then(encoder_name)
-    .or_else(|| {
-      tag
-        .and_then(|tag| tag.get_string(ItemKey::EncoderSoftware))
-        .and_then(encoder_name)
-    })
     .or_else(|| {
       format
         .and_then(|format| tag_value(&format.tags, "encoder"))
@@ -59,36 +45,134 @@ pub(super) fn describe(path: &Path, size_bytes: u64, tagged: &TaggedFile, tools:
   let cover = tag
     .and_then(displayed_picture)
     .or_else(|| tagged.tags().iter().find_map(displayed_picture));
+  let duration_ms = duration_ms(tagged);
+  let describe_stream = |stream: Option<&ProbeStream>| {
+    let file_properties = (audio.len() <= 1).then_some(properties);
+    let codec = stream
+      .and_then(|stream| stream.codec.as_deref())
+      .and_then(known_text)
+      .or_else(|| file_properties.and_then(|_| native_codec(kind)));
+    let compression = codec.and_then(compression);
+    let bitrate_mode = match codec {
+      Some("mp3") => executable
+        .as_deref()
+        .zip(stream)
+        .and_then(|(exe, stream)| mp3_bitrate_mode(exe, path, stream.index)),
+      _ if matches!(compression, Some(AudioCompression::Uncompressed)) => Some(AudioBitrateMode::Constant),
+      _ => None,
+    };
+
+    AudioStreamInfo {
+      index: stream.map_or(0, |stream| stream.index),
+      duration_ms: stream
+        .and_then(|stream| stream.duration.as_deref())
+        .and_then(seconds_to_ms)
+        .or_else(|| file_properties.map(|_| duration_ms)),
+      bitrate_kbps: stream
+        .and_then(|stream| stream.bit_rate.as_deref())
+        .and_then(|rate| rate.parse::<u64>().ok())
+        .and_then(|rate| u32::try_from(rate.saturating_add(500) / 1_000).ok())
+        .filter(|&value| value > 0)
+        .or_else(|| {
+          file_properties
+            .and_then(|properties| properties.audio_bitrate())
+            .filter(|&value| value > 0)
+        }),
+      sample_rate_hz: stream
+        .and_then(|stream| stream.sample_rate.as_deref())
+        .and_then(positive_number)
+        .or_else(|| {
+          file_properties
+            .and_then(|properties| properties.sample_rate())
+            .filter(|&value| value > 0)
+        }),
+      channels: stream
+        .and_then(|stream| stream.channels)
+        .filter(|&value| value > 0)
+        .or_else(|| {
+          file_properties
+            .and_then(|properties| properties.channels())
+            .filter(|&value| value > 0)
+            .map(u32::from)
+        }),
+      bit_depth: stream
+        .and_then(|stream| {
+          stream
+            .bits_per_raw_sample
+            .as_deref()
+            .and_then(positive_number)
+            .or_else(|| stream.bits_per_sample.filter(|&value| value > 0))
+        })
+        .or_else(|| {
+          file_properties
+            .and_then(|properties| properties.bit_depth())
+            .filter(|&value| value > 0)
+            .map(u32::from)
+        }),
+      codec: codec.map(|codec| codec.replace('_', " ").to_ascii_uppercase()),
+      codec_profile: stream
+        .and_then(|stream| stream.profile.as_deref())
+        .and_then(known_text)
+        .map(str::to_owned),
+      compression,
+      bitrate_mode,
+      channel_layout: stream
+        .and_then(|stream| stream.channel_layout.as_deref())
+        .and_then(known_text)
+        .map(str::to_owned),
+      encoder: stream
+        .and_then(|stream| tag_value(&stream.tags, "encoder"))
+        .and_then(encoder_name)
+        .or_else(|| file_properties.and(file_encoder))
+        .map(str::to_owned),
+    }
+  };
+  let audio_streams = if audio.is_empty() {
+    vec![describe_stream(None)]
+  } else {
+    audio.iter().map(|&stream| describe_stream(Some(stream))).collect()
+  };
+  let native_chapters = super::chapters::read(path).ok().flatten();
+  let chapters = match native_chapters {
+    Some(chapters) if !chapters.is_empty() => Some(chapters),
+    fallback => probe
+      .as_ref()
+      .map(|probe| {
+        let mut chapters: Vec<_> = probe
+          .chapters
+          .iter()
+          .filter_map(|chapter| {
+            Some(TrackChapter {
+              start_ms: seconds_to_ms(chapter.start_time.as_deref()?)?,
+              title: tag_value(&chapter.tags, "title").unwrap_or_default().to_owned(),
+            })
+          })
+          .collect();
+        chapters.sort_by_key(|chapter| chapter.start_ms);
+        chapters
+      })
+      .or(fallback),
+  };
 
   TrackFileInfo {
     extension: audio_extension(path),
     size_bytes: size_bytes.to_string(),
-    duration_ms: duration_ms(tagged),
-    bitrate_kbps: properties.audio_bitrate().filter(|&value| value > 0),
-    sample_rate_hz: properties.sample_rate().filter(|&value| value > 0),
-    channels: properties.channels().filter(|&value| value > 0),
-    bit_depth: properties.bit_depth().filter(|&value| value > 0),
+    duration_ms,
     container: container(kind, format).map(str::to_owned),
-    codec: codec.map(|codec| codec.replace('_', " ").to_ascii_uppercase()),
-    codec_profile: stream
-      .and_then(|stream| stream.profile.as_deref())
-      .and_then(known_text)
-      .map(str::to_owned),
-    compression,
-    bitrate_mode,
-    channel_layout: stream
-      .and_then(|stream| stream.channel_layout.as_deref())
-      .and_then(known_text)
-      .map(str::to_owned),
-    encoder: encoder.map(str::to_owned),
     embedded_cover: cover.map(|(_, picture)| cover_info(picture)),
-    audio_stream_count: first.and_then(|_| u32::try_from(audio.count() + 1).ok()),
-    chapter_count: super::chapters::read(path)
-      .ok()
-      .flatten()
-      .and_then(|chapters| u32::try_from(chapters.len()).ok())
-      .or_else(|| probe.as_ref().and_then(|probe| u32::try_from(probe.chapters.len()).ok())),
+    audio_streams,
+    default_audio_stream_index,
+    chapters,
   }
+}
+
+fn seconds_to_ms(value: &str) -> Option<u32> {
+  let duration = Duration::try_from_secs_f64(value.parse().ok()?).ok()?;
+  u32::try_from(duration.as_millis()).ok()
+}
+
+fn positive_number(value: &str) -> Option<u32> {
+  value.parse().ok().filter(|&value| value > 0)
 }
 
 #[derive(Deserialize)]
@@ -96,7 +180,7 @@ struct ProbeOutput {
   #[serde(default)]
   streams: Vec<ProbeStream>,
   #[serde(default)]
-  chapters: Vec<IgnoredAny>,
+  chapters: Vec<ProbeChapter>,
   format: Option<ProbeFormat>,
 }
 
@@ -109,8 +193,21 @@ struct ProbeStream {
   codec: Option<String>,
   profile: Option<String>,
   channel_layout: Option<String>,
+  duration: Option<String>,
+  bit_rate: Option<String>,
+  sample_rate: Option<String>,
+  channels: Option<u32>,
+  bits_per_sample: Option<u32>,
+  bits_per_raw_sample: Option<String>,
   #[serde(default)]
   disposition: ProbeDisposition,
+  #[serde(default)]
+  tags: BTreeMap<String, String>,
+}
+
+#[derive(Deserialize)]
+struct ProbeChapter {
+  start_time: Option<String>,
   #[serde(default)]
   tags: BTreeMap<String, String>,
 }
@@ -140,7 +237,11 @@ fn probe_file(executable: &Path, path: &Path) -> Option<ProbeOutput> {
     .args([
       "-show_chapters",
       "-show_entries",
-      "stream=index,codec_type,codec_name,profile,channel_layout:stream_disposition=default:stream_tags=encoder:format_tags=encoder,major_brand:chapter=id",
+      concat!(
+        "stream=index,codec_type,codec_name,profile,channel_layout,duration,bit_rate,sample_rate,channels,",
+        "bits_per_sample,bits_per_raw_sample:stream_disposition=default:stream_tags=encoder:",
+        "format_tags=encoder,major_brand:chapter=start_time:chapter_tags=title"
+      ),
       "-of",
       "json",
       "-i",

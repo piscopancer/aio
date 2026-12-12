@@ -10,7 +10,7 @@ import { FoundSongRow } from '@/components/found-song-row'
 import { GenreArtwork } from '@/components/genre-artwork'
 import { Hint } from '@/components/hint'
 import { PasteDownloadLinkButton, useClipboardDownloadLink } from '@/components/paste-download-link-button'
-import { isDownloadLink } from '@/components/service-icon'
+import { isDownloadLink, isPlaylistLink, isSpotifyProfileLink, linkService } from '@/components/service-icon'
 import { SongResultSkeletons, songResultLayout } from '@/components/song-result-skeletons'
 import { TrackMenu } from '@/components/track-menu'
 import { Button } from '@/components/ui/button'
@@ -111,14 +111,20 @@ export function Search({
   const deferredQuery = useDeferredValue(query)
   const searchText = query.trim()
   const searching = searchText !== ''
+  const spotifyCollectionLink =
+    isSpotifyProfileLink(searchText) || (linkService(searchText) === 'spotify' && isPlaylistLink(searchText))
+  const openLink = (link: string) => {
+    finish()
+    onSongLink(link)
+  }
   const downloadSearch = (text: string, song?: FoundSong) => {
+    if (song === undefined && spotifyCollectionLink) {
+      openLink(searchText)
+      return
+    }
     setOpen(false)
     inputRef.current?.blur()
     onDownloadSearch(text, song)
-  }
-  const pasteLink = (link: string) => {
-    finish()
-    onSongLink(link)
   }
   const handleDownloadShortcut = (event: KeyboardEvent) => {
     if (!open || !searching || !isDownloadMoreShortcut(event.nativeEvent)) return
@@ -184,7 +190,12 @@ export function Search({
       setOpen(true)
       setActive((index) => (Math.min(index, rows.length - 1) + step + rows.length) % rows.length)
     } else if (event.key === 'Enter') {
-      rows[Math.min(active, rows.length - 1)]?.activate()
+      if (spotifyCollectionLink) {
+        event.preventDefault()
+        openLink(searchText)
+      } else {
+        rows[Math.min(active, rows.length - 1)]?.activate()
+      }
     } else if (event.key === 'Escape') {
       if (shown) setOpen(false)
       else inputRef.current?.blur()
@@ -214,7 +225,7 @@ export function Search({
               const link = event.clipboardData.getData('text').trim()
               if (!isDownloadLink(link)) return
               event.preventDefault()
-              pasteLink(link)
+              openLink(link)
             }}
             onBlur={(event) => {
               // Keep results open while a result button or a song's right-click menu has focus.
@@ -249,7 +260,7 @@ export function Search({
                 }}
               />
             )}
-            {clipboardLink !== null && <PasteDownloadLinkButton link={clipboardLink} onPaste={pasteLink} />}
+            {clipboardLink !== null && <PasteDownloadLinkButton link={clipboardLink} onPaste={openLink} />}
           </div>
         </div>
       </PopoverAnchor>

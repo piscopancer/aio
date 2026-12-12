@@ -362,23 +362,26 @@ impl SongFiles for LocalAudioFiles {
       }
     }));
     let kind = tag.tag_type();
-    // ID3v1 can store only a genre code. Carry its tags into the primary format for a free-text name.
-    let kind = if kind == TagType::Id3v1 {
-      let mut primary = tag.clone();
-      let primary_kind = file.primary_tag_type();
-      primary.re_map(primary_kind);
-      file.insert_tag(primary);
-      primary_kind
-    } else {
-      kind
-    };
-    let tag = file
-      .tag_mut(kind)
-      .ok_or_else(|| unchangeable(path, "the genre tag could not be opened"))?;
-    set_values(tag, ItemKey::Genre, &renamed);
-    mend_languages(tag);
-    save_tags(path, &file)?;
+    save_genres(path, &mut file, Some(kind), &renamed)?;
     Ok(renamed)
+  }
+
+  fn add_genre(&self, path: &Path, name: &str) -> AppResult<Vec<String>> {
+    let mut file = lofty::read_from_path(path).map_err(|e| unchangeable(path, e))?;
+    let tag = file.primary_tag().or_else(|| file.first_tag());
+    let kind = tag.map(Tag::tag_type);
+    let mut genres = tag.map(|tag| names_of(tag, ItemKey::Genre)).unwrap_or_default();
+    let key = name.to_lowercase();
+    if let Some(existing) = genres.iter_mut().find(|genre| genre.to_lowercase() == key) {
+      if existing.as_str() == name {
+        return Ok(genres);
+      }
+      *existing = name.to_owned();
+    } else {
+      genres.push(name.to_owned());
+    }
+    save_genres(path, &mut file, kind, &genres)?;
+    Ok(genres)
   }
 
   fn lyrics(&self, path: &Path) -> AppResult<Option<String>> {
@@ -537,6 +540,28 @@ fn save_tags(path: &Path, file: &TaggedFile) -> AppResult<()> {
   file
     .save_to_path(path, WriteOptions::default())
     .map_err(|e| unchangeable(path, explained(&e)))
+}
+
+fn save_genres(path: &Path, file: &mut TaggedFile, kind: Option<TagType>, genres: &[String]) -> AppResult<()> {
+  let tag = match kind {
+    // ID3v1 stores a genre code. Carry its tags into the primary format for a free-text name.
+    Some(TagType::Id3v1) => {
+      let mut primary = file
+        .tag(TagType::Id3v1)
+        .cloned()
+        .ok_or_else(|| unchangeable(path, "the genre tag could not be opened"))?;
+      let primary_kind = file.primary_tag_type();
+      primary.re_map(primary_kind);
+      file.insert_tag(primary);
+      file.tag_mut(primary_kind)
+    }
+    Some(kind) => file.tag_mut(kind),
+    None => main_tag(file),
+  }
+  .ok_or_else(|| unchangeable(path, "the genre tag could not be opened"))?;
+  set_values(tag, ItemKey::Genre, genres);
+  mend_languages(tag);
+  save_tags(path, file)
 }
 
 /// The keys lyrics are found under: lofty files ID3's USLT frame under its own key, other formats under the general one.

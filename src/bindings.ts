@@ -60,6 +60,8 @@ export const commands = {
   editArtist: (id: ArtistId, edit: ArtistEdit) => typedError<ArtistEditOutcome, AppError>(__TAURI_INVOKE("edit_artist", { id, edit })),
   /**  Renames a genre in each library audio file that contains it. */
   renameGenre: (name: string, newName: string) => typedError<null, AppError>(__TAURI_INVOKE("rename_genre", { name, newName })),
+  /**  Adds a genre to the selected library audio files. */
+  addToGenre: (name: string, trackIds: TrackId[]) => typedError<null, AppError>(__TAURI_INVOKE("add_to_genre", { name, trackIds })),
   /**  Puts the available song files on the clipboard in one file list. */
   copyTrackFiles: (ids: TrackId[]) => typedError<null, AppError>(__TAURI_INVOKE("copy_track_files", { ids })),
   /**  Prepares the audio files and artwork ahead of the system drag. */
@@ -118,13 +120,14 @@ export const commands = {
   /**  Resolves a pasted song link to what would be downloaded. */
   previewDownload: (link: string) => typedError<DownloadPreview, AppError>(__TAURI_INVOKE("preview_download", { link })),
   previewPlaylistDownload: (link: string) => typedError<PlaylistPreview, AppError>(__TAURI_INVOKE("preview_playlist_download", { link })),
+  previewSpotifyProfile: (link: string) => typedError<SpotifyProfile, AppError>(__TAURI_INVOKE("preview_spotify_profile", { link })),
   startPlaylistDownload: (preview: PlaylistPreview, folder: string | null, destination: PlaylistId | null, savePlaylist: boolean | null) => typedError<number, AppError>(__TAURI_INVOKE("start_playlist_download", { preview, folder, destination, savePlaylist })),
   /**  Songs and videos on YouTube Music matching a typed name. */
   searchDownloads: (query: string) => typedError<SongFinds, AppError>(__TAURI_INVOKE("search_downloads", { query })),
   searchDownloadSongPage: (query: string, cursor: SongSearchCursor | null) => typedError<SongSearchPage, AppError>(__TAURI_INVOKE("search_download_song_page", { query, cursor })),
   searchDownloadPlaylists: (query: string) => typedError<FoundPlaylist[], AppError>(__TAURI_INVOKE("search_download_playlists", { query })),
   downloadPlaylistTrackCounts: (links: string[]) => typedError<{ [key in string]: number }, AppError>(__TAURI_INVOKE("download_playlist_track_counts", { links })),
-  /**  A direct address of a found song's audio, to listen to it before downloading. */
+  /**  A playback address of a found song's audio, to listen to it before downloading. */
   streamDownload: (link: string) => typedError<string, AppError>(__TAURI_INVOKE("stream_download", { link })),
   startDownload: (request: DownloadRequest) => typedError<DownloadId, AppError>(__TAURI_INVOKE("start_download", { request })),
   listDownloads: () => __TAURI_INVOKE<DownloadView[]>("list_downloads"),
@@ -263,6 +266,21 @@ export type AudioCompression = "lossy" | "lossless" | "uncompressed";
 
 /**  What file a download produces: the original AAC stream as it is, or MP3 re-encoded at a fixed bitrate. */
 export type AudioQuality = "original" | "mp3-320" | "mp3-192" | "mp3-128";
+
+export type AudioStreamInfo = {
+  index: number,
+  durationMs: number | null,
+  bitrateKbps: number | null,
+  sampleRateHz: number | null,
+  channels: number | null,
+  bitDepth: number | null,
+  codec: string | null,
+  codecProfile: string | null,
+  compression: AudioCompression | null,
+  bitrateMode: AudioBitrateMode | null,
+  channelLayout: string | null,
+  encoder: string | null,
+};
 
 export type ChapterError = "nullCharacter" | "outsideTrack" | "order";
 
@@ -541,9 +559,11 @@ export type PlaylistId = number;
 
 export type PlaylistPreview = {
   title: string,
+  coverUrl: string | null,
   songs: PlaylistSong[],
   skipped: number,
   limit: number | null,
+  total: number | null,
 };
 
 export type PlaylistSong = {
@@ -625,6 +645,13 @@ export type SongSearchCursor = {
 export type SongSearchPage = {
   songs: FoundSong[],
   next: SongSearchCursor | null,
+};
+
+export type SpotifyProfile = {
+  name: string,
+  imageUrl: string | null,
+  playlistCount: number,
+  playlists: FoundPlaylist[],
 };
 
 export type TagError = { type: "titleEmpty" } | { type: "artistEmpty" } | { type: "genreNameInvalid" } | { type: "yearInvalid" } | { type: "numberInvalid"; max: number };
@@ -777,20 +804,11 @@ export type TrackFileInfo = {
   /**  The exact byte count as decimal text, so JSON consumers can preserve its precision. */
   sizeBytes: string,
   durationMs: number,
-  bitrateKbps: number | null,
-  sampleRateHz: number | null,
-  channels: number | null,
-  bitDepth: number | null,
   container: string | null,
-  codec: string | null,
-  codecProfile: string | null,
-  compression: AudioCompression | null,
-  bitrateMode: AudioBitrateMode | null,
-  channelLayout: string | null,
-  encoder: string | null,
   embeddedCover: EmbeddedCoverInfo | null,
-  audioStreamCount: number | null,
-  chapterCount: number | null,
+  audioStreams: AudioStreamInfo[],
+  defaultAudioStreamIndex: number,
+  chapters: TrackChapter[] | null,
 };
 
 /**  One audio file of the library. */

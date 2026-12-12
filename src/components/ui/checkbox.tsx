@@ -20,4 +20,22 @@ function Checkbox({ className, ...props }: ComponentProps<typeof CheckboxPrimiti
   )
 }
 
-export { Checkbox }
+function SelectionCheckbox({ className, ...props }: ComponentProps<typeof CheckboxPrimitive.Root>) {
+  return (
+    <CheckboxPrimitive.Root
+      data-slot="selection-checkbox"
+      className={cn(
+        'group/selection-checkbox grid size-5 shrink-0 cursor-pointer place-items-center rounded-sm border border-white/15 outline-none focus-visible:ring-1 focus-visible:ring-ring/50 disabled:opacity-50',
+        className,
+      )}
+      {...props}
+    >
+      <span
+        aria-hidden="true"
+        className="size-[11px] rounded-xs bg-black transition-colors group-data-[state=checked]/selection-checkbox:bg-primary"
+      />
+    </CheckboxPrimitive.Root>
+  )
+}
+
+export { Checkbox, SelectionCheckbox }

@@ -90,9 +90,6 @@ async function lookupPlaylistPreview(link: string, signal: AbortSignal) {
   }
 }
 
-/** How long a streamed audio address is reused; the site lets it play for about six hours. */
-const STREAM_FRESH_MS = 60 * 60 * 1000
-
 /** Key roots; the library root covers every view a scan can change, playlists included. */
 const roots = {
   library: ['library'],
@@ -287,6 +284,13 @@ export const queries = {
       staleTime: SEARCH_FRESH_MS,
       meta: { inline: true },
     }),
+  downloadSpotifyProfile: (link: string) =>
+    queryOptions({
+      queryKey: [...roots.downloads, 'spotify-profile', link],
+      queryFn: () => unwrap(commands.previewSpotifyProfile(link)),
+      staleTime: SEARCH_FRESH_MS,
+      meta: { inline: true },
+    }),
   downloadPlaylistSearch: (query: string) =>
     queryOptions({
       queryKey: [...roots.downloads, 'playlist-search', query],
@@ -309,12 +313,12 @@ export const queries = {
       getNextPageParam: (page) => page.next,
       staleTime: SEARCH_FRESH_MS,
     }),
-  /** Direct address of a found song's audio to listen to before downloading; the address expires after a few hours, so it is kept for one. */
+  /** Playback address for a found song, refreshed because temporary audio can be evicted. */
   downloadStream: (link: string) =>
     queryOptions({
       queryKey: [...roots.downloads, 'stream', link],
       queryFn: () => unwrap(commands.streamDownload(link)),
-      staleTime: STREAM_FRESH_MS,
+      staleTime: 0,
     }),
 }
 
@@ -480,6 +484,12 @@ export const mutations = {
   renameGenre: () =>
     mutationOptions({
       mutationFn: ({ name, newName }: { name: string; newName: string }) => unwrap(commands.renameGenre(name, newName)),
+      onSettled: invalidateLibrary,
+    }),
+  addToGenre: () =>
+    mutationOptions({
+      mutationFn: ({ name, trackIds }: { name: string; trackIds: TrackId[] }) =>
+        unwrap(commands.addToGenre(name, trackIds)),
       onSettled: invalidateLibrary,
     }),
   /** Writes lyrics into the song's file over those it holds. */

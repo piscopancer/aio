@@ -10,6 +10,7 @@ mod file_drag_preview;
 mod icons;
 #[cfg(windows)]
 pub mod media_session;
+pub mod preview_audio;
 #[cfg(windows)]
 mod recycle_bin;
 #[cfg(windows)]

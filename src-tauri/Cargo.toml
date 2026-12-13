@@ -1,6 +1,6 @@
 [package]
 name = "aio"
-version = "0.11.1"
+version = "0.12.0"
 description = "Local music player"
 authors = ["piscopancer <piscopancer@gmail.com>"]
 edition = "2024"
@@ -63,6 +63,7 @@ discord-rich-presence = "1.1"
 # The clipboard plugin writes text and images. Arboard also handles native file lists.
 arboard = { version = "3.7", default-features = false }
 tauri-plugin-autostart = "2"
+tauri-plugin-deep-link = "2"
 tauri-plugin-single-instance = "2"
 tauri-plugin-updater = "2"
 

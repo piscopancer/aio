@@ -31,6 +31,7 @@ pub enum PlayerCommand {
     tracks: Vec<Track>,
     start: usize,
   },
+  PlayImmediately(Track),
   Jump(QueueKey),
   Toggle,
   SetPreviewActive { active: bool, resume: bool, done: Sender<()> },
@@ -184,6 +185,12 @@ impl PlayerHandle {
     self.send(PlayerCommand::Enqueue(tracks));
     Ok(())
   }
+
+  pub fn play_immediately(&self, queries: &dyn LibraryQueries, id: TrackId) -> AppResult<()> {
+    let track = queries.tracks_by_ids(&[id])?.into_iter().next().ok_or(PlaybackError::NothingToPlay)?;
+    self.send(PlayerCommand::PlayImmediately(track));
+    Ok(())
+  }
 }
 
 /// Runs the queue aggregate against an audio output; lives on the audio thread for the whole app lifetime.
@@ -304,6 +311,12 @@ impl<O: AudioOutput> PlaybackService<O> {
     match command {
       PlayerCommand::Start { context, tracks, start } => {
         self.queue.start(context, tracks, start, &mut rand::rng())?;
+        self.load_current(true, self.fade())
+      }
+      PlayerCommand::PlayImmediately(track) => {
+        if self.queue.current().is_none_or(|entry| entry.item().id != track.id) {
+          self.queue.insert_current(track);
+        }
         self.load_current(true, self.fade())
       }
       PlayerCommand::Jump(key) => {

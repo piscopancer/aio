@@ -1,25 +1,34 @@
-import { DownloadIcon, SlidersHorizontalIcon } from 'lucide-react'
+import { DownloadIcon, MonitorIcon, PlayIcon, SlidersHorizontalIcon, TagIcon } from 'lucide-react'
 import type { ReactNode } from 'react'
+import discordMark from '@/assets/discord.svg'
 import { DiscordSettings } from '@/components/discord-settings'
 import { DownloadSettings } from '@/components/download-settings'
 import { PlaybackSettings } from '@/components/playback-settings'
+import { SettingsGroup } from '@/components/settings-field'
 import { TraySettings } from '@/components/tray-settings'
 import { UpdateSection } from '@/components/update-section'
 import { Dialog, DialogContent, DialogHeader, DialogTrigger } from '@/components/ui/dialog'
+import { ScrollArea } from '@/components/ui/scroll-area'
 import { PillTabsTrigger, tabPillListClass } from '@/components/ui/tab-pills'
 import { Tabs, TabsContent, TabsList } from '@/components/ui/tabs'
 import { createDialogHistory } from '@/lib/dialog-history'
 import { cn } from '@/lib/utils'
 
-/** General tab: how songs fade, whether Discord shows them, how the app starts and closes, then, set apart below, the app version and its updates. */
 function GeneralSettings() {
   return (
-    <div className="grid gap-6">
-      <PlaybackSettings />
-      <DiscordSettings />
-      <TraySettings />
-      <hr />
-      <UpdateSection />
+    <div className="grid gap-4">
+      <SettingsGroup title="Playback" icon={<PlayIcon aria-hidden="true" />}>
+        <PlaybackSettings />
+      </SettingsGroup>
+      <SettingsGroup title="System" icon={<MonitorIcon aria-hidden="true" />}>
+        <TraySettings />
+      </SettingsGroup>
+      <SettingsGroup title="Discord" icon={<img src={discordMark} alt="" className="size-4 shrink-0" />}>
+        <DiscordSettings />
+      </SettingsGroup>
+      <SettingsGroup title="Version" icon={<TagIcon aria-hidden="true" />}>
+        <UpdateSection />
+      </SettingsGroup>
     </div>
   )
 }
@@ -41,9 +50,9 @@ function SettingsTabs({ active, onChange }: { active: SettingsTab; onChange: (ta
         const tab = sections.find((section) => section.value === value)
         if (tab !== undefined) onChange(tab.value)
       }}
-      className="min-h-0 flex-1 p-6"
+      className="min-h-0 flex-1"
     >
-      <TabsList aria-label="Settings sections" className={cn(tabPillListClass, 'self-start')}>
+      <TabsList aria-label="Settings sections" className={cn(tabPillListClass, 'mx-6 mt-6 self-start')}>
         {sections.map(({ value, label, icon: Icon }) => (
           <PillTabsTrigger key={value} value={value} activeLayoutId={active === value ? 'settings-tab-chip' : undefined}>
             <Icon />
@@ -52,8 +61,10 @@ function SettingsTabs({ active, onChange }: { active: SettingsTab; onChange: (ta
         ))}
       </TabsList>
       {sections.map(({ value, content: Content }) => (
-        <TabsContent key={value} value={value} className="min-h-0 overflow-y-auto">
-          <Content />
+        <TabsContent key={value} value={value} className="min-h-0">
+          <ScrollArea className="h-full" viewportClassName="px-6 pb-6">
+            <Content />
+          </ScrollArea>
         </TabsContent>
       ))}
     </Tabs>

@@ -37,6 +37,7 @@ function Slider({
       </div>
       <SliderPrimitive.Thumb
         aria-label={props['aria-label']}
+        aria-describedby={props['aria-describedby']}
         className="block size-(--slider-thumb-size) opacity-0"
       />
       <Tooltip open={thumbHint !== null}>

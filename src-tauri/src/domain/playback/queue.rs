@@ -257,6 +257,21 @@ impl<T: Clone> Queue<T> {
     }
   }
 
+  /// Plays an added item now, with the old current entry's successor still next in either order.
+  pub fn insert_current(&mut self, item: T) {
+    let current_key = self.current().map(QueueEntry::key);
+    let index = self.current.map_or(0, |current| current + 1);
+    let entry = self.entry(item);
+    if let Some(original) = &mut self.unshuffled {
+      let original_index = current_key
+        .and_then(|key| original.iter().position(|entry| entry.key == key))
+        .map_or(0, |current| current + 1);
+      original.insert(original_index, entry.clone());
+    }
+    self.entries.insert(index, entry);
+    self.current = Some(index);
+  }
+
   pub fn remove(&mut self, key: QueueKey) -> Result<Removal, PlaybackError> {
     let position = self.position(key)?;
     self.entries.remove(position);

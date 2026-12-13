@@ -1,69 +1,99 @@
+import type { LucideIcon } from 'lucide-react'
 import { type ComponentProps, type ReactNode, useId } from 'react'
-import { ExplainOnHover } from '@/components/ui/field-label'
 import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/utils'
 
-/** Name of a setting, which explains what the setting does when hovered. */
-function SettingName({ hint, className, ...props }: { hint: string } & ComponentProps<'label'>) {
+export function SettingsGroup({
+  title,
+  icon,
+  description,
+  actions,
+  children,
+}: { title: string; icon: ReactNode; description?: string; actions?: ReactNode; children: ReactNode }) {
+  const headingId = useId()
   return (
-    <ExplainOnHover hint={hint}>
-      <label className={cn('w-fit cursor-help', className)} {...props} />
-    </ExplainOnHover>
+    <section aria-labelledby={headingId} className="grid gap-0.5">
+      <div
+        className={cn(
+          'flex items-center gap-3 rounded-t-[1.25rem] rounded-b-md bg-surface-hover px-5 text-sm font-semibold [&>svg]:size-4 [&>svg]:shrink-0',
+          actions === undefined ? 'py-3' : 'py-1.5',
+        )}
+      >
+        {icon}
+        <div className="flex min-w-0 items-baseline gap-3">
+          <h2 id={headingId} className="shrink-0">
+            {title}
+          </h2>
+          {description !== undefined && <span className="text-xs font-normal text-muted-foreground">{description}</span>}
+        </div>
+        {actions !== undefined && <div className="ml-auto flex shrink-0 items-center">{actions}</div>}
+      </div>
+      <div className="grid gap-4 rounded-t-md rounded-b-[1.25rem] bg-surface px-5 py-4">{children}</div>
+    </section>
   )
 }
 
-/** One setting with optional actions next to its name and its main controls below. */
 export function Field({
   title,
+  icon: Icon,
   hint,
+  hintId,
+  htmlFor,
   actions,
   children,
 }: {
-  title: string
-  hint: string
+  title?: string | undefined
+  icon: LucideIcon
+  hint: ReactNode
+  hintId?: string
+  htmlFor?: string
   actions?: ReactNode
-  children: ReactNode
+  children?: ReactNode
 }) {
   return (
-    <section className="grid gap-3">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <SettingName hint={hint}>{title}</SettingName>
-        {actions}
+    <div className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 has-[[role=switch]:disabled]:opacity-50">
+      <Icon aria-hidden="true" className="mt-0.5 size-4" />
+      <div className="grid min-w-0 gap-3">
+        <div className="flex flex-wrap items-start gap-x-4 gap-y-2">
+          <div className="min-w-0 flex-1 basis-44 text-sm">
+            {htmlFor === undefined ? (
+              title !== undefined && <div className="font-medium">{title}</div>
+            ) : (
+              <label htmlFor={htmlFor} className="font-medium">
+                {title}
+              </label>
+            )}
+            <div id={hintId} className="text-xs leading-relaxed text-muted-foreground">
+              {hint}
+            </div>
+          </div>
+          {actions !== undefined && <div className="ml-auto max-w-full">{actions}</div>}
+        </div>
+        {children}
       </div>
-      {children}
-    </section>
+    </div>
   )
 }
 
-/** A setting with one compact control, such as a slider: its name, explained on hover, and the control at the far end
- * of the row, or below the name when the tab is too narrow for both side by side. */
-export function RowField({ title, hint, children }: { title: string; hint: string; children: ReactNode }) {
-  return (
-    <section className="@container">
-      <div className="flex flex-col gap-3 @lg:flex-row @lg:items-center @lg:justify-between @lg:gap-6">
-        <SettingName hint={hint} className="shrink-0">
-          {title}
-        </SettingName>
-        <div className="w-full max-w-xs min-w-0">{children}</div>
-      </div>
-    </section>
-  )
-}
-
-/** A setting that is on or off: its name, explained on hover, and the switch at the far end of the row. */
 export function SwitchField({
   title,
+  icon,
   hint,
   ...props
-}: { title: string; hint: string } & Pick<ComponentProps<typeof Switch>, 'checked' | 'disabled' | 'onCheckedChange'>) {
+}: { title: string; icon: LucideIcon; hint: string } & Pick<
+  ComponentProps<typeof Switch>,
+  'checked' | 'disabled' | 'onCheckedChange'
+>) {
   const id = useId()
+  const hintId = `${id}-hint`
   return (
-    <section className="flex items-center justify-between gap-4 has-disabled:opacity-50">
-      <SettingName hint={hint} htmlFor={id}>
-        {title}
-      </SettingName>
-      {/* the faded row already shows the switch is off limits */}
-      <Switch id={id} className="disabled:opacity-100" {...props} />
-    </section>
+    <Field
+      title={title}
+      icon={icon}
+      hint={hint}
+      hintId={hintId}
+      htmlFor={id}
+      actions={<Switch {...props} id={id} aria-describedby={hintId} className="disabled:opacity-100" />}
+    />
   )
 }

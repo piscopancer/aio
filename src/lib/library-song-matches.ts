@@ -43,15 +43,16 @@ function durationMatches(a: SongMetadata['durationMs'], b: Track['durationMs'], 
 const completedSources = (downloads: DownloadView[]) =>
   downloads.flatMap(({ videoUrl, stage }) => (stage.kind === 'done' ? [{ videoUrl, trackId: stage.trackId }] : []))
 
+function candidateOf(track: Track, title: ReturnType<typeof songTitle>, order: number) {
+  return { track, title, order, artists: track.artists.map(({ name }) => searchNameKey(name)) }
+}
+
 function indexTracks(tracks: readonly Track[]) {
   type Title = ReturnType<typeof songTitle>
   type Candidate = ReturnType<typeof candidateOf>
   type ByLength = Map<Title['name']['length'], Candidate[]>
   const byVersion = new Map<Title['version'], ByLength>()
   const byId = new Map<Track['id'], Candidate>()
-  function candidateOf(track: Track, title: Title, order: number) {
-    return { track, title, order, artists: track.artists.map(({ name }) => searchNameKey(name)) }
-  }
   for (const [order, track] of tracks.entries()) {
     if (track.presence !== 'present') continue
     const candidate = candidateOf(track, songTitle(track.title), order)
@@ -75,6 +76,34 @@ function trackIndex(tracks: readonly Track[]) {
   const index = indexTracks(tracks)
   trackIndexes.set(tracks, index)
   return index
+}
+
+function metadataMatches(song: SongMetadata, indexed: ReturnType<typeof trackIndex>, excluded?: ReadonlySet<Track['id']>) {
+  const { name, version, remaster } = songTitle(song.title)
+  const byLength = indexed.byVersion.get(version)
+  const artists = song.artists.map(searchNameKey).filter(Boolean)
+  if (byLength === undefined || name === '' || artists.length === 0) return []
+
+  const matches: ReturnType<typeof candidateOf>[] = []
+  for (let length = Math.max(1, name.length - MAX_NAME_TYPOS); length <= name.length + MAX_NAME_TYPOS; length++) {
+    for (const candidate of byLength.get(length) ?? []) {
+      if (excluded?.has(candidate.track.id)) continue
+      const differentRemaster = remaster !== candidate.title.remaster
+      const sameName = differentRemaster ? equalNameKeys : similarNameKeys
+      if (
+        durationMatches(song.durationMs, candidate.track.durationMs, differentRemaster) &&
+        sameName(candidate.title.name, name) &&
+        artists.some((artist) => candidate.artists.some((credit) => sameName(artist, credit)))
+      ) {
+        matches.push(candidate)
+      }
+    }
+  }
+  return matches.sort((a, b) => a.order - b.order)
+}
+
+export function firstLibrarySongMatch(song: SongMetadata, tracks: readonly Track[]) {
+  return metadataMatches(song, trackIndex(tracks))[0]?.track
 }
 
 function indexCompletedSources(completed: ReturnType<typeof completedSources> | undefined) {
@@ -102,29 +131,10 @@ export function useLibrarySongMatches(enabled = true) {
         const downloaded = [...(exact ?? [])]
           .flatMap((id) => indexed.byId.get(id) ?? [])
           .sort((a, b) => a.order - b.order)
-        const { name, version, remaster } = songTitle(song.title)
-        const byLength = indexed.byVersion.get(version)
-        const artists = song.artists.map(searchNameKey).filter(Boolean)
-        if (byLength === undefined || name === '' || artists.length === 0) {
-          return downloaded.length === 0 ? noTracks : downloaded.map(({ track }) => track)
-        }
-
-        const matches: typeof downloaded = []
-        for (let length = Math.max(1, name.length - MAX_NAME_TYPOS); length <= name.length + MAX_NAME_TYPOS; length++) {
-          for (const candidate of byLength.get(length) ?? []) {
-            if (exact?.has(candidate.track.id)) continue
-            const differentRemaster = remaster !== candidate.title.remaster
-            const sameName = differentRemaster ? equalNameKeys : similarNameKeys
-            if (
-              durationMatches(song.durationMs, candidate.track.durationMs, differentRemaster) &&
-              sameName(candidate.title.name, name) &&
-              artists.some((artist) => candidate.artists.some((credit) => sameName(artist, credit)))
-            ) {
-              matches.push(candidate)
-            }
-          }
-        }
-        return downloaded.concat(matches.sort((a, b) => a.order - b.order)).map(({ track }) => track)
+        const matches = metadataMatches(song, indexed, exact)
+        return downloaded.length + matches.length === 0
+          ? noTracks
+          : downloaded.concat(matches).map(({ track }) => track)
       }
       return (song: SongSource) => {
         const cached = cachedMatches.get(song)

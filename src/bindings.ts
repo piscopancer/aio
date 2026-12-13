@@ -83,6 +83,9 @@ export const commands = {
   getPlayerState: () => __TAURI_INVOKE<PlayerState>("get_player_state"),
   /**  Plays a view's tracks in its order, or in `order` when the view is sorted, starting at `start_track_id` or at the first track. */
   play: (context: PlaybackContext, startTrackId: TrackId | null, order: TrackId[] | null) => typedError<null, AppError>(__TAURI_INVOKE("play", { context, startTrackId, order })),
+  playLinkedTrack: (trackId: TrackId) => typedError<null, AppError>(__TAURI_INVOKE("play_linked_track", { trackId })),
+  takeSongLinks: () => __TAURI_INVOKE<SongLink[]>("take_song_links"),
+  revealForSongSearch: () => __TAURI_INVOKE<void>("reveal_for_song_search"),
   enqueueTracks: (trackIds: TrackId[]) => typedError<null, AppError>(__TAURI_INVOKE("enqueue_tracks", { trackIds })),
   playQueueEntry: (key: QueueKey) => __TAURI_INVOKE<void>("play_queue_entry", { key }),
   removeFromQueue: (key: QueueKey) => __TAURI_INVOKE<void>("remove_from_queue", { key }),
@@ -160,6 +163,7 @@ export const events = {
   playbackProgress: makeEvent<PlaybackProgress, PlaybackProgress>("playback-progress"),
   playerStateChanged: makeEvent<PlayerStateChanged, PlayerStateChanged>("player-state-changed"),
   scanProgress: makeEvent<ScanProgress, ScanProgress>("scan-progress"),
+  songLinkReceived: makeEvent<SongLinkReceived, SongLinkReceived>("song-link-received"),
   toolsChanged: makeEvent<ToolsChanged, ToolsChanged>("tools-changed"),
 };
 
@@ -634,6 +638,14 @@ export type SongFinds = {
   songs: FoundSong[],
   videos: FoundSong[],
 };
+
+export type SongLink = {
+  title: string,
+  artists: string[],
+  durationMs: number | null,
+};
+
+export type SongLinkReceived = null;
 
 export type SongSearchContinuation = { kind: "query"; token: string } | { kind: "body"; token: string };
 

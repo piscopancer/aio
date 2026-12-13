@@ -1,0 +1,9 @@
+:root {
+  --app-font-sans: 'Geist Variable', ui-sans-serif, system-ui, sans-serif;
+  --foreground: #ffffff;
+  --button-secondary-background: color-mix(in oklab, var(--foreground) 5%, transparent);
+  --surface: #121212;
+  --primary: oklch(0.84 0.1 62);
+  --primary-foreground: oklch(0.2 0.03 62);
+  --accent: #3e3e3e;
+}

@@ -17,6 +17,9 @@ pub enum Scenario {
 #[derive(Debug, Parser)]
 #[command(name = "aio", about = "Local music player")]
 pub struct Cli {
+  /// URL passed by Windows when opening a song from Discord.
+  #[arg(hide = true)]
+  pub song_link: Option<String>,
   /// Start in a prepared development state instead of the real library.
   #[cfg(debug_assertions)]
   #[arg(long, value_enum)]

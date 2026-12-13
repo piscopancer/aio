@@ -2,6 +2,7 @@
 @import 'tw-animate-css';
 @import '@fontsource-variable/geist';
 @import '@fontsource-variable/geist-mono';
+@import './theme.css';
 
 /* while a pinned item is dragged to a new place; see `PIN_DRAG_ATTRIBUTE` */
 @custom-variant pin-dragging (:root[data-pin-dragging] &);
@@ -98,23 +99,18 @@
   --radius: 0.5rem;
 
   --background: #000000;
-  --foreground: #ffffff;
-  --surface: #121212;
   --surface-hover: #1f1f1f;
   --card: #181818;
   --card-foreground: var(--foreground);
   --popover: #282828;
   --popover-foreground: var(--foreground);
-  --primary: oklch(0.84 0.1 62);
   --primary-hover: oklch(0.88 0.09 62);
-  --primary-foreground: oklch(0.2 0.03 62);
   --primary-dim: oklch(0.78 0.035 62);
   --secondary: #2a2a2a;
   --secondary-foreground: var(--foreground);
   --muted: #2a2a2a;
   --muted-foreground: #b3b3b3;
   --subtle-foreground: #7c7c7c;
-  --accent: #3e3e3e;
   --accent-foreground: var(--foreground);
   --destructive: oklch(0.66 0.2 25);
   --border: #2e2e2e;
@@ -123,7 +119,7 @@
 }
 
 @theme inline {
-  --font-sans: 'Geist Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-sans: var(--app-font-sans);
   --font-mono: 'Geist Mono Variable', ui-monospace, monospace;
 
   --color-background: var(--background);

@@ -736,6 +736,13 @@ pub async fn play(
 
 #[tauri::command]
 #[specta::specta]
+pub async fn play_linked_track(state: Ctx<'_>, track_id: TrackId) -> AppResult<()> {
+  let (player, q) = (state.player.clone(), queries(&state));
+  blocking(move || player.play_immediately(q.as_ref(), track_id)).await
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn enqueue_tracks(state: Ctx<'_>, track_ids: Vec<TrackId>) -> AppResult<()> {
   let (player, q) = (state.player.clone(), queries(&state));
   blocking(move || player.enqueue(q.as_ref(), &track_ids)).await

@@ -46,6 +46,7 @@ use crate::interface::cli::{AUTOSTART_FLAG, Cli};
 use crate::interface::commands::{self, AppState};
 use crate::interface::events::{self, TauriNotifier};
 use crate::interface::preview_audio;
+use crate::interface::song_link::{self, PendingSongLinks, SongLink};
 use crate::interface::window;
 
 /// Single registry of every command and event, used at runtime and to generate `src/bindings.ts`.
@@ -107,6 +108,9 @@ fn specta_builder() -> Builder<tauri::Wry> {
       commands::move_playlist_track,
       commands::get_player_state,
       commands::play,
+      commands::play_linked_track,
+      song_link::take_song_links,
+      song_link::reveal_for_song_search,
       commands::enqueue_tracks,
       commands::play_queue_entry,
       commands::remove_from_queue,
@@ -163,6 +167,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
       events::PlayerStateChanged,
       events::PlaybackProgress,
       events::PlaybackFailed,
+      events::SongLinkReceived,
       events::LibraryChanged,
       events::HistoryChanged,
       events::ScanProgress,
@@ -234,14 +239,20 @@ pub fn run() {
   export_bindings(&builder);
 
   tauri::Builder::default()
+    .manage(PendingSongLinks::new(cli.song_link.as_deref().and_then(SongLink::parse)))
     .register_asynchronous_uri_scheme_protocol(preview_audio::SCHEME, move |_, request, responder| {
       let cache = preview_protocol_cache.clone();
       tauri::async_runtime::spawn_blocking(move || preview_audio::serve(cache, request, responder));
     })
     // first, so a second launch hands over to the running app before anything else of it starts
-    .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-      window::reveal(app)
+    .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+      if let Some(song) = args.iter().skip(1).find_map(|arg| SongLink::parse(arg)) {
+        PendingSongLinks::receive(app, song);
+      } else {
+        window::reveal(app);
+      }
     }))
+    .plugin(tauri_plugin_deep_link::init())
     .plugin(tauri_plugin_autostart::Builder::new().arg(AUTOSTART_FLAG).build())
     .plugin(tauri_plugin_dialog::init())
     .plugin(tauri_plugin_clipboard_manager::init())

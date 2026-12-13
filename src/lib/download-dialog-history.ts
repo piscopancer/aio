@@ -18,7 +18,11 @@ export type DownloadInput = {
 export type DownloadOpening = { query: string; song?: FoundSong } | { link: string }
 
 type DownloadSession = { origin: DownloadOrigin; input: DownloadInput; triggerId?: string | undefined }
-type OpenDownload = (search?: DownloadOpening, trigger?: { id: string; origin: DownloadOrigin }) => void
+type OpenDownload = (
+  search?: DownloadOpening,
+  trigger?: { id: string; origin: DownloadOrigin },
+  newEntry?: boolean,
+) => void
 
 export const DEFAULT_DOWNLOAD_SEARCH_TAB = 'songs'
 export const downloadHistory = createDialogHistory<DownloadSession>('download')
@@ -40,7 +44,7 @@ function initialInput(search: DownloadOpening | undefined): DownloadInput {
 export function useOpenDownloadDialog() {
   const open = downloadHistory.useOpen()
   return useCallback<OpenDownload>(
-    (search, trigger) =>
+    (search, trigger, newEntry) =>
       open((previous, active) => {
         if (active && previous !== undefined) {
           return search === undefined ? previous : { ...previous, input: initialInput(search) }
@@ -51,7 +55,7 @@ export function useOpenDownloadDialog() {
           input: reuseInput && previous !== undefined ? previous.input : initialInput(search),
           triggerId: trigger?.id,
         }
-      }, trigger?.id),
+      }, trigger?.id, newEntry),
     [open],
   )
 }

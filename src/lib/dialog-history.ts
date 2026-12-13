@@ -20,9 +20,9 @@ export function createDialogHistory<View extends object>(kind: string) {
   function useOpen() {
     const { history } = useRouter()
     return useCallback(
-      (initialize: (previous: View | undefined, active: boolean) => View, triggerId?: string) => {
+      (initialize: (previous: View | undefined, active: boolean) => View, triggerId?: string, newEntry = false) => {
         const { href, state } = history.location
-        const currentId = dialogEntryId(state, kind)
+        const currentId = newEntry ? undefined : dialogEntryId(state, kind)
         const id = currentId ?? crypto.randomUUID()
         const views = useViews.getState()
         const previousId = currentId ?? lastByTrigger.get(triggerId)

@@ -8,10 +8,11 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use discord_rich_presence::activity::{Activity, ActivityType, Assets, StatusDisplayType, Timestamps};
+use discord_rich_presence::activity::{Activity, ActivityType, Assets, Button, StatusDisplayType, Timestamps};
 use discord_rich_presence::{DiscordIpc, DiscordIpcClient};
 
 use crate::application::views::PlayerState;
+use crate::interface::song_link::SongLink;
 
 /// The Discord application the status belongs to, which gives it the name and the pictures.
 const APP_ID: &str = "1569776823401848882";
@@ -33,6 +34,7 @@ const LINE: (usize, usize) = (2, 128);
 struct Listening {
   title: String,
   artists: String,
+  discord_url: Option<String>,
   duration_ms: u32,
   /// Unix milliseconds.
   started_at: i64,
@@ -83,6 +85,7 @@ pub fn show(state: &PlayerState) {
   let listening = track.map(|track| Listening {
     title: track.title.clone(),
     artists: track.credit(),
+    discord_url: SongLink::from_track(track).discord_url(),
     duration_ms: track.duration_ms,
     started_at: started_at(state.position_ms),
   });
@@ -207,6 +210,9 @@ fn activity(listening: &Listening) -> Activity<'static> {
   if !listening.artists.is_empty() {
     activity = activity.state(line(&listening.artists));
   }
+  if let Some(url) = &listening.discord_url {
+    activity = activity.buttons(vec![Button::new("Listen in Aio", url.clone())]);
+  }
   activity
 }
 
@@ -228,6 +234,7 @@ mod tests {
     Listening {
       title: "Song".into(),
       artists: "Artist".into(),
+      discord_url: None,
       duration_ms: 200_000,
       started_at,
     }

@@ -1,7 +1,8 @@
 import { useQuery } from '@tanstack/react-query'
+import { HashIcon } from 'lucide-react'
+import { Field } from '@/components/settings-field'
 import { wholeTransferPercent } from '@/components/tool-install'
 import { Button } from '@/components/ui/button'
-import { ExplainOnHover } from '@/components/ui/field-label'
 import { formatBytes } from '@/lib/format'
 import { queries } from '@/lib/query'
 import { type UpdateStatus, checkForUpdates, installUpdate, useUpdates } from '@/lib/updates'
@@ -45,25 +46,24 @@ export function UpdateSection() {
   const { data: version } = useQuery(queries.appVersion())
   const busy = status.kind === 'checking' || status.kind === 'downloading'
   return (
-    <div className="flex items-center justify-between gap-4">
-      <ExplainOnHover hint={describe(status)}>
-        <span className="cursor-help">
-          Version
-          {version !== undefined && <span className="ml-2 text-muted-foreground">{version}</span>}
-        </span>
-      </ExplainOnHover>
-      {status.kind === 'ready' ? (
-        <InstallUpdateButton />
-      ) : (
-        <Button
-          size="sm"
-          variant="secondary"
-          disabled={busy || status.kind === 'unsupported'}
-          onClick={() => void checkForUpdates()}
-        >
-          Check now
-        </Button>
-      )}
-    </div>
+    <Field
+      title={version}
+      icon={HashIcon}
+      hint={describe(status)}
+      actions={
+        status.kind === 'ready' ? (
+          <InstallUpdateButton />
+        ) : (
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={busy || status.kind === 'unsupported'}
+            onClick={() => void checkForUpdates()}
+          >
+            Check now
+          </Button>
+        )
+      }
+    />
   )
 }

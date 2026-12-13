@@ -13,6 +13,7 @@ pub mod media_session;
 pub mod preview_audio;
 #[cfg(windows)]
 mod recycle_bin;
+pub mod song_link;
 #[cfg(windows)]
 pub mod taskbar;
 #[cfg(windows)]

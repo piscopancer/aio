@@ -36,7 +36,15 @@ export function PlayerSlider({
   ...props
 }: Pick<
   ComponentProps<typeof Slider>,
-  'aria-label' | 'className' | 'children' | 'disabled' | 'step' | 'thumbHint' | 'onPointerEnter' | 'onPointerLeave'
+  | 'aria-label'
+  | 'aria-describedby'
+  | 'className'
+  | 'children'
+  | 'disabled'
+  | 'step'
+  | 'thumbHint'
+  | 'onPointerEnter'
+  | 'onPointerLeave'
 > & {
   value: SliderValue
   max: NonNullable<ComponentProps<typeof Slider>['max']>

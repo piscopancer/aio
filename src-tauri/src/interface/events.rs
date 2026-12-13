@@ -22,6 +22,9 @@ pub struct PlaybackProgress {
 #[derive(Debug, Clone, Serialize, Type, Event)]
 pub struct PlaybackFailed(pub AppError);
 
+#[derive(Debug, Clone, Serialize, Type, Event)]
+pub struct SongLinkReceived;
+
 /// Tracks, albums or artists changed, so every library view is stale.
 #[derive(Debug, Clone, Deserialize, Serialize, Type, Event)]
 pub struct LibraryChanged;

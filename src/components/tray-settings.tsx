@@ -1,4 +1,5 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
+import { PanelBottomIcon, PowerIcon } from 'lucide-react'
 import { SwitchField } from '@/components/settings-field'
 import { mutations, queries } from '@/lib/query'
 
@@ -13,21 +14,24 @@ export function TraySettings() {
     <>
       <SwitchField
         title="Start with Windows"
-        hint="Aio starts when you sign in to Windows, so the music is a click away."
+        icon={PowerIcon}
+        hint="Opens Aio when you sign in"
         checked={autostart}
         disabled={setAutostart.isPending}
         onCheckedChange={setAutostart.mutate}
       />
       <SwitchField
         title="Start in the tray"
-        hint="When Windows starts Aio at sign-in, it waits in the tray instead of opening its window. Opening Aio yourself always shows the window. Works together with Start with Windows."
+        icon={PanelBottomIcon}
+        hint="Keeps the window hidden at startup"
         checked={settings?.startHidden ?? false}
         disabled={!autostart || settings === undefined}
         onCheckedChange={setStartHidden.mutate}
       />
       <SwitchField
         title="Close to the tray"
-        hint="Closing the window hides it to the tray and the music plays on. Click the tray icon to bring the window back, or right-click it to control the music or quit."
+        icon={PanelBottomIcon}
+        hint="Keeps Aio running in the tray when the window closes"
         checked={settings?.closeToTray ?? false}
         disabled={settings === undefined}
         onCheckedChange={setCloseToTray.mutate}

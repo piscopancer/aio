@@ -15,6 +15,7 @@ import { TrackEditDialog } from '@/components/track-edit-dialog'
 import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { useAlbumPlaybackRotation } from '@/lib/album-rotation'
+import { useDiscordSongLinks } from '@/lib/discord-song-link'
 import { useOpenDownloadDialog } from '@/lib/download-dialog-history'
 import { useLayout } from '@/lib/layout'
 import { useAppShortcuts } from '@/lib/shortcuts'
@@ -32,6 +33,7 @@ function Shell() {
   const openDownloadMore = useCallback(() => openDownload(), [openDownload])
   const openSongLink = useCallback((link: string) => openDownload({ link }), [openDownload])
   useAlbumPlaybackRotation()
+  useDiscordSongLinks()
   useAppShortcuts(openDownloadMore, openSongLink)
 
   return (

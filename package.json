@@ -1,7 +1,7 @@
 {
   "name": "aio",
   "productName": "Aio",
-  "version": "0.11.1",
+  "version": "0.12.0",
   "description": "Local music player built on Tauri, Rust and React",
   "author": "piscopancer <piscopancer@gmail.com>",
   "license": "MIT",
@@ -12,6 +12,7 @@
     "dev": "tauri dev -- --",
     "build": "tauri build",
     "vite": "vite",
+    "site:build": "node scripts/build-site.ts",
     "bindings": "cargo test --manifest-path src-tauri/Cargo.toml export_bindings",
     "typecheck": "tsc --noEmit",
     "check": "pnpm typecheck && cargo check --locked --manifest-path src-tauri/Cargo.toml",

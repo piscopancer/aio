@@ -75,10 +75,14 @@ function pauseMain() {
   return (mainPause ??= setPreviewActive(true, false))
 }
 
-function releaseMain(resume: boolean) {
-  if (mainPause === undefined || chapterSession !== undefined) return
+function relinquishMain(resume: boolean) {
+  if (mainPause === undefined) return
   mainPause = undefined
-  void setPreviewActive(false, resume).catch(reportError)
+  return setPreviewActive(false, resume)
+}
+
+function releaseMain(resume: boolean) {
+  if (chapterSession === undefined) void relinquishMain(resume)?.catch(reportError)
 }
 
 let previewRequest = 0
@@ -231,16 +235,26 @@ export function seekPreview(positionMs: number) {
   usePreview.setState({ positionMs })
 }
 
-/** Ends the preview and lets the main player carry on. */
-export function stopPreview(source: PreviewSource) {
-  if (usePreview.getState().selection?.source !== source) return
+function resetPreview() {
   previewRequest += 1
   const sound = audio()
   sound.pause()
   sound.removeAttribute('src')
   sound.load()
   usePreview.setState(idle)
+}
+
+/** Ends the preview and lets the main player carry on. */
+export function stopPreview(source: PreviewSource) {
+  if (usePreview.getState().selection?.source !== source) return
+  resetPreview()
   releaseMain(true)
+}
+
+/** Hands audio over to a new main track while leaving any preview dialog open. */
+export async function stopPreviewForPlayback() {
+  if (usePreview.getState().selection !== null) resetPreview()
+  await relinquishMain(false)
 }
 
 /** Stops this view's preview when the view closes or unmounts. */

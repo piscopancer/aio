@@ -1,11 +1,11 @@
 import { useIsMutating, useMutation, useQuery } from '@tanstack/react-query'
 import { formatDistanceToNow, fromUnixTime } from 'date-fns'
-import { CircleFadingArrowUpIcon } from 'lucide-react'
+import { CircleFadingArrowUpIcon, FolderIcon, HardDriveIcon, WrenchIcon } from 'lucide-react'
 import type { ToolVersions, ToolsView } from '@/bindings'
 import { DownloadFolderPicker } from '@/components/download-folder-picker'
 import { DownloadButton, DownloadProgressButton } from '@/components/download-progress-button'
 import { Hint } from '@/components/hint'
-import { Field } from '@/components/settings-field'
+import { Field, SettingsGroup } from '@/components/settings-field'
 import { installAmount, toolNames, transferPercent, wholeTransferPercent } from '@/components/tool-install'
 import { ProgressBar } from '@/components/ui/progress-bar'
 import { mutations, queries } from '@/lib/query'
@@ -60,35 +60,36 @@ export function DownloadSettings() {
   )
 
   return (
-    <div className="grid gap-6">
-      <Field
-        title="Download folder"
-        hint="New songs are saved here unless a download picks another folder. Folders outside your library are added to it."
-      >
-        <DownloadFolderPicker
-          path={settings?.folder}
-          title="Save downloads to"
-          onChange={(path) => setFolder.mutate(path)}
-          onReset={() => setFolder.mutate(null)}
-        />
-      </Field>
-      <Field
+    <div className="grid gap-4">
+      <SettingsGroup title="Storage" icon={<HardDriveIcon aria-hidden="true" />}>
+        <Field
+          title="Download folder"
+          icon={FolderIcon}
+          hint="Default location for saved downloads"
+        >
+          <DownloadFolderPicker
+            path={settings?.folder}
+            title="Save downloads to"
+            hideFolderIcon
+            onChange={(path) => setFolder.mutate(path)}
+            onReset={() => setFolder.mutate(null)}
+          />
+        </Field>
+      </SettingsGroup>
+      <SettingsGroup
         title="Tools"
-        hint={
-          transcriptionEnabled
-            ? 'Download tools are fetched on first use. You can also download Qwen and ForcedAligner ahead of your first transcription.'
-            : 'Download tools are fetched on first use.'
+        icon={<WrenchIcon aria-hidden="true" />}
+        description={
+          transcriptionEnabled ? 'Utilities for downloads and lyric transcription' : 'Utilities for downloads'
         }
         actions={
-          <div className="ml-auto">
-            {checkedAt === null ? (
-              updateToolsButton
-            ) : (
-              <Hint label={`Last checked ${formatDistanceToNow(checkedAt, { addSuffix: true })}`}>
-                <span className="inline-flex">{updateToolsButton}</span>
-              </Hint>
-            )}
-          </div>
+          checkedAt === null ? (
+            updateToolsButton
+          ) : (
+            <Hint label={`Last checked ${formatDistanceToNow(checkedAt, { addSuffix: true })}`} side="top">
+              <span className="inline-flex">{updateToolsButton}</span>
+            </Hint>
+          )
         }
       >
         <ul className="grid gap-2">
@@ -98,7 +99,7 @@ export function DownloadSettings() {
               <ToolCard key={tool.key} tool={tool} view={toolsView} />
             ))}
         </ul>
-      </Field>
+      </SettingsGroup>
     </div>
   )
 }
@@ -116,27 +117,32 @@ function ToolCard({ tool, view }: { tool: (typeof tools)[number]; view: ToolsVie
   const percent = wholeTransferPercent(install?.phase === 'downloading' ? install : undefined)
   const version = view?.versions[tool.key] ?? null
   return (
-    <li className="flex flex-col gap-3 rounded-lg bg-card px-4 py-3 text-sm">
-      <div className="flex items-center gap-4">
-        <div className="flex min-w-0 flex-1 flex-col">
-          <span className="font-semibold">{toolNames[tool.key]}</span>
-          <span className="text-muted-foreground">{tool.role}</span>
-        </div>
-        {isQwen ? (
-          <QwenDownloadControl tool={key} view={view} />
-        ) : install !== null || updating ? (
-          <DownloadProgressButton
-            title={toolNames[key]}
-            label={install === null ? 'Checking for updates' : installAmount(install)}
-            percent={percent}
-          />
-        ) : (
-          <span className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground tabular-nums">
-            <span className="truncate select-text">{version ?? 'Not installed'}</span>
-          </span>
-        )}
+    <li className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-4 rounded-lg bg-card p-2 text-sm">
+      <div className="grid size-10 shrink-0 place-items-center rounded-sm bg-foreground/10">
+        <WrenchIcon aria-hidden="true" className="size-5 text-muted-foreground" />
       </div>
-      {install !== null && !isQwen && <ProgressBar percent={transferPercent(install)} label="Download progress" />}
+      <div className="grid gap-3">
+        <div className="flex items-center gap-4">
+          <div className="flex min-w-0 flex-1 flex-col">
+            <span className="font-semibold">{toolNames[key]}</span>
+            <span className="text-xs text-muted-foreground">{tool.role}</span>
+          </div>
+          {isQwen ? (
+            <QwenDownloadControl tool={key} view={view} />
+          ) : install !== null || updating ? (
+            <DownloadProgressButton
+              title={toolNames[key]}
+              label={install === null ? 'Checking for updates' : installAmount(install)}
+              percent={percent}
+            />
+          ) : (
+            <span className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground tabular-nums">
+              <span className="truncate select-text">{version ?? 'Not installed'}</span>
+            </span>
+          )}
+        </div>
+        {install !== null && !isQwen && <ProgressBar percent={transferPercent(install)} label="Download progress" />}
+      </div>
     </li>
   )
 }

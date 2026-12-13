@@ -1,55 +1,44 @@
 <!doctype html>
-<html lang="en">
+<html
+  lang="en"
+  style="
+    color-scheme: dark;
+    font-family: system-ui, sans-serif;
+    background: #161616;
+    color: #f4f4f4;
+  "
+>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <link rel="preload" as="image" href="app-icon.svg" />
     <title>Listen in Aio</title>
-    <style>
-      :root {
-        color-scheme: dark;
-        font-family: system-ui, sans-serif;
-        background: #161616;
-        color: #f4f4f4;
-      }
-
-      body {
-        display: grid;
-        min-height: 100dvh;
-        margin: 0;
-        place-items: center;
-      }
-
-      main {
-        display: grid;
-        justify-items: center;
-        gap: 1rem;
-        padding: 1.5rem;
-      }
-
-      a {
-        color: inherit;
-      }
-
-      #open {
-        padding: 0.75rem 1.25rem;
-        border-radius: 0.5rem;
-        background: #fabe8c;
-        color: #161616;
-        font-weight: 600;
-        text-decoration: none;
-      }
-
-      #open:not([href]) {
-        display: none;
-      }
-    </style>
   </head>
-  <body>
-    <main>
+  <body
+    style="display: grid; min-height: 100dvh; margin: 0; place-items: center"
+  >
+    <main
+      style="display: grid; justify-items: center; gap: 1rem; padding: 1.5rem"
+    >
       <img src="app-icon.svg" alt="Aio" width="80" height="80" />
-      <a id="open">Open Aio</a>
-      <a href="https://github.com/piscopancer/aio/releases/latest">
+      <a
+        id="open"
+        style="
+          padding: 0.75rem 1.25rem;
+          border-radius: 0.5rem;
+          background: #fabe8c;
+          color: #161616;
+          font-weight: 600;
+          text-decoration: none;
+        "
+        hidden=""
+      >
+        Open Aio
+      </a>
+      <a
+        href="https://github.com/piscopancer/aio/releases/latest"
+        style="color: inherit"
+      >
         Download Aio
       </a>
     </main>
@@ -57,7 +46,9 @@
       const payload = location.hash.slice(1)
       if (/^[A-Za-z0-9_-]{1,512}$/.test(payload)) {
         const url = `aio://listen#${payload}`
-        document.getElementById('open').href = url
+        const openLink = document.getElementById('open')
+        openLink.href = url
+        openLink.hidden = false
         location.href = url
       }
     </script>

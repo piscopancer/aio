@@ -4,8 +4,8 @@
   style="
     color-scheme: dark;
     font-family: system-ui, sans-serif;
-    background: #161616;
-    color: #f4f4f4;
+    background: var(--surface);
+    color: var(--foreground);
   "
 >
   <head>
@@ -13,6 +13,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <link rel="preload" as="image" href="app-icon.svg" />
     <title>Listen in Aio</title>
+    <link rel="stylesheet" href="theme-colors.css" />
   </head>
   <body
     style="display: grid; min-height: 100dvh; margin: 0; place-items: center"
@@ -26,8 +27,8 @@
         style="
           padding: 0.75rem 1.25rem;
           border-radius: 0.5rem;
-          background: #fabe8c;
-          color: #161616;
+          background: var(--primary);
+          color: var(--primary-foreground);
           font-weight: 600;
           text-decoration: none;
         "

@@ -3,4 +3,5 @@
   --surface: #121212;
   --primary: oklch(0.84 0.1 62);
   --primary-foreground: oklch(0.2 0.03 62);
+  --secondary: #2a2a2a;
 }

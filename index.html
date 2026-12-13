@@ -19,39 +19,101 @@
     style="display: grid; min-height: 100dvh; margin: 0; place-items: center"
   >
     <main
-      style="display: grid; justify-items: center; gap: 1rem; padding: 1.5rem"
+      style="
+        display: grid;
+        justify-items: center;
+        gap: 1rem;
+        padding: 1.5rem;
+        box-sizing: border-box;
+        width: min(100%, 24rem);
+        text-align: center;
+        overflow-wrap: anywhere;
+      "
     >
       <img src="app-icon.svg" alt="Aio" width="80" height="80" />
-      <a
-        id="open"
-        style="
-          padding: 0.75rem 1.25rem;
-          border-radius: 0.5rem;
-          background: var(--primary);
-          color: var(--primary-foreground);
-          font-weight: 600;
-          text-decoration: none;
-        "
-        hidden=""
-      >
-        Open Aio
-      </a>
-      <a
-        href="https://github.com/piscopancer/aio/releases/latest"
-        style="color: inherit"
-      >
-        Download Aio
-      </a>
+      <div data-song-info="true" hidden="">
+        <h1 data-song-title="true" style="margin: 0; font-size: 1.25rem"></h1>
+        <p data-song-artists="true" style="margin: 0.25rem 0 0"></p>
+      </div>
+      <div style="display: grid; gap: 0.5rem">
+        <div data-open-action="true" hidden="">
+          <a
+            data-open-link="true"
+            style="
+              display: flex;
+              align-items: center;
+              justify-content: center;
+              gap: 0.5rem;
+              box-sizing: border-box;
+              min-height: 2.5rem;
+              padding: 0 1.5rem;
+              border-radius: 9999px;
+              font-size: 0.875rem;
+              font-weight: 700;
+              text-decoration: none;
+              background: var(--primary);
+              color: var(--primary-foreground);
+            "
+          >
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              class="lucide lucide-play"
+              aria-hidden="true"
+            >
+              <path
+                d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"
+              ></path>
+            </svg>
+            Open Aio
+          </a>
+        </div>
+        <a
+          href="https://github.com/piscopancer/aio/releases/latest"
+          style="
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 0.5rem;
+            box-sizing: border-box;
+            min-height: 2.5rem;
+            padding: 0 1.5rem;
+            border-radius: 9999px;
+            font-size: 0.875rem;
+            font-weight: 700;
+            text-decoration: none;
+            background: var(--secondary);
+            color: var(--foreground);
+          "
+        >
+          <svg
+            xmlns="http://www.w3.org/2000/svg"
+            width="16"
+            height="16"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            class="lucide lucide-download"
+            aria-hidden="true"
+          >
+            <path d="M12 15V3"></path>
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            <path d="m7 10 5 5 5-5"></path>
+          </svg>
+          Download Aio
+        </a>
+      </div>
     </main>
-    <script>
-      const payload = location.hash.slice(1)
-      if (/^[A-Za-z0-9_-]{1,512}$/.test(payload)) {
-        const url = `aio://listen#${payload}`
-        const openLink = document.getElementById('open')
-        openLink.href = url
-        openLink.hidden = false
-        location.href = url
-      }
-    </script>
+    <script type="module" src="launch.js"></script>
   </body>
 </html>

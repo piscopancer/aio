@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Слушать в Aio</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        font-family: system-ui, sans-serif;
+        background: #161616;
+        color: #f4f4f4;
+      }
+
+      body {
+        display: grid;
+        min-height: 100dvh;
+        margin: 0;
+        place-items: center;
+      }
+
+      main {
+        display: grid;
+        justify-items: center;
+        gap: 1rem;
+        padding: 1.5rem;
+      }
+
+      a {
+        color: inherit;
+      }
+
+      #open {
+        padding: 0.75rem 1.25rem;
+        border-radius: 0.5rem;
+        background: #fabe8c;
+        color: #161616;
+        font-weight: 600;
+        text-decoration: none;
+      }
+
+      #open:not([href]) {
+        display: none;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <img src="app-icon.svg" alt="Aio" width="80" height="80" />
+      <a id="open">Открыть Aio</a>
+      <a href="https://github.com/piscopancer/aio/releases/latest">Скачать Aio</a>
+    </main>
+    <script>
+      const payload = location.hash.slice(1)
+      if (/^[A-Za-z0-9_-]{1,512}$/.test(payload)) {
+        const url = `aio://listen#${payload}`
+        document.getElementById('open').href = url
+        location.href = url
+      }
+    </script>
+  </body>
+</html>

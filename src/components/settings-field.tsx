@@ -3,6 +3,13 @@ import { type ComponentProps, type ReactNode, useId } from 'react'
 import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/utils'
 
+export const settingsGroupClasses = {
+  root: 'grid gap-0.5',
+  header:
+    'flex items-center gap-3 rounded-t-[1.25rem] rounded-b-md bg-surface-hover px-5 py-3 text-sm font-semibold [&>svg]:size-4 [&>svg]:shrink-0',
+  body: 'rounded-t-md rounded-b-[1.25rem]',
+}
+
 export function SettingsGroup({
   title,
   icon,
@@ -12,13 +19,8 @@ export function SettingsGroup({
 }: { title: string; icon: ReactNode; description?: string; actions?: ReactNode; children: ReactNode }) {
   const headingId = useId()
   return (
-    <section aria-labelledby={headingId} className="grid gap-0.5">
-      <div
-        className={cn(
-          'flex items-center gap-3 rounded-t-[1.25rem] rounded-b-md bg-surface-hover px-5 text-sm font-semibold [&>svg]:size-4 [&>svg]:shrink-0',
-          actions === undefined ? 'py-3' : 'py-1.5',
-        )}
-      >
+    <section aria-labelledby={headingId} className={settingsGroupClasses.root}>
+      <div className={cn(settingsGroupClasses.header, actions !== undefined && 'py-1.5')}>
         {icon}
         <div className="flex min-w-0 items-baseline gap-3">
           <h2 id={headingId} className="shrink-0">
@@ -28,7 +30,7 @@ export function SettingsGroup({
         </div>
         {actions !== undefined && <div className="ml-auto flex shrink-0 items-center">{actions}</div>}
       </div>
-      <div className="grid gap-4 rounded-t-md rounded-b-[1.25rem] bg-surface px-5 py-4">{children}</div>
+      <div className={cn(settingsGroupClasses.body, 'grid gap-4 bg-surface px-5 py-4')}>{children}</div>
     </section>
   )
 }

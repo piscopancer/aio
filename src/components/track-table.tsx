@@ -28,7 +28,14 @@ import { Equalizer } from '@/components/equalizer'
 import { Hint } from '@/components/hint'
 import { Marquee } from '@/components/marquee'
 import { RecycleTrackDialog, TrackMenu, copyTrackFiles } from '@/components/track-menu'
-import { selectedTrackRowClass, trackRowCoverClass, trackRowHeight } from '@/components/track-row-layout'
+import {
+  selectedTrackRowClass,
+  trackRowCoverClass,
+  trackRowHeight,
+  trackTableHeaderClass,
+  trackTableInsetClass,
+  trackTableRowClass,
+} from '@/components/track-row-layout'
 import { AddedTime, TrackDuration, TrackSortHeader, trackSortColumns } from '@/components/track-table-cells'
 import { type TrackRowStatus, trackArtistText, trackTitleColor } from '@/components/track-text'
 import { ScreenReaderStatus } from '@/components/ui/screen-reader-status'
@@ -224,14 +231,9 @@ function TrackTableView({
   const reorder = sort === undefined && !grouped ? playlistReorder : undefined
 
   return (
-    <div className="px-6 pb-10">
+    <div className={cn(trackTableInsetClass, 'pb-10')}>
       {rows[0]?.match === false && <ScreenReaderStatus>No matching songs</ScreenReaderStatus>}
-      <div
-        className={cn(
-          'sticky top-0 z-10 -mx-6 mb-2 grid h-9 items-center gap-4 border-b bg-surface px-10 text-sm text-muted-foreground',
-          columns[layout],
-        )}
-      >
+      <div className={cn(trackTableHeaderClass, columns[layout])}>
         <span className="text-center">#</span>
         {trackSortColumns
           .filter(({ column }) => (column !== 'album' || layout !== 'album') && (column !== 'fileCreatedAt' || showAdded))
@@ -415,7 +417,7 @@ const TrackRow = memo(function TrackRow({
         onDoubleClick={() => track.presence === 'present' && player.play(context, track.id)}
         data-drop={dropEdge}
         className={cn(
-          'group grid size-full items-center gap-4 rounded-md px-4 hover:bg-foreground/10',
+          trackTableRowClass,
           'data-[drop=after]:shadow-[inset_0_-2px_0_var(--primary)] data-[drop=before]:shadow-[inset_0_2px_0_var(--primary)]',
           columns[layout],
           selected && selectedTrackRowClass,

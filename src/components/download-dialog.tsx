@@ -3,23 +3,22 @@ import {
   type UseInfiniteQueryResult,
   type UseQueryResult,
   keepPreviousData,
-  useInfiniteQuery,
+  useMutation,
   useQueries,
   useQuery,
 } from '@tanstack/react-query'
 import {
+  XIcon,
   ArrowLeftIcon,
   CircleAlertIcon,
   CircleCheckIcon,
   DownloadIcon,
   FolderPlusIcon,
-  SearchIcon,
   SkipBackIcon,
   SkipForwardIcon,
 } from 'lucide-react'
-import { type ComponentProps, type ReactNode, useEffect, useId, useMemo, useRef } from 'react'
+import { type ComponentProps, type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type {
-  AudioQuality,
   DownloadPreview,
   DownloadRequest,
   FolderCheck,
@@ -68,14 +67,23 @@ import {
   DialogForm,
   DialogHeader,
 } from '@/components/ui/dialog'
+import { TumbleweedMessage } from '@/components/tumbleweed-message'
 import { InlineNote } from '@/components/ui/inline-note'
 import { Input } from '@/components/ui/input'
-import { RadioCard, RadioGroup } from '@/components/ui/radio-group'
+import { Halftone, usePanelHalftone } from '@/components/halftone'
+import {
+  BitrateFilter,
+  SourceSidebar,
+  SongResultsTable,
+  bitrateText,
+  useBitrateFilter,
+  useSongSources,
+} from '@/components/download-sources'
 import { ScreenReaderStatus } from '@/components/ui/screen-reader-status'
 import { TextSkeletonLine } from '@/components/ui/text-skeleton'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Shortcut } from '@/components/ui/shortcut'
-import { ActiveTabPill, PillTabsTrigger, tabPillListClass, tabPillTrackClass } from '@/components/ui/tab-pills'
+import { PillTabsTrigger, tabPillListClass } from '@/components/ui/tab-pills'
 import { Tabs, TabsContent, TabsList } from '@/components/ui/tabs'
 import { useDebounced } from '@/lib/debounce'
 import {
@@ -85,10 +93,13 @@ import {
   type DownloadOrigin as Origin,
   downloadHistory,
   emptyDownloadSelection,
+  originFolder,
+  originPlaylists,
   useOpenDownloadDialog,
 } from '@/lib/download-dialog-history'
-import { isActiveDownload, useDownloadStart } from '@/lib/downloads'
-import { formatBytes, plural, trackListDuration, webCoverSource } from '@/lib/format'
+import { type SearchSource, foundDownloadRequest, isActiveDownload, useDownloadStart } from '@/lib/downloads'
+import { reportError } from '@/lib/errors'
+import { formatBytes, formatClock, plural, trackListDuration, webCoverSource } from '@/lib/format'
 import { useLibrarySongMatches } from '@/lib/library-song-matches'
 import { splitPinned } from '@/lib/pins'
 import { useOrderedPlaylists } from '@/lib/playlists'
@@ -111,20 +122,6 @@ const searchTabs = [
 
 const playlistCardLayout = 'relative flex min-w-0 flex-col gap-2 rounded-md p-3'
 const playlistCardSubtitle = '-mt-2 text-sm text-muted-foreground'
-
-/** Labels of the qualities the preview offers. */
-const qualityLabels = {
-  original: 'Original',
-  'mp3-320': 'MP3 320',
-  'mp3-192': 'MP3 192',
-  'mp3-128': 'MP3 128',
-} as const satisfies Record<AudioQuality, string>
-
-/** The folder a download from `origin` saves into, null for the one in the settings. */
-const originFolder = (origin: Origin) => ('folder' in origin ? origin.folder : null)
-
-/** The playlists a download from `origin` goes into. */
-const originPlaylists = (origin: Origin) => ('playlistId' in origin ? [origin.playlistId] : [])
 
 /** Triggers on library pages keep the download folder or playlist associated with their entry. */
 export function DownloadMoreButton({ origin, initialSearch }: { origin: Origin; initialSearch?: DownloadOpening }) {
@@ -215,8 +212,9 @@ function DownloadForm({
   const clipboardLink = useClipboardDownloadLink(inputService === null)
   const service = shown === null ? inputService : linkService(shown)
   const isSearchText = text.trim() !== '' && inputService === null
+  const { data: disabledSources } = useQuery(queries.disabledSources())
   /** The name last searched for, kept while a picked song is shown, so the dialog's player can step through its results. */
-  const searched = isSearchText && linkService(settled) === null ? settled : ''
+  const searched = disabledSources !== undefined && isSearchText && settled === text.trim() ? settled : ''
   const showSearchTabs =
     !spotifyCollection && (picked !== null || (shown === null && (isSearchText || pickedPlaylist !== null)))
   const setupFeedback = !prepare.isSuccess ? (
@@ -227,20 +225,35 @@ function DownloadForm({
       retry={() => void prepare.refetch()}
     />
   ) : null
-  const search = useInfiniteQuery({
-    ...queries.downloadSongPages(searched),
-    enabled: searched !== '',
-    placeholderData: keepPreviousData,
-  })
-  const songs = useMemo(() => {
-    const byUrl = new Map<string, FoundSong>()
-    for (const page of search.data?.pages ?? []) {
-      for (const song of page.songs) {
-        if (!byUrl.has(song.videoUrl)) byUrl.set(song.videoUrl, song)
-      }
-    }
-    return [...byUrl.values()]
-  }, [search.data])
+  const sources = useSongSources(searched, disabledSources ?? [])
+  const [preferred, setPreferred] = useState<SearchSource>('youtubeMusic')
+  const availableSource = (current: SearchSource, disabled: NonNullable<typeof disabledSources>) =>
+    disabled.includes(current)
+      ? Object.values(sources).find(({ service }) => !disabled.includes(service))?.service ?? 'youtubeMusic'
+      : current
+  const active = availableSource(preferred, disabledSources ?? [])
+  const [sourceDraft, setSourceDraft] = useState<SearchSource[] | null>(null)
+  const saveSources = useMutation(mutations.setDisabledSources())
+  const [selected, setSelected] = useState<FoundSong | null>(null)
+  const { search, songs: results } = sources[active]
+  const { matches: songs, hq, setHq, checkBatch } = useBitrateFilter(results)
+  const panelHalftone = usePanelHalftone(showSearchTabs && songs.some((song) => song.cover?.full != null))
+  const positions = useMemo(() => new Map<SearchSource, number>(), [searched, hq])
+  const filter = <BitrateFilter checked={hq} onChange={setHq} />
+  const showSources = inputService === null && target === null
+  const youtube = active === 'youtubeMusic'
+  const closePanel = () => setSelected(null)
+  useLayoutEffect(() => {
+    setSelected(null)
+  }, [text])
+  const selectSource = (next: SearchSource) => {
+    setPreferred(next)
+    if (active === next) return
+    closePanel()
+    updateInput({ ...emptyDownloadSelection, searchTab: DEFAULT_DOWNLOAD_SEARCH_TAB })
+  }
+  const scroll = { positions, source: active, selectedUrl: selected?.videoUrl, checkBatch }
+  const queued = (song: FoundSong) => setSelected((current) => (current === song ? null : current))
   const playlistSongs = useMemo(
     () =>
       (playlist.data?.songs ?? []).map(
@@ -311,7 +324,16 @@ function DownloadForm({
 
   return (
     <DialogContent
-      className="h-[calc(100dvh-4rem)] max-w-3xl"
+      className="h-[calc(100dvh-4rem)] w-[calc(100%-2rem)] max-w-[1200px] bg-background px-2 pb-2"
+      onEscapeKeyDown={(event) => {
+        if (selected !== null) {
+          event.preventDefault()
+          closePanel()
+        } else if (showSources && sourceDraft !== null) {
+          event.preventDefault()
+          if (!saveSources.isPending) setSourceDraft(null)
+        }
+      }}
       onCloseAutoFocus={(event) => {
         const trigger = triggerId === undefined ? null : document.getElementById(triggerId)
         if (trigger !== null) {
@@ -320,101 +342,169 @@ function DownloadForm({
         }
       }}
     >
-      <DialogHeader heading="Download more">
+      <DialogHeader heading="Download more" className="border-b-0">
         {/* the marks in the empty field say it to the eye, this to screen readers */}
         <DialogDescription className="sr-only">
-          Search YouTube Music by song name or paste a link to a song, playlist or Spotify profile.
+          Search music sources by song name or paste a link to a song, playlist or Spotify profile.
         </DialogDescription>
       </DialogHeader>
-      <div className={cn('shrink-0 px-6 pt-6', showSearchTabs ? 'pb-4' : 'pb-6')}>
-        <div className="group/field flex h-12 items-center gap-1 rounded-full bg-surface pr-2 has-[input:focus-visible]:bg-surface-hover">
-          <label className="relative flex h-full min-w-0 flex-1 items-center">
-            {service === null ? (
-              // ringed with the field's own colour, which lightens while it has the focus
-              <ServiceStack className="absolute left-3 *:ring-surface group-has-[input:focus-visible]/field:*:ring-surface-hover" />
-            ) : (
-              <ServiceIcon service={service} className="pointer-events-none absolute left-3" />
-            )}
-            <Input
-              ref={inputRef}
-              id={DOWNLOAD_SEARCH_INPUT_ID}
-              autoFocus
-              aria-label="Song name or link"
-              aria-keyshortcuts={SEARCH_ARIA_SHORTCUT}
-              placeholder="Song name or link"
-              value={text}
-              readOnly={shown !== null || pickedPlaylist !== null}
-              onChange={(event) => updateInput({ text: event.target.value })}
-              onPaste={(event) => pasteDownloadLink(event, lookUp)}
-              className={cn(
-                'h-full rounded-full border-0 bg-transparent focus-visible:bg-transparent read-only:text-muted-foreground',
-                service === null ? 'pl-[4.5rem]' : 'pl-11',
-              )}
-            />
-          </label>
-          <Shortcut
-            keys={SEARCH_KEYS}
-            className="pointer-events-none shrink-0 group-has-[input:focus]/field:hidden"
+      <div className="flex min-h-0 flex-1 gap-2">
+        {showSources && disabledSources !== undefined && (
+          <SourceSidebar
+            active={active}
+            query={text.trim()}
+            sources={sources}
+            searching={searched !== ''}
+            onSelect={selectSource}
+            draft={sourceDraft}
+            saving={saveSources.isPending}
+            onSave={(draft) => {
+              saveSources.mutate(draft, {
+                onSuccess: (disabled) => {
+                  selectSource(availableSource(active, disabled))
+                  setSourceDraft(null)
+                },
+              })
+            }}
+            onDraftChange={setSourceDraft}
           />
-          {text !== '' && (
-            <ClearButton
-              className="static shrink-0"
-              onClear={() => updateInput({ ...emptyDownloadSelection, text: '', target: null })}
+        )}
+        <div className="@container/content relative flex min-w-0 flex-1">
+          <div className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-lg bg-surface">
+            <div className={cn('shrink-0 px-6 pt-6', showSearchTabs ? 'pb-4' : 'pb-6')}>
+              <div className="group/field flex h-12 items-center gap-1 rounded-full bg-card pr-2 has-[input:focus-visible]:bg-surface-hover">
+                <label className="relative flex h-full min-w-0 flex-1 items-center">
+                  {service === null ? (
+                    // ringed with the field's own colour, which lightens while it has the focus
+                    <ServiceStack className="absolute left-3 *:ring-card group-has-[input:focus-visible]/field:*:ring-surface-hover" />
+                  ) : (
+                    <ServiceIcon service={service} className="pointer-events-none absolute left-3" />
+                  )}
+                  <Input
+                    ref={inputRef}
+                    id={DOWNLOAD_SEARCH_INPUT_ID}
+                    autoFocus
+                    aria-label="Song name or link"
+                    aria-keyshortcuts={SEARCH_ARIA_SHORTCUT}
+                    placeholder="Song name or link"
+                    value={text}
+                    readOnly={shown !== null || pickedPlaylist !== null}
+                    onChange={(event) => updateInput({ text: event.target.value })}
+                    onPaste={(event) => pasteDownloadLink(event, lookUp)}
+                    className={cn(
+                      'h-full rounded-full border-0 bg-transparent text-base read-only:text-muted-foreground focus-visible:bg-transparent',
+                      service === null ? 'pl-[4.5rem]' : 'pl-11',
+                    )}
+                  />
+                </label>
+                <Shortcut
+                  keys={SEARCH_KEYS}
+                  className="pointer-events-none shrink-0 group-has-[input:focus]/field:hidden"
+                />
+                {text !== '' && (
+                  <ClearButton
+                    className="static shrink-0"
+                    onClear={() => updateInput({ ...emptyDownloadSelection, text: '', target: null })}
+                  />
+                )}
+                {inputService === null && <PasteDownloadLinkButton link={clipboardLink} onPaste={lookUp} />}
+              </div>
+            </div>
+            {showSearchTabs && !youtube && searchDetail !== null ? (
+              <>
+                <div className="shrink-0 px-6 pb-3">
+                  <DownloadBackButton destination={searchDetail.tab} autoFocus onClick={returnToResults} />
+                </div>
+                {setupFeedback ?? searchDetail.content}
+              </>
+            ) : showSearchTabs && !youtube ? (
+              <>
+                <div className="mb-4 flex shrink-0 px-6">{filter}</div>
+                <SongSearchResults
+                  query={searched}
+                  search={search}
+                  songs={songs}
+                  origin={origin}
+                  onPick={setSelected}
+                  onQueued={queued}
+                  scroll={scroll}
+                />
+              </>
+            ) : showSearchTabs ? (
+              <SearchResults
+                filter={filter}
+                scroll={scroll}
+                query={searched}
+                setupFeedback={setupFeedback}
+                search={search}
+                songs={songs}
+                origin={origin}
+                tab={searchTab}
+                onTabChange={(tab) => {
+                  closePanel()
+                  updateInput({
+                    searchTab: tab,
+                    pickedPlaylist: null,
+                    ...(picked === null ? {} : { picked: null, draft: null }),
+                  })
+                }}
+                onBack={returnToResults}
+                onPick={setSelected}
+                onQueued={queued}
+                onPickPlaylist={pickPlaylist}
+                detail={searchDetail}
+              />
+            ) : spotifyCollection ? (
+              <>
+                {(picked !== null || pickedPlaylist !== null) && (
+                  <div className="shrink-0 px-6 pb-3">
+                    <DownloadBackButton
+                      destination={picked === null ? 'profile' : 'playlist'}
+                      onClick={returnToResults}
+                    />
+                  </div>
+                )}
+                {profileLink !== null && playlistLink === null ? (
+                  <SpotifyProfileDownload
+                    profile={profile}
+                    playlistCounts={profilePlaylistCounts}
+                    query={profileQuery}
+                    onQueryChange={(query) => updateInput({ profileQuery: query })}
+                    onPickPlaylist={pickPlaylist}
+                  />
+                ) : setupFeedback !== null ? (
+                  setupFeedback
+                ) : (
+                  (playlistDetail ?? songDetail)
+                )}
+              </>
+            ) : setupFeedback !== null && (youtube || !showSources) ? (
+              setupFeedback
+            ) : (
+              <>
+                {text.trim() === '' && <ArtistSuggestions onPick={(name) => updateInput({ text: name })} />}
+                {pickedPlaylist === null && playlistDetail}
+                {songDetail}
+              </>
+            )}
+          </div>
+          {selected !== null && (
+            <div aria-hidden className="fixed inset-0 z-25 bg-black/25" onClick={closePanel} />
+          )}
+          {selected !== null && (
+            <SongPanel
+              key={selected.videoUrl}
+              halftone={panelHalftone}
+              song={selected}
+              origin={origin}
+              source={active}
+              onClose={closePanel}
+              onQueued={() => queued(selected)}
             />
           )}
-          {inputService === null && <PasteDownloadLinkButton link={clipboardLink} onPaste={lookUp} />}
         </div>
       </div>
-      {showSearchTabs ? (
-        <SearchResults
-          query={searched}
-          setupFeedback={setupFeedback}
-          search={search}
-          songs={songs}
-          origin={origin}
-          tab={searchTab}
-          onTabChange={(tab) =>
-            updateInput({ searchTab: tab, pickedPlaylist: null, ...(picked === null ? {} : { picked: null, draft: null }) })
-          }
-          onBack={returnToResults}
-          onPick={pickSong}
-          onPickPlaylist={pickPlaylist}
-          detail={searchDetail}
-        />
-      ) : spotifyCollection ? (
-        <>
-          {(picked !== null || pickedPlaylist !== null) && (
-            <div className="shrink-0 px-6 pb-3">
-              <DownloadBackButton destination={picked === null ? 'profile' : 'playlist'} onClick={returnToResults} />
-            </div>
-          )}
-          {profileLink !== null && playlistLink === null ? (
-            <SpotifyProfileDownload
-              profile={profile}
-              playlistCounts={profilePlaylistCounts}
-              query={profileQuery}
-              onQueryChange={(query) => updateInput({ profileQuery: query })}
-              onPickPlaylist={pickPlaylist}
-            />
-          ) : setupFeedback !== null ? (
-            setupFeedback
-          ) : (
-            playlistDetail ?? songDetail
-          )}
-        </>
-      ) : setupFeedback !== null ? (
-        setupFeedback
-      ) : (
-        <>
-          {text.trim() === '' && <ArtistSuggestions onPick={(name) => updateInput({ text: name })} />}
-          {pickedPlaylist === null && playlistDetail}
-          {songDetail}
-        </>
-      )}
-      {/* outside both views, so the song keeps playing when it is picked and while its form is shown */}
-      {prepare.isSuccess && (
-        <PreviewBar songs={pickedPlaylist !== null || spotifyCollection ? playlistSongs : searched === '' ? [] : songs} />
-      )}
+      <PreviewBar songs={pickedPlaylist !== null || spotifyCollection ? playlistSongs : searched === '' ? [] : songs} />
     </DialogContent>
   )
 }
@@ -496,10 +586,10 @@ function DownloadBackButton({
   )
 }
 
-function CollectionLookupError({ message, retry }: { message: Error['message']; retry: () => void }) {
+function CollectionLookupError({ message, retry }: { message?: Error['message']; retry: () => void }) {
   return (
     <DialogBody className="pt-0">
-      <InlineNote icon={<CircleAlertIcon className="text-destructive" />}>{message}</InlineNote>
+      {message !== undefined && <InlineNote icon={<CircleAlertIcon className="text-destructive" />}>{message}</InlineNote>}
       <Button type="button" variant="secondary" className="self-start" onClick={retry}>
         Retry
       </Button>
@@ -626,7 +716,7 @@ function PlaylistDownloadFooter({
   const disabled = download === undefined || download.busy || download.count === 0
   const songCount = download === undefined ? 'songs' : plural(download.count, 'song')
   return (
-    <DialogFooter>
+    <DialogFooter className="border-t-0 bg-transparent shadow-none">
       {fromSearch ? (
         <>
           <Button type="button" variant="secondary" disabled={disabled} onClick={() => download?.start(false)}>
@@ -674,8 +764,18 @@ function ArtistSuggestions({ onPick }: { onPick: (name: string) => void }) {
 
 type SearchDetail = { tab: (typeof searchTabs)[number]['value']; content: ReactNode }
 
+type SearchScroll = {
+  checkBatch: ReturnType<typeof useBitrateFilter>['checkBatch']
+  positions: Map<SearchSource, number>
+  source: SearchSource
+  selectedUrl: FoundSong['videoUrl'] | undefined
+}
+
 /** Online playlists and songs for the typed name. */
 function SearchResults({
+  filter,
+  scroll,
+  onQueued,
   query,
   setupFeedback,
   search,
@@ -689,7 +789,10 @@ function SearchResults({
   detail,
 }: {
   query: string
+  filter: ReactNode
   setupFeedback: ReactNode
+  scroll: SearchScroll
+  onQueued: (song: FoundSong) => void
   search: UseInfiniteQueryResult<InfiniteData<SongSearchPage>>
   songs: FoundSong[]
   origin: Origin
@@ -711,7 +814,7 @@ function SearchResults({
 
   return (
     <Tabs value={tab} onValueChange={onTabChange} className="min-h-0 flex-1">
-      <div className="flex shrink-0 items-center gap-2 px-6">
+      <div className="flex shrink-0 flex-wrap items-center gap-2 px-6">
         <TabsList aria-label="Search results" className={tabPillListClass}>
           {searchTabs.map(({ value, label, icon: Icon }) => (
             <PillTabsTrigger
@@ -725,6 +828,7 @@ function SearchResults({
             </PillTabsTrigger>
           ))}
         </TabsList>
+        {tab === searchTabs[0].value && detail === null && filter}
         {detail !== null && <DownloadBackButton destination={detail.tab} autoFocus onClick={onBack} />}
       </div>
       {searchTabs.map(({ value }) => (
@@ -734,9 +838,9 @@ function SearchResults({
           ) : detail?.tab === value ? (
             detail.content
           ) : value === searchTabs[0].value ? (
-            <SongSearchResults query={query} search={search} songs={songs} origin={origin} onPick={onPick} />
+            <SongSearchResults onQueued={onQueued} scroll={scroll} query={query} search={search} songs={songs} origin={origin} onPick={onPick} />
           ) : playlistSearch.isSuccess && !playlistSearch.isPlaceholderData && playlists.length === 0 ? (
-            <EmptySearchResults query={query} />
+            <EmptySearchResults />
           ) : (
             <ScrollArea
               className={cn('min-h-0 flex-1 transition-opacity', playlistSearch.isPlaceholderData && 'opacity-60')}
@@ -830,15 +934,26 @@ function PlaylistSearchCard({
   )
 }
 
-function EmptySearchResults({ query }: { query: string }) {
+function EmptySearchResults() {
   return (
-    <DialogBody className="pt-0">
-      <InlineNote icon={<SearchIcon />}>Nothing found for “{query}”</InlineNote>
-    </DialogBody>
+    <div className="flex min-h-0 flex-1 items-center justify-center">
+      <TumbleweedMessage captionInFlow>Nothing Found</TumbleweedMessage>
+    </div>
   )
 }
 
+function useDownloadErrorToast(error: Error | null) {
+  const reported = useRef<Error | null>(null)
+  useEffect(() => {
+    if (error === null || reported.current === error) return
+    reported.current = error
+    reportError(error)
+  }, [error])
+}
+
 function SongSearchResults({
+  onQueued,
+  scroll: { positions, source, selectedUrl, checkBatch },
   query,
   search,
   songs,
@@ -846,43 +961,75 @@ function SongSearchResults({
   onPick,
 }: {
   query: string
+  scroll: SearchScroll
+  onQueued: (song: FoundSong) => void
   search: UseInfiniteQueryResult<InfiniteData<SongSearchPage>>
   songs: FoundSong[]
   origin: Origin
   onPick: (found: FoundSong) => void
 }) {
   const viewportRef = useRef<HTMLDivElement>(null)
+  const [scrollElement, setScrollElement] = useState<HTMLDivElement | null>(null)
+  const attachViewport = useCallback((element: HTMLDivElement | null) => {
+    viewportRef.current = element
+    setScrollElement(element)
+  }, [])
   const endRef = useRef<HTMLDivElement>(null)
   const { fetchNextPage, hasNextPage, isFetching, isFetchNextPageError, isPlaceholderData } = search
+  useDownloadErrorToast(isFetching ? null : search.error)
   const canLoadMore = hasNextPage && !isFetching && !isFetchNextPageError && !isPlaceholderData
-  useEffect(() => {
-    viewportRef.current?.scrollTo({ top: 0 })
-  }, [query])
+  useLayoutEffect(() => {
+    const viewport = viewportRef.current
+    if (!viewport) return
+    viewport.scrollTop = positions.get(source) ?? 0
+    return () => { positions.set(source, viewport.scrollTop) }
+  }, [query, source, positions, search.isPending])
   useEffect(() => {
     const viewport = viewportRef.current
     const end = endRef.current
-    if (!canLoadMore || viewport === null || end === null) return
+    if ((!checkBatch && !canLoadMore) || viewport === null || end === null) return
+    let cancel: (() => void) | undefined
 
     const observer = new IntersectionObserver(
       ([entry]) => {
-        if (entry?.isIntersecting) void fetchNextPage({ cancelRefetch: false })
+        if (!entry?.isIntersecting) return
+        observer.disconnect()
+        if (checkBatch) cancel = checkBatch()
+        else void fetchNextPage({ cancelRefetch: false })
       },
       { root: viewport, rootMargin: '0px 0px 160px' },
     )
     observer.observe(end)
-    return () => observer.disconnect()
-  }, [canLoadMore, fetchNextPage, search.data])
-  if (search.isSuccess && !isPlaceholderData && songs.length === 0 && !hasNextPage)
-    return <EmptySearchResults query={query} />
+    return () => {
+      observer.disconnect()
+      cancel?.()
+    }
+  }, [canLoadMore, checkBatch, fetchNextPage, search.data, source])
+  if (search.isError && !isFetchNextPageError) return <CollectionLookupError retry={() => void search.refetch()} />
+  if (search.isSuccess && !isPlaceholderData && songs.length === 0 && !checkBatch && !hasNextPage)
+    return <EmptySearchResults />
   return (
     <ScrollArea
-      viewportRef={viewportRef}
+      key={source}
+      viewportRef={attachViewport}
       className={cn('min-h-0 flex-1 transition-opacity', isPlaceholderData && 'opacity-60')}
     >
-      <div className="flex min-w-0 flex-col gap-0.5 px-4 pb-6">
+      <div className="@container/results flex min-w-0 flex-col gap-0.5 px-4 pb-6">
         {search.isPending && <SongResultSkeletons matchLibraryRowSize />}
-        <DownloadSongRows songs={songs} origin={origin} onPick={onPick} />
-        {search.isFetchingNextPage && <SongResultSkeletons matchLibraryRowSize label="Loading more results…" />}
+        {songs.length > 0 && (
+          <SongResultsTable
+            viewport={scrollElement}
+            selectedUrl={selectedUrl}
+            onQueued={onQueued}
+            songs={songs}
+            origin={origin}
+            onPick={onPick}
+          />
+        )}
+        {(checkBatch || hasNextPage) && <div ref={endRef} className="h-px" aria-hidden="true" />}
+        {(checkBatch || search.isFetchingNextPage) && (
+          <SongResultSkeletons matchLibraryRowSize label="Loading more results…" />
+        )}
         {isFetchNextPageError && !search.isFetchingNextPage && (
           <div className="flex items-center justify-end px-2 py-3">
             <Button type="button" variant="secondary" onClick={() => void fetchNextPage({ cancelRefetch: false })}>
@@ -890,7 +1037,6 @@ function SongSearchResults({
             </Button>
           </div>
         )}
-        {hasNextPage && <div ref={endRef} className="h-px" aria-hidden="true" />}
       </div>
     </ScrollArea>
   )
@@ -966,7 +1112,7 @@ function PreviewBar({ songs }: { songs: FoundSong[] }) {
   const after = songs[index + 1]
   return (
     // the main player bar's layout: the song, then the controls over the seek bar, then the volume
-    <DialogFooter className="mt-auto grid grid-cols-[minmax(0,30%)_minmax(0,40%)_minmax(0,30%)] items-center gap-0 px-4 py-3">
+    <DialogFooter className="mt-2 grid rounded-lg border-t-0 bg-surface shadow-none grid-cols-[minmax(0,30%)_minmax(0,40%)_minmax(0,30%)] items-center gap-0 px-4 py-3">
       <div className="flex min-w-0 items-center gap-3 pr-3">
         <FoundSongCover song={song} className="size-12" />
         <PlayerTrackText title={song.title} artists={song.artists.length > 0 ? song.artists.join(', ') : null} />
@@ -1053,6 +1199,146 @@ function ToolsSetupFeedback({
   return null
 }
 
+function SongPanel({
+  halftone,
+  song,
+  source,
+  origin,
+  onClose,
+  onQueued,
+}: {
+  halftone: ReturnType<typeof usePanelHalftone>
+  song: FoundSong
+  source: SearchSource
+  origin: Origin
+  onClose: () => void
+  onQueued: () => void
+}) {
+  const audioQuery = useQuery(queries.downloadSongAudio(song.videoUrl))
+  const { data: audio, isPending: loadingAudio } = audioQuery
+  useDownloadErrorToast(audioQuery.isFetching ? null : audioQuery.error)
+  const [folder, setFolder] = useState(originFolder(origin))
+  const [playlistIds, setPlaylistIds] = useState(() => originPlaylists(origin))
+  const { data: check } = useQuery(queries.downloadFolder(folder))
+  const { start, starting } = useDownloadStart(
+    mutations.startDownload(song.videoUrl, {
+      resolveMissingArtists: source === 'youtubeMusic',
+    }),
+  )
+  const { data: downloading } = useQuery({
+    ...queries.downloads(),
+    select: (downloads) => downloads.some((d) => d.videoUrl === song.videoUrl && isActiveDownload(d.stage)),
+  })
+  const disabled = starting || downloading || !check || check.kind === 'overlaps'
+  const cover = webCoverSource(song.cover?.full)
+  const fields = [
+    ['Source', serviceNames[source]],
+    ['Album', song.album || audio?.album || (loadingAudio ? <span className="skeleton-pulse block h-3 w-24 rounded-full" /> : null)],
+    ['Duration', song.durationMs === null ? null : formatClock(song.durationMs)],
+    ['Bitrate', loadingAudio && song.bitrate == null
+      ? <span className="skeleton-pulse block h-3 w-16 rounded-full" />
+      : bitrateText(audio?.bitrate ?? song.bitrate)],
+    ['Format', audio?.format.toUpperCase() ?? (source === 'youtubeMusic' ? null : 'MP3')],
+    ['Size', audio?.sizeBytes == null ? null : formatBytes(audio.sizeBytes)],
+  ] as const
+  return (
+    <aside
+      aria-label="Song info"
+      className="[--playlist-width:min(6rem,30%)] fixed inset-x-2 bottom-2 z-30 flex h-4/5 animate-in flex-col overflow-hidden rounded-lg bg-card shadow-2xl slide-in-from-bottom @min-[840px]/content:absolute @min-[840px]/content:right-0 @min-[840px]/content:bottom-0 @min-[840px]/content:left-auto @min-[840px]/content:h-full @min-[840px]/content:w-[360px] @min-[840px]/content:slide-in-from-bottom-0 @min-[840px]/content:slide-in-from-right"
+    >
+      <div className="flex shrink-0 items-center justify-between border-b px-5 py-3">
+        <h2 className="text-xl font-bold">Song info</h2>
+        <Button type="button" aria-label="Close song info" variant="ghost" size="icon" onClick={onClose}>
+          <XIcon />
+        </Button>
+      </div>
+      <DialogForm
+        className="flex-1"
+        onSubmit={() => {
+          if (!disabled) start(foundDownloadRequest(song, folder, playlistIds), { onSuccess: onQueued })
+        }}
+      >
+        <ScrollArea className="min-h-0 flex-1">
+          <div className="relative isolate flex flex-col items-center gap-2 overflow-hidden px-6 py-5 text-center">
+            {cover !== null && (
+              <>
+                <SourceCover
+                  source={cover}
+                  className="absolute inset-0 -z-10 size-full scale-125 opacity-60 blur-2xl"
+                />
+                <div className="absolute inset-0 -z-10 bg-linear-to-b from-card/10 to-card" />
+                <Halftone isolated={halftone} className="text-card" />
+              </>
+            )}
+            <SourceCover source={cover} className="mb-1 size-36 shadow-xl" />
+            <h3 className="text-xl font-semibold break-words">{song.title}</h3>
+            <p className="text-sm text-muted-foreground">{song.artists.join(', ')}</p>
+          </div>
+          <div className="flex flex-col gap-5 px-5 pb-5">
+            <dl className="grid gap-2 text-sm">
+              {fields.map(
+                ([name, value]) =>
+                  value != null && (
+                    <div key={name} className="flex justify-between gap-4">
+                      <dt className="text-muted-foreground">{name}</dt>
+                      <dd className="min-w-0 text-right break-words tabular-nums">{value}</dd>
+                    </div>
+                  ),
+              )}
+            </dl>
+            <DownloadDestination
+              origin={origin}
+              folder={folder}
+              check={check}
+              playlistIds={playlistIds}
+              onFolder={setFolder}
+              onPlaylists={setPlaylistIds}
+            />
+          </div>
+        </ScrollArea>
+        <DialogFooter className="px-4">
+          <Button type="submit" className="w-full" disabled={disabled}>
+            <DownloadIcon />
+            Download
+          </Button>
+        </DialogFooter>
+      </DialogForm>
+    </aside>
+  )
+}
+
+function DownloadDestination({
+  origin,
+  folder,
+  check,
+  playlistIds,
+  onFolder,
+  onPlaylists,
+}: {
+  origin: Origin
+  folder: DownloadRequest['folder']
+  check: FolderCheck | undefined
+  playlistIds: PlaylistId[]
+  onFolder: (folder: DownloadRequest['folder']) => void
+  onPlaylists: (ids: PlaylistId[]) => void
+}) {
+  return (
+    <>
+      <PlaylistPicker selected={playlistIds} onChange={onPlaylists} />
+      <Section title="Save to">
+        <DownloadFolderPicker
+          type="button"
+          path={check?.path}
+          title="Save the song to"
+          onChange={onFolder}
+          onReset={folder !== null && !('folder' in origin) ? () => onFolder(null) : undefined}
+        />
+        {check !== undefined && <FolderNote check={check} />}
+      </Section>
+    </>
+  )
+}
+
 /** The song about to be downloaded, its tags taken from the search result it was picked from, when it was, over those guessed from the video. */
 function PreviewForm({
   link,
@@ -1073,7 +1359,7 @@ function PreviewForm({
 }) {
   const coverUrl = found?.cover?.full ?? preview.coverUrl
   const durationMs = found?.durationMs ?? preview.durationMs
-  const sourceUrl = preview.service === 'spotify' ? link : found?.videoUrl ?? preview.videoUrl
+  const sourceUrl = preview.service === 'spotify' ? link : (found?.videoUrl ?? preview.videoUrl)
   const savedDraft = draft !== null && (draft.videoUrl === sourceUrl || draft.videoUrl === preview.videoUrl)
     ? { ...draft, videoUrl: sourceUrl }
     : null
@@ -1085,11 +1371,10 @@ function PreviewForm({
     durationMs,
     year: preview.year,
     cover: webCoverSource(coverUrl),
-    quality: 'original',
     folder: originFolder(origin),
     playlistIds: originPlaylists(origin),
   }
-  const { title, artists, quality, folder, playlistIds } = form
+  const { title, artists, folder, playlistIds } = form
   const edit = (changes: Partial<DownloadRequest>) =>
     updateDraft((current) => ({ ...(current?.videoUrl === form.videoUrl ? current : form), ...changes }))
   const { start, starting } = useDownloadStart(mutations.startDownload(form.videoUrl))
@@ -1116,8 +1401,7 @@ function PreviewForm({
       className="flex-1"
       onSubmit={() => {
         if (downloadDisabled) return
-        const videoUrl = preview.service === 'spotify' && quality !== 'original' ? preview.videoUrl : sourceUrl
-        start({ ...form, videoUrl }, { onSuccess: onDone })
+        start(form, { onSuccess: onDone })
       }}
     >
       <div className="shrink-0 px-4 pb-4">
@@ -1130,45 +1414,17 @@ function PreviewForm({
       </div>
       <ScrollArea className="min-h-0 flex-1">
         <div className="flex flex-col gap-5 px-6 pb-6 *:shrink-0">
-          <Section title="Quality">
-            <RadioGroup
-              aria-label="Quality"
-              orientation="horizontal"
-              value={quality}
-              onValueChange={(value) =>
-                edit({ quality: preview.qualities.find((q) => q.quality === value)?.quality ?? quality })
-              }
-              className={cn('grid-cols-4 rounded-md', tabPillTrackClass)}
-            >
-              {preview.qualities.map((option) => (
-                <RadioCard
-                  key={option.quality}
-                  value={option.quality}
-                  className="relative isolate flex-col items-start gap-0.5 border-transparent text-muted-foreground data-[state=checked]:border-transparent data-[state=checked]:bg-transparent data-[state=checked]:text-foreground"
-                >
-                  {option.quality === quality && <ActiveTabPill layoutId="download-quality-tab" className="rounded-md" />}
-                  <span className="font-semibold">{qualityLabels[option.quality]}</span>
-                  <span className="text-xs text-muted-foreground tabular-nums">
-                    {option.quality === 'original' ? `AAC ${option.kbps}` : option.kbps} kbps
-                  </span>
-                  <span className="text-xs text-muted-foreground tabular-nums">
-                    ~{formatBytes(option.estimatedBytes)}
-                  </span>
-                </RadioCard>
-              ))}
-            </RadioGroup>
+          <Section title="Bitrate">
+            <span className="text-sm">{bitrateText(preview.audio.bitrate)}</span>
           </Section>
-          <PlaylistPicker selected={playlistIds} onChange={(playlistIds) => edit({ playlistIds })} />
-          <Section title="Save to">
-            <DownloadFolderPicker
-              type="button"
-              path={check?.path}
-              title="Save the song to"
-              onChange={(path) => edit({ folder: path })}
-              onReset={folder !== null && !('folder' in origin) ? () => edit({ folder: null }) : undefined}
-            />
-            {check !== undefined && <FolderNote check={check} />}
-          </Section>
+          <DownloadDestination
+            origin={origin}
+            folder={folder}
+            check={check}
+            playlistIds={playlistIds}
+            onFolder={(folder) => edit({ folder })}
+            onPlaylists={(playlistIds) => edit({ playlistIds })}
+          />
         </div>
       </ScrollArea>
     </DialogForm>
@@ -1207,7 +1463,7 @@ function PlaylistPicker({ selected, onChange }: { selected: PlaylistId[]; onChan
   if (playlists.length === 0) return null
   return (
     <Section title="Add to playlists">
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(7.5rem,1fr))] gap-1">
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(var(--playlist-width,7.5rem),1fr))] gap-1">
         {playlists.map((playlist) => {
           const picked = selected.includes(playlist.id)
           return (

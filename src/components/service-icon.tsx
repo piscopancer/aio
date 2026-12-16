@@ -1,7 +1,9 @@
 import { LinkIcon } from 'lucide-react'
-import type { Service } from '@/bindings'
+import type { Service as DownloadService } from '@/bindings'
 import { Hint } from '@/components/hint'
 import { cn } from '@/lib/utils'
+
+type Service = Extract<DownloadService, 'youtube' | 'youtubeMusic' | 'spotify'>
 
 /** Hosts each service's song links live on; the backend still decides whether a link is usable. */
 const serviceHosts = {
@@ -18,7 +20,13 @@ export const serviceNames = {
   youtube: 'YouTube',
   youtubeMusic: 'YouTube Music',
   spotify: 'Spotify',
-} as const satisfies Record<Service, string>
+  liveMuz: 'LiveMuz',
+  mp3Uk: 'MP3UK',
+  hitparad: 'Hitparad',
+  muzrecord: 'Muzrecord',
+  muzofond: 'Muzofond',
+  muzSky: 'MuzSky',
+} as const satisfies Record<DownloadService, string>
 
 /** Brand colour each service's mark is filled with. */
 const serviceColors = {
@@ -152,6 +160,8 @@ export function ServiceIcon({ service, className }: { service: Service | null; c
   }
 }
 
+export const serviceIconSize = 'size-5'
+
 /** How much each mark is enlarged inside its round badge, so the glyph fills it; Spotify's arcs already do. */
 const badgeZoom = {
   youtube: 'scale-[1.35]',
@@ -167,7 +177,7 @@ export function ServiceStack({ className }: { className?: string }) {
         <Hint key={service} label={serviceNames[service]}>
           {/* filled with the brand colour, so a mark narrower than the circle blends into it; isolated, so each enlarged mark paints with its own circle and every circle overlaps the one before it */}
           <span
-            className="relative isolate flex size-5 shrink-0 overflow-hidden rounded-full ring-2 ring-card"
+            className={cn('relative isolate flex shrink-0 overflow-hidden rounded-full ring-2 ring-card', serviceIconSize)}
             style={{ backgroundColor: serviceColors[service] }}
           >
             <ServiceIcon service={service} className={cn('size-full', badgeZoom[service])} />

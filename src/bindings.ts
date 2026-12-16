@@ -111,6 +111,8 @@ export const commands = {
   /**  Makes a launch by Windows at sign-in stay in the tray, or show the window. */
   setStartHidden: (startHidden: boolean) => typedError<WindowSettings, AppError>(__TAURI_INVOKE("set_start_hidden", { startHidden })),
   getDownloadSettings: () => __TAURI_INVOKE<DownloadSettingsView>("get_download_settings"),
+  getDisabledSources: () => typedError<Service[], AppError>(__TAURI_INVOKE("get_disabled_sources")),
+  setDisabledSources: (sources: Service[]) => typedError<Service[], AppError>(__TAURI_INVOKE("set_disabled_sources", { sources })),
   /**  Sets the folder downloads go to; null goes back to the system Music folder. */
   setDownloadFolder: (folder: string | null) => typedError<DownloadSettingsView, AppError>(__TAURI_INVOKE("set_download_folder", { folder })),
   /**  Where files saved into `folder` (or the default folder when null) stand relative to the library. */
@@ -127,7 +129,8 @@ export const commands = {
   startPlaylistDownload: (preview: PlaylistPreview, folder: string | null, destination: PlaylistId | null, savePlaylist: boolean | null) => typedError<number, AppError>(__TAURI_INVOKE("start_playlist_download", { preview, folder, destination, savePlaylist })),
   /**  Songs and videos on YouTube Music matching a typed name. */
   searchDownloads: (query: string) => typedError<SongFinds, AppError>(__TAURI_INVOKE("search_downloads", { query })),
-  searchDownloadSongPage: (query: string, cursor: SongSearchCursor | null) => typedError<SongSearchPage, AppError>(__TAURI_INVOKE("search_download_song_page", { query, cursor })),
+  searchDownloadSongPage: (query: string, service: Service, cursor: SongSearchCursor | null) => typedError<SongSearchPage, AppError>(__TAURI_INVOKE("search_download_song_page", { query, service, cursor })),
+  downloadSongAudio: (link: string) => typedError<SongAudio, AppError>(__TAURI_INVOKE("download_song_audio", { link })),
   searchDownloadPlaylists: (query: string) => typedError<FoundPlaylist[], AppError>(__TAURI_INVOKE("search_download_playlists", { query })),
   downloadPlaylistTrackCounts: (links: string[]) => typedError<{ [key in string]: number }, AppError>(__TAURI_INVOKE("download_playlist_track_counts", { links })),
   /**  A playback address of a found song's audio, to listen to it before downloading. */
@@ -169,6 +172,8 @@ export const events = {
 
 /* Constants */
 export const CHAPTER_EXTENSIONS = ["mp3","m4a","m4b","flac","ogg","oga","opus"] as const;
+
+export const PLAYBACK_FADE_MS = 500 as const;
 
 export const PLAYLIST_NAME_MAX_CHARS = 100 as const;
 
@@ -268,8 +273,7 @@ export type AudioBitrateMode = "constant" | "variable";
 
 export type AudioCompression = "lossy" | "lossless" | "uncompressed";
 
-/**  What file a download produces: the original AAC stream as it is, or MP3 re-encoded at a fixed bitrate. */
-export type AudioQuality = "original" | "mp3-320" | "mp3-192" | "mp3-128";
+export type AudioFormat = "m4a" | "opus" | "mp3";
 
 export type AudioStreamInfo = {
   index: number,
@@ -314,7 +318,7 @@ export type DownloadPreview = {
   artists: string[],
   album: string | null,
   year: number | null,
-  qualities: QualityOption[],
+  audio: SongAudio,
 };
 
 /**  What the user confirmed in the download dialog. */
@@ -326,7 +330,6 @@ export type DownloadRequest = {
   album: string | null,
   durationMs: number | null,
   year: number | null,
-  quality: AudioQuality,
   /**  A folder for this download only; null uses the folder from the settings. */
   folder: string | null,
   playlistIds: PlaylistId[],
@@ -422,6 +425,7 @@ export type FoundPlaylist = {
 
 /**  A song found by its name to download, either a release on YouTube Music or an uploaded video. */
 export type FoundSong = {
+  bitrate?: number | null,
   /**  The page the audio is streamed and downloaded from. */
   videoUrl: string,
   title: string,
@@ -586,13 +590,6 @@ export type Presence = "present" |
 /**  The file left the library, until it is back. */
 "missing";
 
-/**  One quality the preview offers, with the size it would roughly take. */
-export type QualityOption = {
-  quality: AudioQuality,
-  kbps: number,
-  estimatedBytes: number,
-};
-
 export type QueueItem = {
   key: QueueKey,
   track: Track,
@@ -631,7 +628,14 @@ export type SearchLyrics = {
 };
 
 /**  Where a song link points to. */
-export type Service = "youtube" | "youtubeMusic" | "spotify";
+export type Service = "youtube" | "youtubeMusic" | "spotify" | "liveMuz" | "mp3Uk" | "hitparad" | "muzrecord" | "muzofond" | "muzSky";
+
+export type SongAudio = {
+  album: string | null,
+  format: AudioFormat,
+  bitrate: number | null,
+  sizeBytes: number | null,
+};
 
 /**  What a search by name found: released songs first, then uploaded videos, each best first. */
 export type SongFinds = {
@@ -655,6 +659,7 @@ export type SongSearchCursor = {
 };
 
 export type SongSearchPage = {
+  total: number | null,
   songs: FoundSong[],
   next: SongSearchCursor | null,
 };

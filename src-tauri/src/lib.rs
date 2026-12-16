@@ -56,6 +56,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
     .disable_serde_phases()
     .constant("PLAYLIST_NAME_MAX_CHARS", PlaylistName::MAX_CHARS)
     .constant("VOLUME_MAX", Volume::MAX)
+    .constant("PLAYBACK_FADE_MS", application::playback::FADE_MS)
     .constant("TRACK_NUMBER_MAX", SongTags::MAX_NUMBER)
     .constant("CHAPTER_EXTENSIONS", infrastructure::chapters::extensions())
     .commands(collect_commands![
@@ -131,6 +132,8 @@ fn specta_builder() -> Builder<tauri::Wry> {
       commands::set_close_to_tray,
       commands::set_start_hidden,
       commands::get_download_settings,
+      commands::get_disabled_sources,
+      commands::set_disabled_sources,
       commands::set_download_folder,
       commands::check_download_folder,
       commands::get_download_tools,
@@ -143,6 +146,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
       commands::start_playlist_download,
       commands::search_downloads,
       commands::search_download_song_page,
+      commands::download_song_audio,
       commands::search_download_playlists,
       commands::download_playlist_track_counts,
       commands::stream_download,
@@ -312,9 +316,13 @@ pub fn run() {
       let cover_store = Arc::new(CoverStore::new(covers_dir));
       let covers = Arc::new(CoverService::new(cover_store.clone()));
       let music_dir = app.path().audio_dir().unwrap_or_else(|_| data_dir.join("downloads"));
+      let media = Arc::new(YtDlpMedia::new(tools.clone(), preview_cache.clone()));
+      let finder = Arc::new(YoutubeMusic::new());
+      let sources = crate::infrastructure::song_sources::sources(media.clone(), finder.clone());
       let downloads = Arc::new(DownloadService::new(
-        Arc::new(YtDlpMedia::new(tools.clone(), preview_cache.clone())),
-        Arc::new(YoutubeMusic::new()),
+        media,
+        finder,
+        sources,
         tools.clone(),
         store.clone(),
         library.clone(),

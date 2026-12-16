@@ -1,7 +1,7 @@
 import { convertFileSrc } from '@tauri-apps/api/core'
 import { useEffect } from 'react'
 import { create } from 'zustand'
-import type { FoundSong, Track } from '@/bindings'
+import { PLAYBACK_FADE_MS, type FoundSong, type Track } from '@/bindings'
 import { reportError } from '@/lib/errors'
 import { commands, unwrap } from '@/lib/ipc'
 import { usePlayer } from '@/lib/player'
@@ -38,26 +38,90 @@ const mainVolume = () => {
 
 /** The one audio element previews play through, made on first use. */
 let element: HTMLAudioElement | null = null
+let level = 0
+let timer: ReturnType<typeof setTimeout> | undefined
+let draining: Promise<void> | undefined
+let unloading = false
+
+/** Match the main player's sine envelope, including the end of a stream with a known duration. */
+function applyVolume(sound: HTMLAudioElement) {
+  const remaining = (sound.duration - sound.currentTime) * 1000
+  const tail = usePlayer.getState().fades && Number.isFinite(remaining)
+    ? Math.max(0, Math.min(1, remaining / PLAYBACK_FADE_MS))
+    : 1
+  sound.volume = mainVolume() * Math.sin(level * tail * Math.PI / 2)
+}
+
+function updateTail(sound: HTMLAudioElement) {
+  if (draining || sound.paused || level !== 1) return
+  clearTimeout(timer)
+  applyVolume(sound)
+  if (!usePlayer.getState().fades || !Number.isFinite(sound.duration)) return
+  const untilFade = (sound.duration - sound.currentTime) * 1000 - PLAYBACK_FADE_MS
+  timer = setTimeout(() => updateTail(sound), Math.max(16, untilFade))
+}
+
+function fade(sound: HTMLAudioElement, target: 0 | 1, complete: () => void) {
+  clearTimeout(timer)
+  const start = performance.now()
+  const from = level
+  const step = () => {
+    const elapsed = performance.now() - start
+    const instant = !usePlayer.getState().fades || sound.paused || sound.ended || sound.error !== null || !mainVolume()
+    const distance = instant ? 1 : elapsed / PLAYBACK_FADE_MS
+    level = target ? Math.min(1, from + distance) : Math.max(0, from - distance)
+    applyVolume(sound)
+    if (level === target) {
+      timer = undefined
+      complete()
+    } else {
+      timer = setTimeout(step, 16)
+    }
+  }
+  step()
+}
+
+/** A second stop or track change joins the current fade instead of restarting it. */
+function silence(sound: HTMLAudioElement, unload: boolean) {
+  unloading ||= unload
+  draining ??= new Promise<void>((resolve) => fade(sound, 0, resolve)).then(() => {
+    sound.pause()
+    if (unloading) {
+      sound.removeAttribute('src')
+      sound.load()
+    }
+    unloading = false
+    draining = undefined
+  })
+  return draining
+}
 
 function audio() {
   if (element !== null) return element
   const made = new Audio()
   made.addEventListener('timeupdate', () => {
-    if (made.hasAttribute('src')) usePreview.setState({ positionMs: made.currentTime * 1000 })
+    if (!unloading && made.hasAttribute('src')) usePreview.setState({ positionMs: made.currentTime * 1000 })
   })
   made.addEventListener('durationchange', () => {
+    if (unloading) return
     if (Number.isFinite(made.duration)) usePreview.setState({ durationMs: made.duration * 1000 })
+    updateTail(made)
   })
   made.addEventListener('playing', () => {
-    if (!made.paused && mainPause !== undefined && usePreview.getState().status === 'loading') {
+    if (!draining && !made.paused && mainPause !== undefined && usePreview.getState().status === 'loading') {
       usePreview.setState({ status: 'playing' })
+      fade(made, 1, () => updateTail(made))
     }
   })
   // the finished song stays in the dialog's player, to be played again from its start
-  made.addEventListener('ended', () => pausePreview())
+  made.addEventListener('ended', () => {
+    if (!draining && made.ended) pausePreview()
+  })
   made.addEventListener('error', () => {
-    const selection = usePreview.getState().selection
-    if (made.error === null || selection === null || !('trackId' in selection)) return
+    const { selection, status } = usePreview.getState()
+    if (unloading || made.error === null || selection === null) return
+    const directStream = selection.source === 'dialog' && made.src === selection.song.videoUrl
+    if (!('trackId' in selection) && !(directStream && status === 'playing')) return
     failPreview(selection.source, new Error(made.error.message || 'The song could not be played.'))
   })
   element = made
@@ -97,7 +161,7 @@ async function playWhenMainIsSilent(
   const attempt = ++playAttempt
   const isCurrentAttempt = () => request === previewRequest && attempt === playAttempt && paused === mainPause
   try {
-    const applied = await paused
+    const [applied] = await Promise.all([paused, draining])
     if (!isCurrentAttempt() || usePreview.getState().status !== 'loading') return
     if (!applied) {
       stopPreview(source)
@@ -105,6 +169,7 @@ async function playWhenMainIsSilent(
     }
 
     const sound = audio()
+    sound.volume = usePlayer.getState().fades ? 0 : mainVolume()
     try {
       await sound.play()
     } catch (error) {
@@ -127,7 +192,7 @@ async function playWhenMainIsSilent(
 
 function failPreview(source: PreviewSource, error: unknown) {
   stopPreview(source)
-  if (source === 'chapters' || source === 'playlist-picker') reportError(error)
+  if (source !== 'search') reportError(error)
 }
 
 function isSamePreview(current: PreviewSelection | null, next: PreviewSelection) {
@@ -141,14 +206,13 @@ function isSamePreview(current: PreviewSelection | null, next: PreviewSelection)
 async function playSelection(selection: PreviewSelection, resolveUrl: () => Promise<string>, positionMs = 0) {
   const { source } = selection
   const sound = audio()
-  sound.volume = mainVolume()
   const current = usePreview.getState()
   if (isSamePreview(current.selection, selection)) {
     if (current.status === 'paused') {
       usePreview.setState({ status: 'loading' })
       const request = previewRequest
       const paused = pauseMain()
-      const start = sound.hasAttribute('src') ? playWhenMainIsSilent(request, source) : paused
+      const start = !unloading && sound.hasAttribute('src') ? playWhenMainIsSilent(request, source) : paused
       await start.catch((error: unknown) => {
         if (request === previewRequest && paused === mainPause) failPreview(source, error)
       })
@@ -156,13 +220,11 @@ async function playSelection(selection: PreviewSelection, resolveUrl: () => Prom
     return
   }
   const request = ++previewRequest
-  sound.pause()
-  sound.removeAttribute('src')
-  sound.load()
+  const stopped = silence(sound, true)
   usePreview.setState({ ...idle, selection, positionMs, status: 'loading' })
   const paused = pauseMain()
   try {
-    const [url] = await Promise.all([resolveUrl(), paused])
+    const [url] = await Promise.all([resolveUrl(), paused, stopped])
     // another preview started or the preview closed while the address was resolved
     if (request !== previewRequest) return
     sound.src = url
@@ -179,7 +241,9 @@ async function playSelection(selection: PreviewSelection, resolveUrl: () => Prom
 /** Plays a found song, resuming where it paused when it is already loaded. */
 export function playPreview(song: FoundSong, source: OnlinePreviewSource = 'dialog') {
   if (chapterSession !== undefined) return Promise.resolve()
-  return playSelection({ source, song }, () => queryClient.fetchQuery(queries.downloadStream(song.videoUrl)))
+  return playSelection({ source, song }, () =>
+    queryClient.fetchQuery({ ...queries.downloadStream(song.videoUrl), meta: { inline: source === 'dialog' } }),
+  )
 }
 
 function playLocalPreview(source: LocalPreviewSource, trackId: Track['id'], positionMs?: Track['durationMs']) {
@@ -209,20 +273,23 @@ export function beginChapterPreview(trackId: Track['id']) {
 
   return () => {
     if (chapterSession !== session) return
-    stopChapterPreview(trackId)
-    queueMicrotask(() => {
-      if (chapterSession !== session) return
-      chapterSession = undefined
-      releaseMain(true)
+    const stopped = stopChapterPreview(trackId)
+    chapterSession = undefined
+    const request = previewRequest
+    void stopped.then(() => {
+      if (request === previewRequest) releaseMain(true)
     })
   }
 }
 
 function pauseSound(resume: boolean) {
-  playAttempt += 1
-  audio().pause()
+  const request = previewRequest
+  const attempt = ++playAttempt
+  const stopped = silence(audio(), false)
   usePreview.setState({ status: 'paused' })
-  releaseMain(resume)
+  void stopped.then(() => {
+    if (request === previewRequest && attempt === playAttempt) releaseMain(resume)
+  })
 }
 
 export function pausePreview() {
@@ -231,29 +298,34 @@ export function pausePreview() {
 
 export function seekPreview(positionMs: number) {
   const sound = audio()
-  if (sound.hasAttribute('src')) sound.currentTime = positionMs / 1000
+  if (!unloading && sound.hasAttribute('src')) {
+    sound.currentTime = positionMs / 1000
+    updateTail(sound)
+  }
   usePreview.setState({ positionMs })
 }
 
 function resetPreview() {
   previewRequest += 1
-  const sound = audio()
-  sound.pause()
-  sound.removeAttribute('src')
-  sound.load()
+  playAttempt += 1
+  const stopped = silence(audio(), true)
   usePreview.setState(idle)
+  return stopped
 }
 
 /** Ends the preview and lets the main player carry on. */
 export function stopPreview(source: PreviewSource) {
   if (usePreview.getState().selection?.source !== source) return
-  resetPreview()
-  releaseMain(true)
+  const stopped = resetPreview()
+  const request = previewRequest
+  void stopped.then(() => {
+    if (request === previewRequest) releaseMain(true)
+  })
 }
 
 /** Hands audio over to a new main track while leaving any preview dialog open. */
 export async function stopPreviewForPlayback() {
-  if (usePreview.getState().selection !== null) resetPreview()
+  if (element !== null) await resetPreview()
   await relinquishMain(false)
 }
 
@@ -266,12 +338,14 @@ export function useStopPreviewOnClose(source: PreviewSource, open = true) {
 export function stopChapterPreview(trackId: Track['id']) {
   const { selection } = usePreview.getState()
   if (selection?.source === 'chapters' && selection.trackId === trackId) stopPreview('chapters')
-  return handoff
+  return Promise.all([handoff, draining])
 }
 
 usePlayer.subscribe((state, before) => {
-  if (element !== null && (state.volume !== before.volume || state.muted !== before.muted))
-    element.volume = mainVolume()
+  if (element !== null) {
+    if (state.volume !== before.volume || state.muted !== before.muted) applyVolume(element)
+    if (state.fades !== before.fades) updateTail(element)
+  }
   // The main player stays silent until the preview has paused and handed the audio back.
   if (state.previewActive && state.isPlaying && usePreview.getState().status !== 'paused') {
     pauseSound(false)

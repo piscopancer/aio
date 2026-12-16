@@ -10,12 +10,12 @@ use super::library::LibraryService;
 use super::playlists::PlaylistService;
 use super::ports::{
   AudioPreview, DownloadOutcome, DownloadStore, DownloadTools, FetchJob, FetchProgress, LibraryQueries, MediaSource,
-  Notifier, SavedDownload, SongFinder, SpotifyTrack,
+  Notifier, SavedDownload, SongFinder, SongSource, SpotifyTrack,
 };
 use super::views::*;
 use crate::domain::artists::Artists;
 use crate::domain::download::{
-  AudioQuality, Candidate, DownloadError, PlaylistLink, SongLink, SpotifyProfileLink, closest_match, guess_tags,
+  AudioFormat, AudioQuality, Candidate, DownloadError, Service, PlaylistLink, SongLink, SpotifyProfileLink, closest_match, guess_tags,
   unique_file_name,
 };
 use crate::domain::ids::{DownloadId, PlaylistId, TrackId};
@@ -24,8 +24,6 @@ use crate::domain::tags::SongTags;
 
 /// How long a check for newer download tools counts as fresh.
 const UPDATE_EVERY_SECS: i64 = 24 * 60 * 60;
-/// Bitrate assumed for the original stream when the site does not report one; YouTube's AAC stream is about this.
-const FALLBACK_KBPS: u32 = 128;
 
 /// What the user confirmed in the download dialog.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
@@ -38,6 +36,8 @@ pub struct DownloadRequest {
   pub album: Option<String>,
   pub duration_ms: Option<u32>,
   pub year: Option<u16>,
+  #[serde(default)]
+  #[specta(skip)]
   pub quality: AudioQuality,
   /// A folder for this download only; null uses the folder from the settings.
   pub folder: Option<String>,
@@ -56,6 +56,7 @@ struct DownloadToolSetup {
 pub struct DownloadService {
   media: Arc<dyn MediaSource>,
   finder: Arc<dyn SongFinder>,
+  sources: Vec<Arc<dyn SongSource>>,
   tools: Arc<dyn DownloadTools>,
   /// The download settings and the kept list.
   store: Arc<dyn DownloadStore>,
@@ -82,6 +83,7 @@ impl DownloadService {
   pub fn new(
     media: Arc<dyn MediaSource>,
     finder: Arc<dyn SongFinder>,
+    sources: Vec<Arc<dyn SongSource>>,
     tools: Arc<dyn DownloadTools>,
     store: Arc<dyn DownloadStore>,
     library: Arc<LibraryService>,
@@ -93,6 +95,7 @@ impl DownloadService {
     Self {
       media,
       finder,
+      sources,
       tools,
       store,
       library,
@@ -109,6 +112,16 @@ impl DownloadService {
       transcription_setups: Mutex::new(HashMap::new()),
       tools_busy: Mutex::new(()),
     }
+  }
+
+  pub fn disabled_sources(&self) -> AppResult<Vec<Service>> {
+    Ok(Service::disabled_sources(&self.store.disabled_sources()?))
+  }
+
+  pub fn set_disabled_sources(&self, sources: &[Service]) -> AppResult<Vec<Service>> {
+    let disabled = Service::disabled_sources(sources);
+    self.store.save_disabled_sources(&disabled)?;
+    Ok(disabled)
   }
 
   pub fn settings(&self) -> DownloadSettingsView {
@@ -351,7 +364,7 @@ impl DownloadService {
     result
   }
 
-  /// Resolves a pasted link to the video the audio would come from, with guessed tags and the size per quality.
+  /// Resolves a pasted link to the video the audio would come from, with guessed tags and stream properties.
   pub fn preview(&self, link: &str) -> AppResult<DownloadPreview> {
     let song = SongLink::parse(link)?;
     self.install_missing()?;
@@ -370,7 +383,7 @@ impl DownloadService {
           .unwrap_or_default(),
         album,
         year: video.year,
-        qualities: qualities(video.original_kbps, video.duration_ms),
+        audio: video.audio,
       }
     } else {
       let track = self.media.spotify_track(song.id())?;
@@ -385,7 +398,7 @@ impl DownloadService {
         artists: track.artists,
         album: track.album.or(video.facts.album),
         year: track.year.or(video.year),
-        qualities: qualities(video.original_kbps, video.duration_ms),
+        audio: video.audio,
       }
     };
     Ok(preview)
@@ -409,8 +422,22 @@ impl DownloadService {
     self.finder.find_songs(query.trim())
   }
 
-  pub fn search_song_page(&self, query: &str, cursor: Option<SongSearchCursor>) -> AppResult<SongSearchPage> {
-    self.finder.find_song_page(query.trim(), cursor)
+  fn source(&self, service: Service) -> AppResult<&dyn SongSource> {
+    let source = if service.is_catalog() { service } else { Service::YouTubeMusic };
+    self.sources.iter().find(|item| item.service() == source)
+      .map(Arc::as_ref).ok_or_else(|| DownloadError::UnsupportedLink.into())
+  }
+
+  pub fn search_song_page(&self, service: Service, query: &str, cursor: Option<SongSearchCursor>) -> AppResult<SongSearchPage> {
+    self.source(service)?.search(query.trim(), cursor)
+  }
+
+  pub fn song_audio(&self, link: &str) -> AppResult<SongAudio> {
+    let song = SongLink::parse(link)?;
+    if !song.service().is_catalog() {
+      self.install_missing()?;
+    }
+    self.source(song.service())?.details(&self.audio_source_url(&song)?)
   }
 
   pub fn search_playlists(&self, query: &str) -> AppResult<Vec<FoundPlaylist>> {
@@ -468,9 +495,10 @@ impl DownloadService {
   /// The address the dialog streams a found song from, so it can be heard before it is downloaded.
   pub fn stream(&self, link: &str) -> AppResult<AudioPreview> {
     let song = SongLink::parse(link)?;
-    self.install_missing()?;
-    let url = self.audio_source_url(&song)?;
-    self.media.audio_stream(&song, &url)
+    if !song.service().is_catalog() {
+      self.install_missing()?;
+    }
+    self.source(song.service())?.stream(&song, &self.audio_source_url(&song)?)
   }
 
   pub fn downloads(&self) -> Vec<DownloadView> {
@@ -595,6 +623,7 @@ impl DownloadService {
 
   /// Validates the request and runs the download on its own thread; progress arrives as events.
   pub fn start(self: &Arc<Self>, mut request: DownloadRequest) -> AppResult<DownloadId> {
+    request.quality = AudioQuality::Original;
     request.reuse_library_track = None;
     let song = SongLink::parse(&request.video_url)?;
     let tags = tags_of(&request)?;
@@ -793,25 +822,37 @@ impl DownloadService {
       self.notifier.library_changed();
       return Ok(track);
     }
-    self.install_missing()?;
+    let catalog = source.service().is_catalog();
+    if !catalog {
+      self.install_missing()?;
+    }
     if cancelled.load(Ordering::Relaxed) {
       return Err(AppError::Fetch("the download was cancelled".into()));
     }
     std::fs::create_dir_all(&folder)
       .map_err(|e| AppError::Fetch(format!("cannot create {}: {e}", folder.display())))?;
-    let reservation = self.reserve_target(id, &folder, &tags, request.quality, file_name.as_deref());
-    let target = &reservation.path;
     let url = OnceLock::new();
     let resolve_url = || url.get_or_init(|| self.audio_source_url(&source)).clone();
+    let audio = if catalog || request.quality != AudioQuality::Original {
+      None
+    } else {
+      Some(self.source(source.service())?.details(&resolve_url()?)?)
+    };
+    let extension = audio.as_ref().map_or(AudioFormat::Mp3, |audio| audio.format).extension();
+    let saved = file_name.as_deref().filter(|name| Path::new(name).extension().is_some_and(|ext| ext == extension));
+    let reservation = self.reserve_target(id, &folder, &tags, extension, saved);
+    let target = &reservation.path;
     let job = FetchJob {
       source: &source,
       resolve_url: &resolve_url,
       quality: request.quality,
+      stream_id: audio.as_ref().and_then(|audio| audio.stream_id.as_deref()),
       target,
       cancelled,
     };
     if let Err(first) = self.fetch(id, &job) {
-      if cancelled.load(Ordering::Relaxed)
+      if catalog
+        || cancelled.load(Ordering::Relaxed)
         || url.get().is_some_and(Result::is_err)
         || matches!(&first, AppError::YoutubeDownloadBlocked(_))
       {
@@ -828,8 +869,12 @@ impl DownloadService {
       let _ = std::fs::remove_file(target);
       return Err(AppError::Fetch("the download was cancelled".into()));
     }
-    self.set_stage(id, DownloadStage::Tagging);
-    let written = self.media.write_tags(target, &tags, request.cover.as_ref());
+    let written = if catalog {
+      Ok(())
+    } else {
+      self.set_stage(id, DownloadStage::Tagging);
+      self.media.write_tags(target, &tags, request.cover.as_ref())
+    };
     if let Err(error) = self.begin_import(id) {
       let _ = std::fs::remove_file(target);
       return Err(error);
@@ -849,13 +894,13 @@ impl DownloadService {
     id: DownloadId,
     folder: &Path,
     tags: &SongTags,
-    quality: AudioQuality,
+    extension: &str,
     saved: Option<&str>,
   ) -> TargetReservation<'_> {
     let mut reserved = lock(&self.reserved_targets);
     let name = match saved {
       Some(name) if !reserved.contains(&folder.join(name)) => name.to_owned(),
-      _ => unique_file_name(&tags.file_stem(), quality.extension(), |name| {
+      _ => unique_file_name(&tags.file_stem(), extension, |name| {
         let target = folder.join(name);
         target.exists() || reserved.contains(&target)
       }),
@@ -876,7 +921,7 @@ impl DownloadService {
   fn fetch(&self, id: DownloadId, job: &FetchJob<'_>) -> AppResult<()> {
     // whole percents, so a download sends about a hundred updates at most
     let mut reported = None;
-    self.media.fetch(job, &mut |progress| match progress {
+    self.source(job.source.service())?.download(job, &mut |progress| match progress {
       FetchProgress::Downloading { fraction, total_bytes } => {
         let percent = (fraction * 100.0).round().clamp(0.0, 100.0) as u8;
         if Some(percent) != reported {
@@ -1001,18 +1046,6 @@ fn view(
     folder: folder.to_string_lossy().into_owned(),
     stage,
   }
-}
-
-fn qualities(original_kbps: Option<u32>, duration_ms: u32) -> Vec<QualityOption> {
-  let original = original_kbps.unwrap_or(FALLBACK_KBPS);
-  AudioQuality::ALL
-    .into_iter()
-    .map(|quality| QualityOption {
-      quality,
-      kbps: quality.kbps(original),
-      estimated_bytes: u32::try_from(quality.estimated_bytes(original, duration_ms)).unwrap_or(u32::MAX),
-    })
-    .collect()
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {

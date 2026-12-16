@@ -17,6 +17,7 @@ const initialLayout: {
   lyricsView: LyricsView
   lyricsCoverVisible: boolean
   sidebarCompact: boolean
+  sourcesCompact: boolean
   playlistOrder: PlaylistOrder
   creatingPlaylist: boolean
 } = {
@@ -24,6 +25,7 @@ const initialLayout: {
   lyricsView: 'panel',
   lyricsCoverVisible: true,
   sidebarCompact: false,
+  sourcesCompact: false,
   playlistOrder: 'played',
   creatingPlaylist: false,
 }
@@ -32,8 +34,9 @@ const initialLayout: {
 export const useLayout = create<typeof initialLayout>()(
   persist(() => initialLayout, {
     name: 'aio-layout',
-    partialize: ({ sidebarCompact, playlistOrder, lyricsCoverVisible }) => ({
+    partialize: ({ sidebarCompact, sourcesCompact, playlistOrder, lyricsCoverVisible }) => ({
       sidebarCompact,
+      sourcesCompact,
       playlistOrder,
       lyricsCoverVisible,
     }),

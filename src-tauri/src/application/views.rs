@@ -5,7 +5,7 @@ use specta::Type;
 
 use crate::application::error::AppError;
 use crate::domain::chapters::TrackChapter;
-use crate::domain::download::{AudioQuality, Service};
+use crate::domain::download::{AudioFormat, Service};
 use crate::domain::ids::{AlbumId, ArtistId, DownloadId, FolderId, PlaylistId, TrackId};
 use crate::domain::playback::{PlaybackContext, QueueKey, RepeatMode};
 use crate::domain::tags::ReleaseType;
@@ -331,13 +331,15 @@ impl Default for WindowSettings {
   }
 }
 
-/// One quality the preview offers, with the size it would roughly take.
 #[derive(Debug, Clone, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
-pub struct QualityOption {
-  pub quality: AudioQuality,
-  pub kbps: u32,
-  pub estimated_bytes: u32,
+pub struct SongAudio {
+  #[serde(skip)]
+  pub stream_id: Option<String>,
+  pub album: Option<String>,
+  pub format: AudioFormat,
+  pub bitrate: Option<u32>,
+  pub size_bytes: Option<u32>,
 }
 
 /// What a pasted link resolves to, with tags guessed for the user to correct.
@@ -353,7 +355,7 @@ pub struct DownloadPreview {
   pub artists: Vec<String>,
   pub album: Option<String>,
   pub year: Option<u16>,
-  pub qualities: Vec<QualityOption>,
+  pub audio: SongAudio,
 }
 
 #[derive(Debug, Clone, Serialize, serde::Deserialize, Type)]
@@ -401,6 +403,8 @@ pub struct SpotifyProfile {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct FoundSong {
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub bitrate: Option<u32>,
   /// The page the audio is streamed and downloaded from.
   pub video_url: String,
   pub title: String,
@@ -434,6 +438,7 @@ pub struct SongSearchCursor {
 
 #[derive(Debug, Clone, Serialize, Type)]
 pub struct SongSearchPage {
+  pub total: Option<u32>,
   pub songs: Vec<FoundSong>,
   pub next: Option<SongSearchCursor>,
 }

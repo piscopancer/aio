@@ -23,7 +23,7 @@ const TICK: Duration = Duration::from_millis(250);
 const SAVE_POSITION_EVERY: Duration = Duration::from_secs(5);
 
 /// How long a song takes to fade in or out as it starts, stops, pauses or resumes, while fades are on.
-const FADE: Duration = Duration::from_millis(500);
+pub const FADE_MS: u32 = 500;
 
 pub enum PlayerCommand {
   Start {
@@ -211,6 +211,7 @@ pub struct PlaybackService<O: AudioOutput> {
   loaded: bool,
   playing: bool,
   playing_before_preview: Option<bool>,
+  preview_fade: Option<(Instant, Sender<()>)>,
   suspended: Option<Suspended>,
   listening: Option<Listening>,
   /// When the time the loaded song was heard for was last taken.
@@ -249,6 +250,7 @@ impl<O: AudioOutput> PlaybackService<O> {
       loaded: false,
       playing: false,
       playing_before_preview: None,
+      preview_fade: None,
       suspended: None,
       listening: None,
       heard_at: Instant::now(),
@@ -263,13 +265,20 @@ impl<O: AudioOutput> PlaybackService<O> {
     self.restore();
     self.publish();
     loop {
-      let received = self.inbox.commands.recv_timeout(TICK);
+      let timeout = self.preview_fade.as_ref().map_or(TICK, |(end, _)| {
+        end.saturating_duration_since(Instant::now()).min(TICK)
+      });
+      let received = self.inbox.commands.recv_timeout(timeout);
       // the wait went by as the player was before the command changes it
       self.hear();
       match received {
         Ok(PlaybackRequest { command, published }) => {
           if let Err(error) = self.handle(command) {
             self.notifier.playback_failed(&error);
+          }
+          if self.playing_before_preview.is_some() && self.playing {
+            // A manual start waits at its first sample until the preview has faded out.
+            self.output.pause(Duration::ZERO);
           }
           self.publish();
           if let Some(done) = published {
@@ -280,7 +289,12 @@ impl<O: AudioOutput> PlaybackService<O> {
         Err(RecvTimeoutError::Timeout) => {}
         Err(RecvTimeoutError::Disconnected) => break,
       }
-      if !self.playing {
+      if self.preview_fade.as_ref().is_some_and(|(end, _)| Instant::now() >= *end) {
+        self.finish_preview_fade();
+        self.publish();
+        self.save_session();
+      }
+      if !self.playing || self.playing_before_preview.is_some() {
         continue;
       }
       if self.output.finished() {
@@ -344,8 +358,7 @@ impl<O: AudioOutput> PlaybackService<O> {
         Ok(())
       }
       PlayerCommand::SetPreviewActive { active, resume, done } => {
-        self.set_preview_active(active, resume);
-        let _ = done.send(());
+        self.set_preview_active(active, resume, done);
         Ok(())
       }
       PlayerCommand::Next => self.next(Advance::Skipped),
@@ -516,7 +529,7 @@ impl<O: AudioOutput> PlaybackService<O> {
 
   /// How long a song fades as it starts, stops, pauses or resumes; zero while fades are off.
   fn fade(&self) -> Duration {
-    if self.fades { FADE } else { Duration::ZERO }
+    if self.fades { Duration::from_millis(FADE_MS.into()) } else { Duration::ZERO }
   }
 
   fn load_current(&mut self, play: bool, fade: Duration) -> AppResult<()> {
@@ -546,7 +559,7 @@ impl<O: AudioOutput> PlaybackService<O> {
   fn hear(&mut self) {
     let span = self.heard_at.elapsed();
     self.heard_at = Instant::now();
-    if !self.playing {
+    if !self.playing || self.playing_before_preview.is_some() {
       return;
     }
     if let Some(listening) = &mut self.listening
@@ -612,27 +625,41 @@ impl<O: AudioOutput> PlaybackService<O> {
     self.save_settings()
   }
 
-  fn set_preview_active(&mut self, active: bool, resume: bool) {
+  fn finish_preview_fade(&mut self) {
+    if let Some((_, done)) = self.preview_fade.take() {
+      self.output.set_volume(Volume::SILENT);
+      self.output.cut_leaving();
+      let _ = done.send(());
+    }
+  }
+
+  fn set_preview_active(&mut self, active: bool, resume: bool, done: Sender<()>) {
     if active {
       if self.playing_before_preview.is_none() {
+        let fade = if self.playing && self.audible() != Volume::SILENT { self.fade() } else { Duration::ZERO };
         self.playing_before_preview = Some(self.playing);
-        self.output.set_volume(self.audible());
-        self.output.pause(Duration::ZERO);
-        self.output.cut_leaving();
+        self.output.pause(fade);
         self.playing = false;
+        self.preview_fade = Some((Instant::now() + fade, done));
+        if fade.is_zero() {
+          self.finish_preview_fade();
+        }
+        return;
       }
     } else if let Some(was_playing) = self.playing_before_preview.take() {
+      self.finish_preview_fade();
       self.output.set_volume(self.audible());
-      if resume && was_playing && self.loaded && !self.playing {
+      if self.loaded && (self.playing || (resume && was_playing)) {
         self.output.play(self.fade());
         self.playing = true;
       }
     }
+    let _ = done.send(());
   }
 
   /// The preview owns the audio output until the WebView pauses it and completes the handoff.
   fn audible(&self) -> Volume {
-    if self.muted || self.playing_before_preview.is_some() {
+    if self.muted || (self.playing_before_preview.is_some() && self.preview_fade.is_none()) {
       Volume::SILENT
     } else {
       self.volume

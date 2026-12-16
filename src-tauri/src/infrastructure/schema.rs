@@ -29,6 +29,12 @@ diesel::table! {
 }
 
 diesel::table! {
+  disabled_sources (service) {
+    service -> Text,
+  }
+}
+
+diesel::table! {
   download_settings (id) {
     id -> Integer,
     folder -> Nullable<Text>,
@@ -173,6 +179,7 @@ diesel::allow_tables_to_appear_in_same_query!(
   album_artists,
   albums,
   artists,
+  disabled_sources,
   download_settings,
   downloads,
   folders,

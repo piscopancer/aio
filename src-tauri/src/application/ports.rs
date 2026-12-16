@@ -12,7 +12,7 @@ use super::error::AppResult;
 use super::views::*;
 use crate::domain::artists::{ArtistRename, Artists};
 use crate::domain::chapters::{Chapters, TrackChapter};
-use crate::domain::download::{AudioQuality, Candidate, SongLink, VideoFacts};
+use crate::domain::download::{AudioQuality, Candidate, Service, SongLink, VideoFacts};
 use crate::domain::ids::{AlbumId, ArtistId, DownloadId, FolderId, PlayId, PlaylistId, TrackId};
 use crate::domain::library::{FolderPath, LibraryFolders};
 use crate::domain::pins::{PinKind, Pins};
@@ -332,6 +332,8 @@ pub struct DownloadSettings {
 }
 
 pub trait DownloadSettingsStore: Send + Sync {
+  fn disabled_sources(&self) -> AppResult<Vec<Service>>;
+  fn save_disabled_sources(&self, sources: &[Service]) -> AppResult<()>;
   fn download_settings(&self) -> DownloadSettings;
   fn save_download_settings(&self, settings: &DownloadSettings) -> AppResult<()>;
 }
@@ -347,8 +349,7 @@ pub struct VideoInfo {
   pub facts: VideoFacts,
   pub duration_ms: u32,
   pub thumbnail: Option<String>,
-  /// Bitrate of the best AAC audio stream, the one the original quality keeps.
-  pub original_kbps: Option<u32>,
+  pub audio: SongAudio,
   /// Release year the site states; the upload date is not taken, since re-uploads are common.
   pub year: Option<u16>,
 }
@@ -368,6 +369,7 @@ pub struct FetchJob<'a> {
   pub source: &'a SongLink,
   pub resolve_url: &'a dyn Fn() -> AppResult<String>,
   pub quality: AudioQuality,
+  pub stream_id: Option<&'a str>,
   pub target: &'a Path,
   /// Set when the user cancels; the fetch then stops the tool, removes what it wrote and fails.
   pub cancelled: &'a AtomicBool,
@@ -433,6 +435,15 @@ pub trait MediaSource: Send + Sync {
   fn fetch(&self, job: &FetchJob<'_>, progress: &mut dyn FnMut(FetchProgress)) -> AppResult<()>;
   /// Writes the tags and, when given, a square cover made from the image `cover` points to.
   fn write_tags(&self, path: &Path, tags: &SongTags, cover: Option<&CoverSource>) -> AppResult<()>;
+}
+
+/// One searchable source of recordings, independent of playlist and profile support.
+pub trait SongSource: Send + Sync {
+  fn service(&self) -> Service;
+  fn search(&self, query: &str, cursor: Option<SongSearchCursor>) -> AppResult<SongSearchPage>;
+  fn details(&self, url: &str) -> AppResult<SongAudio>;
+  fn stream(&self, song: &SongLink, url: &str) -> AppResult<AudioPreview>;
+  fn download(&self, job: &FetchJob<'_>, progress: &mut dyn FnMut(FetchProgress)) -> AppResult<()>;
 }
 
 /// A catalogue that finds songs to download by their name.

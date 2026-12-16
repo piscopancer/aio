@@ -4,6 +4,7 @@ use std::sync::Arc;
 use tauri::{AppHandle, Manager, State};
 
 use super::cli::Scenario;
+use crate::domain::download::Service;
 use crate::application::covers::CoverService;
 use crate::application::downloads::{DownloadRequest, DownloadService};
 use crate::application::error::{AppError, AppResult};
@@ -878,6 +879,20 @@ pub fn get_download_settings(state: Ctx<'_>) -> DownloadSettingsView {
   state.downloads.settings()
 }
 
+#[tauri::command]
+#[specta::specta]
+pub async fn get_disabled_sources(state: Ctx<'_>) -> AppResult<Vec<Service>> {
+  let downloads = state.downloads.clone();
+  blocking(move || downloads.disabled_sources()).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn set_disabled_sources(state: Ctx<'_>, sources: Vec<Service>) -> AppResult<Vec<Service>> {
+  let downloads = state.downloads.clone();
+  blocking(move || downloads.set_disabled_sources(&sources)).await
+}
+
 /// Sets the folder downloads go to; null goes back to the system Music folder.
 #[tauri::command]
 #[specta::specta]
@@ -975,10 +990,18 @@ pub async fn search_downloads(state: Ctx<'_>, query: String) -> AppResult<SongFi
 pub async fn search_download_song_page(
   state: Ctx<'_>,
   query: String,
+  service: crate::domain::download::Service,
   cursor: Option<SongSearchCursor>,
 ) -> AppResult<SongSearchPage> {
   let downloads = state.downloads.clone();
-  blocking(move || downloads.search_song_page(&query, cursor)).await
+  blocking(move || downloads.search_song_page(service, &query, cursor)).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn download_song_audio(state: Ctx<'_>, link: String) -> AppResult<SongAudio> {
+  let downloads = state.downloads.clone();
+  blocking(move || downloads.song_audio(&link)).await
 }
 
 #[tauri::command]

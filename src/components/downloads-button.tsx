@@ -2,7 +2,6 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import { ArrowUpIcon, DownloadIcon, type LucideIcon, WrenchIcon, XIcon } from 'lucide-react'
 import { type ComponentProps, type ReactNode, useMemo, useState } from 'react'
 import type {
-  DownloadStage,
   DownloadView,
   PlaybackContext,
   Tool,
@@ -58,24 +57,6 @@ export function CompactDownloadMoreButton(props: ComponentProps<typeof Button>) 
   )
 }
 
-/** Rough completion of a stage in percent; converting and tagging come after the transfer. */
-function stagePercent(stage: DownloadStage) {
-  switch (stage.kind) {
-    case 'queued':
-      return 0
-    case 'downloading':
-      return stage.percent * 0.9
-    case 'converting':
-      return 92
-    case 'tagging':
-    case 'done':
-    case 'failed':
-      return 100
-    default:
-      return stage satisfies never
-  }
-}
-
 function transcriptionPercent(stage: TranscriptionTask['stage']) {
   if (stage.kind === 'recognizing') return stage.percent
   if (stage.kind === 'installing' || stage.kind === 'preparing') return 0
@@ -127,7 +108,7 @@ export function DownloadsButton({
     const track = tracksById.get(trackId)
     return track && { track, context: trackLocationContext(track, folders ?? []), close }
   }
-  const active = downloads.filter((d) => isActiveDownload(d.stage))
+  const active = downloads.map(({ stage }) => stage).filter(isActiveDownload)
   const activeTranscriptions = transcriptions.filter(({ stage }) => isTranscriptionRunning(stage))
   const finishedTranscriptionIds = transcriptions
     .filter(({ stage }) => stage.kind === 'done' || stage.kind === 'failed')
@@ -136,7 +117,7 @@ export function DownloadsButton({
   const activeCount = transferCount + activeTranscriptions.length
   const appDownload = appTransfer?.kind === 'downloading' ? appTransfer : undefined
   const percentages = [
-    ...active.map(({ stage }) => stagePercent(stage)),
+    ...active.map((stage) => songDownloadProgress(stage).percent),
     ...installs.map(transferPercent),
     transferPercent(appDownload),
     ...activeTranscriptions.map(({ stage }) => transcriptionPercent(stage)),
@@ -146,7 +127,7 @@ export function DownloadsButton({
       ? undefined
       : percentages.reduce((sum, progress) => sum + progress, 0) / percentages.length
   const downloadSizes = [
-    ...active.map(({ stage }) => (stage.kind === 'downloading' ? stage.totalBytes : null)),
+    ...active.map((stage) => (stage.kind === 'downloading' ? stage.totalBytes : null)),
     ...installs.map((install) => install.totalBytes),
     appDownload?.totalBytes,
   ].filter((size) => size != null)

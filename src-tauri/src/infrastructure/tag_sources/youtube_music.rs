@@ -2,6 +2,7 @@
 //! album and a cover; when none of them is the song asked, its videos are asked too, since many songs exist there only
 //! as uploads named `Artist - Title`. The same search finds the songs to download by name.
 
+use super::super::song_sources::clock_ms;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -128,15 +129,6 @@ fn text(runs: &[Run<'_>]) -> String {
   runs.iter().map(|run| run.text).collect()
 }
 
-/// The length a clock such as `5:53` or `1:02:07` shows.
-fn clock_ms(clock: &str) -> Option<u32> {
-  clock
-    .split(':')
-    .try_fold(0u32, |seconds, part| Some(seconds * 60 + part.parse::<u32>().ok()?))
-    .filter(|_| clock.contains(':'))
-    .map(|seconds| seconds * 1000)
-}
-
 /// The id of the video a result plays.
 fn video_id(item: &Value) -> Option<&str> {
   item.pointer("/playlistItemData/videoId")?.as_str()
@@ -195,6 +187,7 @@ fn song(item: &Value) -> Option<FoundSong> {
   // the address ends in the size it is served at, such as `=w120-h120-l90-rj`
   let (base, _) = thumbnail.rsplit_once('=')?;
   Some(FoundSong {
+    bitrate: None,
     video_url: watch_url(video_id(item)?),
     artists: split_credit(&text(parts.first()?)),
     album: credits
@@ -225,6 +218,7 @@ fn video(item: &Value) -> Option<FoundSong> {
   let id = video_id(item)?;
   let picture = format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg");
   Some(FoundSong {
+    bitrate: None,
     video_url: watch_url(id),
     title,
     artists,
@@ -397,7 +391,7 @@ impl SongFinder for YoutubeMusic {
       songs: next_songs,
       videos: next_videos,
     });
-    Ok(SongSearchPage { songs, next })
+    Ok(SongSearchPage { songs, next, total: None })
   }
 }
 

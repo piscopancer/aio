@@ -16,6 +16,7 @@ pub mod opus;
 pub mod preview_audio;
 mod schema;
 pub mod sqlite;
+pub mod song_sources;
 mod spotify;
 pub mod tag_sources;
 pub mod tools;

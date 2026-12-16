@@ -24,6 +24,17 @@
     "updater:default",
     "process:allow-restart",
     "opener:allow-reveal-item-in-dir",
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [
+        { "url": "https://music.youtube.com/*" },
+        { "url": "https://livemuz.com/*" },
+        { "url": "https://mp3uk.net/*" },
+        { "url": "https://hitparad.fm/*" },
+        { "url": "https://muzrecord.com/*" },
+        { "url": "https://muzsky.net/*" }
+      ]
+    },
     "autostart:allow-enable",
     "autostart:allow-disable",
     "autostart:allow-is-enabled"

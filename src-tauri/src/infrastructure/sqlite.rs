@@ -15,6 +15,7 @@ use diesel::sqlite::Sqlite;
 use diesel_migrations::{EmbeddedMigrations, MigrationHarness, embed_migrations};
 
 use super::schema::{
+  disabled_sources,
   album_artists, albums, artists, download_settings, downloads, folders, lyrics, playback_settings, player_session,
   playlist_tracks, playlists, plays, track_artists, track_genres, tracks, window_settings,
 };
@@ -23,6 +24,7 @@ use crate::application::error::{AppError, AppResult, Missing};
 use crate::application::ports::*;
 use crate::application::views::*;
 use crate::domain::artists::ArtistRename;
+use crate::domain::download::Service;
 use crate::domain::ids::{AlbumId, ArtistId, DownloadId, FolderId, PlayId, PlaylistId, TrackId};
 use crate::domain::library::{FolderPath, LibraryError, LibraryFolders};
 use crate::domain::pins::{PinKind, Pins};
@@ -1750,6 +1752,24 @@ struct DownloadSettingsRow {
 }
 
 impl DownloadSettingsStore for SqliteStore {
+  fn disabled_sources(&self) -> AppResult<Vec<Service>> {
+    let keys = disabled_sources::table.select(disabled_sources::service).load::<String>(&mut *self.conn())?;
+    Ok(keys.into_iter().filter_map(|key| serde_json::from_value(key.into()).ok()).collect())
+  }
+
+  fn save_disabled_sources(&self, sources: &[Service]) -> AppResult<()> {
+    self.conn().transaction(|conn| {
+      diesel::delete(disabled_sources::table).execute(conn)?;
+      for source in sources {
+        let key = serde_json::to_value(source).map_err(|_| corrupt("service"))?;
+        diesel::insert_into(disabled_sources::table)
+          .values(disabled_sources::service.eq(key.as_str().ok_or_else(|| corrupt("service"))?))
+          .execute(conn)?;
+      }
+      Ok(())
+    })
+  }
+
   fn download_settings(&self) -> DownloadSettings {
     download_settings::table
       .find(SETTINGS_ID)

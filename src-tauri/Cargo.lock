@@ -45,7 +45,7 @@ dependencies = [
 
 [[package]]
 name = "aio"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "arboard",
  "base64 0.22.1",
@@ -54,6 +54,7 @@ dependencies = [
  "diesel",
  "diesel_migrations",
  "discord-rich-presence",
+ "dom_query",
  "hound",
  "image",
  "libsqlite3-sys",

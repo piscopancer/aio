@@ -25,6 +25,7 @@ import {
   type PlaylistId,
   type PlaylistPreview,
   type SearchLyrics,
+  type Service,
   type SongSearchCursor,
   type TagSearchQuery,
   type Tool,
@@ -188,6 +189,8 @@ export const queries = {
     }),
   downloadSettings: () =>
     queryOptions({ queryKey: [...roots.downloads, 'settings'], queryFn: () => commands.getDownloadSettings() }),
+  disabledSources: () =>
+    queryOptions({ queryKey: [...roots.downloads, 'disabledSources'], queryFn: () => unwrap(commands.getDisabledSources()) }),
   /** Where a download folder stands relative to the library; null is the folder from the settings. */
   downloadFolder: (folder: string | null) =>
     queryOptions({
@@ -305,12 +308,25 @@ export const queries = {
       staleTime: SEARCH_FRESH_MS,
       meta: { inline: true },
     }),
-  downloadSongPages: (query: string) =>
+  downloadSongAudio: (link: string) =>
+    queryOptions({
+      queryKey: [...roots.downloads, 'song-audio', link],
+      queryFn: () => unwrap(commands.downloadSongAudio(link)),
+      staleTime: SEARCH_FRESH_MS,
+      retry: false,
+      meta: { inline: true },
+    }),
+  downloadSongPages: (query: string, service: Service) =>
     infiniteQueryOptions({
-      queryKey: [...roots.downloads, 'song-pages', query],
-      queryFn: ({ pageParam }) => unwrap(commands.searchDownloadSongPage(query, pageParam)),
+      queryKey: [...roots.downloads, 'song-pages', service, query],
+      queryFn: ({ pageParam }) => unwrap(commands.searchDownloadSongPage(query, service, pageParam)),
       initialPageParam: null as SongSearchCursor | null,
-      getNextPageParam: (page) => page.next,
+      getNextPageParam: (page, pages) =>
+        pages.slice(0, -1).some((previous) => JSON.stringify(previous.next) === JSON.stringify(page.next))
+          ? undefined
+          : page.next,
+      retry: false,
+      meta: { inline: true },
       staleTime: SEARCH_FRESH_MS,
     }),
   /** Playback address for a found song, refreshed because temporary audio can be evicted. */
@@ -360,6 +376,13 @@ export const mutations = {
         unwrap(commands.setFolderHidden(path, hidden)),
     }),
   scan: () => mutationOptions({ mutationFn: () => unwrap(commands.scanLibrary()) }),
+  setDisabledSources: () =>
+    mutationOptions({
+      mutationFn: (sources: Service[]) => unwrap(commands.setDisabledSources(sources)),
+      onSuccess: (sources) => {
+        queryClient.setQueryData(queries.disabledSources().queryKey, sources)
+      },
+    }),
   setDownloadFolder: () =>
     mutationOptions({
       mutationFn: (folder: string | null) => unwrap(commands.setDownloadFolder(folder)),

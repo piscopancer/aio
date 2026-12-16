@@ -21,10 +21,10 @@ use super::spotify::SpotifyCatalog;
 use super::tools::{ToolKit, command, fetch_error, kill_tree, last_error};
 use crate::application::error::{AppError, AppResult};
 use crate::application::ports::{AudioPreview, FetchJob, FetchProgress, MediaSource, SpotifyTrack, VideoInfo};
-use crate::application::views::{CoverSource, FoundPlaylist, PlaylistPreview, PlaylistSong, SpotifyProfile};
+use crate::application::views::{CoverSource, FoundPlaylist, PlaylistPreview, PlaylistSong, SongAudio, SpotifyProfile};
 use crate::domain::artists::Artists;
 use crate::domain::download::{
-  AudioQuality, Candidate, DownloadError, PlaylistLink, SongLink, VideoFacts, guess_tags, year_of,
+  AudioFormat, AudioQuality, Candidate, DownloadError, PlaylistLink, SongLink, VideoFacts, guess_tags, year_of,
 };
 use crate::domain::tags::SongTags;
 
@@ -36,7 +36,7 @@ const SPOTIFY_EMBED_LIMIT: u32 = 100;
 const PROGRESS_MARK: &str = "aio-progress";
 const ORIGINAL_AUDIO_FORMAT: &str = "bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]";
 /// Some sites send a stripped page to clients that do not look like a browser.
-const BROWSER_AGENT: &str =
+pub(super) const BROWSER_AGENT: &str =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36";
 
 pub struct YtDlpMedia {
@@ -53,7 +53,7 @@ impl YtDlpMedia {
   }
 
   fn audio_address(&self, url: &str, format: &str) -> AppResult<String> {
-    let output = self.output(&["--format", format, "--get-url", url])?;
+    let output = self.output(&["--format-sort-force", "-S", "abr", "--format", format, "--get-url", url])?;
     String::from_utf8_lossy(&output)
       .lines()
       .next()
@@ -256,16 +256,19 @@ impl MediaSource for YtDlpMedia {
   fn video(&self, url: &str) -> AppResult<VideoInfo> {
     let info = self.json(&["--dump-single-json", "--skip-download", url])?;
     let text = |key: &str| info.get(key).and_then(Value::as_str).map(str::to_owned);
-    let original_kbps = info
-      .get("formats")
-      .and_then(Value::as_array)
-      .into_iter()
-      .flatten()
-      .filter(|f| f.get("vcodec").and_then(Value::as_str) == Some("none"))
-      .filter(|f| f.get("ext").and_then(Value::as_str) == Some("m4a"))
-      .filter_map(|f| f.get("abr").and_then(Value::as_f64))
-      .fold(None, |best: Option<f64>, abr| Some(best.map_or(abr, |b| b.max(abr))))
-      .map(|abr| abr.round() as u32);
+    let best = info["formats"].as_array().into_iter().flatten()
+      .filter(|f| f["vcodec"] == "none" && f["has_drm"] != true)
+      .filter_map(|f| {
+        let format = match f["acodec"].as_str()? {
+          "opus" => AudioFormat::Opus,
+          codec if codec.starts_with("mp4a") && f["ext"] == "m4a" => AudioFormat::M4a,
+          _ => return None,
+        };
+        let bitrate = f["abr"].as_f64().or_else(|| f["tbr"].as_f64());
+        Some((format, bitrate, f["filesize"].as_u64().and_then(|n| n.try_into().ok()), f["format_id"].as_str()))
+      })
+      .max_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+    let (format, bitrate, size_bytes, stream_id) = best.ok_or_else(|| fetch_error("No supported audio stream"))?;
     Ok(VideoInfo {
       url: text("webpage_url").unwrap_or_else(|| url.to_owned()),
       facts: VideoFacts {
@@ -282,7 +285,13 @@ impl MediaSource for YtDlpMedia {
       },
       duration_ms: seconds_to_ms(info.get("duration")),
       thumbnail: text("thumbnail"),
-      original_kbps,
+      audio: SongAudio {
+        stream_id: stream_id.map(str::to_owned),
+        album: text("album"),
+        format,
+        bitrate: bitrate.map(|n| n.round() as u32),
+        size_bytes,
+      },
       year: info
         .get("release_year")
         .and_then(Value::as_u64)
@@ -380,6 +389,7 @@ impl MediaSource for YtDlpMedia {
 
   fn fetch(&self, job: &FetchJob<'_>, progress: &mut dyn FnMut(FetchProgress)) -> AppResult<()> {
     if matches!(job.quality, AudioQuality::Original)
+      && job.target.extension().is_some_and(|ext| ext == "m4a")
       && self.previews.save(job.source.id(), job, progress).map_err(fetch_error)?
     {
       return Ok(());
@@ -452,7 +462,9 @@ impl YtDlpMedia {
       &output,
     ]);
     match job.quality {
-      AudioQuality::Original => command.args(["-f", ORIGINAL_AUDIO_FORMAT]),
+      AudioQuality::Original if job.target.extension().is_some_and(|ext| ext == "opus") =>
+        command.args(["-f", job.stream_id.unwrap_or("bestaudio[acodec=opus]"), "-x", "--audio-format", "best"]),
+      AudioQuality::Original => command.args(["-f", job.stream_id.unwrap_or(ORIGINAL_AUDIO_FORMAT)]),
       quality => command.args([
         "-f",
         "bestaudio",
@@ -702,7 +714,7 @@ mod tests {
     println!(
       "{:?} {:?} {:?}",
       guess_tags(&video.facts),
-      video.original_kbps,
+      video.audio.bitrate,
       video.thumbnail
     );
 
@@ -723,6 +735,7 @@ mod tests {
             source: &link,
             resolve_url: &|| Ok(video.url.clone()),
             quality,
+            stream_id: None,
             target: &target,
             cancelled: &AtomicBool::new(false),
           },

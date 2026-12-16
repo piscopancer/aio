@@ -29,6 +29,65 @@ pub enum Service {
   #[serde(rename = "youtubeMusic")]
   YouTubeMusic,
   Spotify,
+  LiveMuz,
+  Mp3Uk,
+  Hitparad,
+  Muzrecord,
+  Muzofond,
+  MuzSky,
+}
+
+impl Service {
+  /// Ignore retired sources and fall back to all enabled if no searchable service would remain.
+  pub fn disabled_sources(disabled: &[Self]) -> Vec<Self> {
+    const SEARCHABLE: &[Service] = &[
+      Service::YouTubeMusic,
+      Service::LiveMuz,
+      Service::Mp3Uk,
+      Service::Hitparad,
+      Service::Muzrecord,
+      Service::MuzSky,
+    ];
+    let mut sources: Vec<_> = SEARCHABLE.iter().copied().filter(|s| disabled.contains(s)).collect();
+    if sources.len() == SEARCHABLE.len() {
+      sources.clear();
+    }
+    sources
+  }
+
+  pub fn is_catalog(self) -> bool {
+    matches!(self, Self::LiveMuz | Self::Mp3Uk | Self::Hitparad | Self::Muzrecord | Self::Muzofond | Self::MuzSky)
+  }
+
+  pub fn audio_host(host: &str) -> Option<Self> {
+    match host {
+      "livemuz.com" => Some(Self::LiveMuz),
+      "mp3uk.net" => Some(Self::Mp3Uk),
+      "muzsky.net" => Some(Self::MuzSky),
+      "hitparad.fm" => Some(Self::Hitparad),
+      "muzrecord.com" => Some(Self::Muzrecord),
+      "muzofond.fm" => Some(Self::Muzofond),
+      _ => host.split_once('.').and_then(|(_, suffix)| Self::audio_host(suffix)),
+    }
+  }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Type)]
+#[serde(rename_all = "lowercase")]
+pub enum AudioFormat {
+  M4a,
+  Opus,
+  Mp3,
+}
+
+impl AudioFormat {
+  pub fn extension(self) -> &'static str {
+    match self {
+      Self::M4a => "m4a",
+      Self::Opus => "opus",
+      Self::Mp3 => "mp3",
+    }
+  }
 }
 
 /// A validated link to exactly one song; the id is the service's own.
@@ -53,6 +112,11 @@ impl SongLink {
     let host = url.host_str().ok_or(DownloadError::UnsupportedLink)?;
     let host = host.strip_prefix("www.").unwrap_or(host);
     let mut segments = url.path_segments().into_iter().flatten().filter(|s| !s.is_empty());
+    if let Some(service) = Service::audio_host(host)
+      && url.scheme() == "https" && url.port().is_none() && url.username().is_empty() && url.password().is_none()
+    {
+      return Ok(Self { service, id: url.to_string() });
+    }
     match host {
       "youtu.be" => Self::youtube(Service::YouTube, segments.next()),
       "youtube.com" | "m.youtube.com" | "music.youtube.com" => {
@@ -118,6 +182,7 @@ impl SongLink {
       Service::YouTube => format!("https://www.youtube.com/watch?v={}", self.id),
       Service::YouTubeMusic => format!("https://music.youtube.com/watch?v={}", self.id),
       Service::Spotify => format!("https://open.spotify.com/track/{}", self.id),
+      _ => self.id.clone(),
     }
   }
 
@@ -210,9 +275,10 @@ fn query(url: &Url, key: &str) -> Option<String> {
     .map(|(_, value)| value.into_owned())
 }
 
-/// What file a download produces: the original AAC stream as it is, or MP3 re-encoded at a fixed bitrate.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+/// Older queued downloads can still specify an MP3 conversion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type, Default)]
 pub enum AudioQuality {
+  #[default]
   #[serde(rename = "original")]
   Original,
   #[serde(rename = "mp3-320")]
@@ -224,8 +290,7 @@ pub enum AudioQuality {
 }
 
 impl AudioQuality {
-  pub const ALL: [Self; 4] = [Self::Original, Self::Mp3High, Self::Mp3Medium, Self::Mp3Low];
-
+  #[cfg(test)]
   pub fn extension(self) -> &'static str {
     match self {
       Self::Original => "m4a",
@@ -244,6 +309,7 @@ impl AudioQuality {
   }
 
   /// Approximate file size: bitrate times duration, ignoring the container and the cover.
+  #[cfg(test)]
   pub fn estimated_bytes(self, original_kbps: u32, duration_ms: u32) -> u64 {
     u64::from(self.kbps(original_kbps)) * u64::from(duration_ms) / 8
   }

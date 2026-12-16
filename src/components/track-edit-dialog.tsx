@@ -2,7 +2,6 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import {
   CircleAlertIcon,
   DiscIcon,
-  GlobeIcon,
   HashIcon,
   InfoIcon,
   LoaderCircleIcon,
@@ -128,7 +127,7 @@ function TagsForm({ track, tags }: { track: Track; tags: TrackTags }) {
   const { cover, pickCover, removeCover, resetCover } = useCoverChange()
   const save = useMutation(mutations.editTrack())
   const search = useMutation(mutations.searchTags())
-  const [showFound, setShowFound] = useState(false)
+  const [searchHeight, setSearchHeight] = useState<number>()
   const [popoverBoundary, setPopoverBoundary] = useState<HTMLDivElement | null>(null)
   const matches = search.data?.matches ?? NO_MATCHES
   const searched = search.data !== undefined || search.isPending
@@ -233,7 +232,11 @@ function TagsForm({ track, tags }: { track: Track; tags: TrackTags }) {
         )
       }}
     >
-      <div ref={setPopoverBoundary} className="flex min-h-0 flex-1">
+      <div
+        ref={setPopoverBoundary}
+        className={cn('flex min-h-0', searchHeight === undefined && 'flex-1')}
+        style={{ height: searchHeight }}
+      >
         <ScrollArea className="min-h-0 min-w-0 flex-1">
           <DialogBody className="overflow-visible">
             <SongCard>
@@ -374,13 +377,13 @@ function TagsForm({ track, tags }: { track: Track; tags: TrackTags }) {
             )}
           </DialogBody>
         </ScrollArea>
-        {showFound && searched && (
+        {searchHeight !== undefined && searched && (
           <FoundPanel
             search={search.data}
             pending={search.isPending}
             onApply={apply}
             onCover={pickCover}
-            onClose={() => setShowFound(false)}
+            onClose={() => setSearchHeight(undefined)}
           />
         )}
       </div>
@@ -390,14 +393,13 @@ function TagsForm({ track, tags }: { track: Track; tags: TrackTags }) {
           variant="secondary"
           disabled={search.isPending}
           onClick={() => {
-            setShowFound(true)
+            setSearchHeight(popoverBoundary?.offsetHeight)
             search.mutate({ id: track.id, query: { title, artists } })
           }}
         >
-          {search.isPending ? <LoaderCircleIcon className="animate-spin" /> : <GlobeIcon />}
           {search.data === undefined ? 'Find online' : 'Search again'}
         </Button>
-        <DialogSaveButton variant="light" disabled={blocked} busy={save.isPending} />
+        <DialogSaveButton variant="light" disabled={blocked || save.isPending} />
       </DialogFooter>
     </DialogForm>
   )

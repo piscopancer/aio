@@ -1,4 +1,4 @@
-import { use, useLayoutEffect, useRef } from 'react'
+import { use, useCallback, useLayoutEffect, useRef } from 'react'
 import { type Scene, createScene, playbackClock, runScene, useStill } from '@/lib/shader'
 import { cn } from '@/lib/utils'
 import { ViewVisibilityContext } from '@/lib/virtual'
@@ -84,8 +84,29 @@ function sharedHalftone() {
   return made
 }
 
+/** Prepare a private canvas during idle time and keep it between panel openings until the dialog closes. */
+export function usePanelHalftone(enabled: boolean) {
+  const cached = useRef<Shared | null>(null)
+  const acquire = useCallback(() => {
+    if (!cached.current?.scene || cached.current.scene.gl.isContextLost()) cached.current = createHalftone()
+    return cached.current
+  }, [])
+  useLayoutEffect(() => {
+    if (!enabled || cached.current !== null || typeof requestIdleCallback === 'undefined') return
+    const request = requestIdleCallback(acquire)
+    return () => cancelIdleCallback(request)
+  }, [enabled, acquire])
+  useLayoutEffect(() => {
+    return () => {
+      cached.current?.scene?.gl.getExtension('WEBGL_lose_context')?.loseContext()
+      cached.current = null
+    }
+  }, [])
+  return acquire
+}
+
 /** Halftone dots of the colours behind it, filling the nearest positioned parent behind its content; the gaps take the text colour of `className`, the surface by default. The dots ripple slowly while music plays, ease to a halt on pause and stay still in the reduced motion mode; without WebGL nothing covers the colours. */
-export function Halftone({ className, isolated = false }: { className?: string; isolated?: boolean }) {
+export function Halftone({ className, isolated = false }: { className?: string; isolated?: boolean | (() => Shared) }) {
   const slotRef = useRef<HTMLDivElement>(null)
   const still = useStill()
   const visible = use(ViewVisibilityContext)
@@ -94,7 +115,7 @@ export function Halftone({ className, isolated = false }: { className?: string; 
   useLayoutEffect(() => {
     const slot = slotRef.current
     if (!visible || slot === null) return undefined
-    const halftone = isolated ? createHalftone() : sharedHalftone()
+    const halftone = typeof isolated === 'function' ? isolated() : isolated ? createHalftone() : sharedHalftone()
     const { canvas, scene, clock } = halftone
     if (scene === null) return undefined
     slot.append(canvas)
@@ -113,7 +134,7 @@ export function Halftone({ className, isolated = false }: { className?: string; 
       stop()
       if (isolated) {
         canvas.remove()
-        gl.getExtension('WEBGL_lose_context')?.loseContext()
+        if (isolated === true) gl.getExtension('WEBGL_lose_context')?.loseContext()
       }
       // a header that mounted meanwhile has taken the canvas over, and keeps it
       if (halftone.owner === owner) halftone.owner = null

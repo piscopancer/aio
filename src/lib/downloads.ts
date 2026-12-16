@@ -1,6 +1,8 @@
 import { type UseMutationOptions, useIsMutating, useMutation } from '@tanstack/react-query'
-import type { Album, Artist, DownloadRequest, DownloadStage, DownloadView, FoundSong } from '@/bindings'
+import type { Album, Artist, DownloadRequest, DownloadStage, DownloadView, FoundSong, Service } from '@/bindings'
 import { formatBytes, webCoverSource } from '@/lib/format'
+
+export type SearchSource = Exclude<Service, 'youtube' | 'spotify' | 'muzofond'>
 
 /** Includes starts for the same source initiated by any download control. */
 export function useDownloadStart<TData, TError, TRequest>(
@@ -56,7 +58,7 @@ export function downloadCreditsArtist(download: DownloadView, artist: Artist) {
   return download.artists.some((credit) => libraryTagKey(credit) === name)
 }
 
-/** A quick download uses the search result's tags and the original quality. */
+/** A quick download uses the search result's tags and the original audio. */
 export function foundDownloadRequest(
   song: FoundSong,
   folder: DownloadRequest['folder'] = null,
@@ -70,7 +72,6 @@ export function foundDownloadRequest(
     album: song.album,
     durationMs: song.durationMs,
     year: null,
-    quality: 'original',
     folder,
     playlistIds,
   }

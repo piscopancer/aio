@@ -2,6 +2,7 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import { LoaderCircleIcon } from 'lucide-react'
 import type { DownloadRequest, DownloadView, FoundSong } from '@/bindings'
 import { DownloadButton, DownloadProgressButton, downloadButtonSize } from '@/components/download-progress-button'
+import { linkService } from '@/components/service-icon'
 import { Hint } from '@/components/hint'
 import { foundDownloadRequest, isActiveDownload, songDownloadProgress, useDownloadStart } from '@/lib/downloads'
 import { mutations, queries } from '@/lib/query'
@@ -37,6 +38,7 @@ export function SongDownloadButton({
   folder,
   playlistIds,
   showDownloadHint = true,
+  onQueued,
   className,
 }: {
   song: FoundSong
@@ -44,9 +46,12 @@ export function SongDownloadButton({
   folder?: DownloadRequest['folder']
   playlistIds?: DownloadRequest['playlistIds']
   showDownloadHint?: boolean
+  onQueued?: () => void
   className?: string
 }) {
-  const { start, starting } = useDownloadStart(mutations.startDownload(song.videoUrl, { resolveMissingArtists: true }))
+  const { start, starting } = useDownloadStart(
+    mutations.startDownload(song.videoUrl, { resolveMissingArtists: linkService(song.videoUrl) !== null }),
+  )
   const cancel = useMutation(mutations.cancelDownload())
   const { data: download } = useQuery({
     ...queries.downloads(),
@@ -81,7 +86,7 @@ export function SongDownloadButton({
       onClick={(event) => {
         event.stopPropagation()
         if (!starting) {
-          start(foundDownloadRequest(song, folder, playlistIds))
+          start(foundDownloadRequest(song, folder, playlistIds), onQueued ? { onSuccess: onQueued } : undefined)
         }
       }}
     >

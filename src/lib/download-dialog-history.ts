@@ -5,6 +5,12 @@ import { createDialogHistory } from '@/lib/dialog-history'
 /** Where the dialog was opened from: the playlist it pre-checks, or the folder it saves into. */
 export type DownloadOrigin = { playlistId: PlaylistId } | { folder: string } | { defaultFolder: true }
 
+/** The folder a download from `origin` saves into, null for the one in the settings. */
+export const originFolder = (origin: DownloadOrigin) => ('folder' in origin ? origin.folder : null)
+
+/** The playlists a download from `origin` goes into. */
+export const originPlaylists = (origin: DownloadOrigin) => ('playlistId' in origin ? [origin.playlistId] : [])
+
 export type DownloadInput = {
   text: string
   target: string | null

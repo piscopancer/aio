@@ -29,6 +29,7 @@ import { Halftone } from '@/components/halftone'
 import { Hint } from '@/components/hint'
 import { Marquee } from '@/components/marquee'
 import { OverlayBadge } from '@/components/overlay-badge'
+import { settingsGroupClasses } from '@/components/settings-field'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogHeader } from '@/components/ui/dialog'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
@@ -337,13 +338,13 @@ function SignalFlow({ stream }: { stream: AudioStreamInfo }) {
       title: 'Input',
       fields: [
         {
-          icon: CircleDashedIcon,
+          icon: AudioLinesIcon,
           label: 'Channels',
           description: 'The number of audio channels in a stream.',
           value: channels,
         },
         {
-          icon: AudioLinesIcon,
+          icon: CircleDashedIcon,
           label: 'Channel layout',
           description: 'How channels are assigned to speaker positions.',
           value: channelLayout,
@@ -400,9 +401,9 @@ function SignalFlow({ stream }: { stream: AudioStreamInfo }) {
       {stages.map(({ title, fields }, index) => (
         <Fragment key={title}>
           {index > 0 && <ChevronDownIcon aria-hidden="true" className={arrowClass} />}
-          <section className="flex flex-col gap-2 rounded-lg border bg-card p-3">
-            <h3 className="text-center text-sm font-semibold">{title}</h3>
-            <dl className={fields.length > 1 ? propertyRowsClass : undefined}>
+          <section className={settingsGroupClasses.root}>
+            <h3 className={cn(settingsGroupClasses.header, 'justify-center')}>{title}</h3>
+            <dl className={cn(settingsGroupClasses.body, 'bg-card p-3', fields.length > 1 && propertyRowsClass)}>
               {fields.map((field) => (
                 <Field key={field.label} {...field} />
               ))}

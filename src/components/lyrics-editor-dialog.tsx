@@ -1384,7 +1384,7 @@ function SyncRows({
   function startDrag(event: ReactPointerEvent<HTMLButtonElement>, from: number, passage?: Target) {
     const scroll = viewport.current
     if (!scroll || !event.isPrimary || event.button !== 0 || drag.current) return
-    const handle = event.currentTarget
+    const handle: HTMLButtonElement = event.currentTarget
     const pointer = event.pointerId
     const startY = event.clientY
     const top = scroll.scrollTop

@@ -76,6 +76,7 @@ import {
   SourceSidebar,
   SongResultsTable,
   bitrateText,
+  downloadFooterClass,
   useBitrateFilter,
   useSongSources,
 } from '@/components/download-sources'
@@ -716,7 +717,7 @@ function PlaylistDownloadFooter({
   const disabled = download === undefined || download.busy || download.count === 0
   const songCount = download === undefined ? 'songs' : plural(download.count, 'song')
   return (
-    <DialogFooter className="border-t-0 bg-transparent shadow-none">
+    <DialogFooter className={cn(downloadFooterClass, 'bg-transparent shadow-none')}>
       {fromSearch ? (
         <>
           <Button type="button" variant="secondary" disabled={disabled} onClick={() => download?.start(false)}>

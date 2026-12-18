@@ -81,6 +81,7 @@ export function useSongSources(query: string, disabled: readonly Service[]) {
   } satisfies Record<SearchSource, ReturnType<typeof useSource>>
 }
 
+export const downloadFooterClass = 'border-t p-3'
 const sourceActionClass = 'hover:bg-foreground/15'
 const sourceIconSlotClass = cn(trackRowCoverClass, 'grid shrink-0 place-items-center')
 const sourceRowClass =
@@ -203,7 +204,7 @@ export function SourceSidebar({
           })}
         </div>
       </ScrollArea>
-      <div className="flex shrink-0 justify-center gap-2 border-t p-3">
+      <div className={cn('flex shrink-0 justify-center gap-2', downloadFooterClass)}>
         {draft === null ? (
           <Hint label={compact ? 'Edit' : undefined} side="right">
             <Button

@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
-import { Disc3Icon, MicVocalIcon, PencilIcon, TagsIcon, XIcon } from 'lucide-react'
+import { Disc3Icon, MicVocalIcon, PencilIcon, PlusIcon, TagsIcon, XIcon } from 'lucide-react'
 import { type ComponentProps, useRef, useState } from 'react'
-import type { Album } from '@/bindings'
+import type { Album, TrackId } from '@/bindings'
 import { ChipLabel } from '@/components/chip-label'
 import { AlbumCover, Cover } from '@/components/cover'
 import { Combobox } from '@/components/ui/combobox'
@@ -14,6 +14,9 @@ import { cn } from '@/lib/utils'
 
 /** How many suggestions the artist, album and genre fields show. */
 const SUGGESTIONS = 8
+const ARTIST_GENRE_LIMIT = 4
+const chipClass = 'flex items-center gap-1.5 rounded-full py-0.5 pr-0.5 text-sm'
+const genreChipClass = cn(chipClass, 'pl-2.5')
 
 function fieldSuggestions<T>(query: string, candidates: T[], name: (item: T) => string) {
   return query.trim() === '' ? candidates.slice(0, SUGGESTIONS) : suggest(query, candidates, SUGGESTIONS, name)
@@ -57,6 +60,7 @@ function ChipsField({
   value,
   onValueChange,
   known,
+  suggested = [],
   kind,
   placeholder,
   className,
@@ -65,6 +69,7 @@ function ChipsField({
   value: readonly string[]
   onValueChange: (value: string[]) => void
   known: readonly Known[]
+  suggested?: readonly string[]
   kind?: ComponentProps<typeof Cover>['kind']
   placeholder?: string | undefined
   className?: string
@@ -173,7 +178,7 @@ function ChipsField({
       art={draft.trim() === '' ? undefined : picture(draft)}
       className={className}
     >
-      {value.length > 0 && (
+      {(value.length > 0 || suggested.length > 0) && (
         <ul className="flex flex-wrap gap-1.5">
           {value.map((name, index) => (
             <ContextMenu key={name}>
@@ -195,8 +200,8 @@ function ChipsField({
                   onDragEnd={() => (dragged.current = null)}
                   onDoubleClick={() => editHere(index)}
                   className={cn(
-                    'flex cursor-grab items-center gap-1.5 rounded-full bg-foreground/10 py-0.5 pr-0.5 text-sm active:cursor-grabbing',
-                    kind === undefined ? 'pl-2.5' : 'pl-0.5',
+                    kind === undefined ? genreChipClass : cn(chipClass, 'pl-0.5'),
+                    'cursor-grab bg-foreground/10 active:cursor-grabbing',
                   )}
                 >
                   {picture(name, 'size-6')}
@@ -229,18 +234,39 @@ function ChipsField({
               </ContextMenuContent>
             </ContextMenu>
           ))}
+          {suggested.map((name) => (
+            <li key={name}>
+              <button
+                type="button"
+                aria-label={`Add ${name}`}
+                onClick={() => add([name])}
+                className={cn(
+                  genreChipClass,
+                  'relative cursor-pointer text-muted-foreground hover:bg-foreground/10 hover:text-foreground',
+                  'after:pointer-events-none after:absolute after:inset-0 after:rounded-full after:border after:border-dashed after:border-muted-foreground/40',
+                )}
+              >
+                <ChipLabel>{name}</ChipLabel>
+                <span className="grid size-6 place-items-center">
+                  <PlusIcon className="size-3.5" />
+                </span>
+              </button>
+            </li>
+          ))}
         </ul>
       )}
     </Combobox>
   )
 }
 
+type LibraryChipsProps = Omit<ComponentProps<typeof ChipsField>, 'label' | 'known' | 'kind' | 'suggested'>
+
 /** Field of people as chips in order, the first one leading, that suggests the library's artists with their pictures; the credited artists of a song by default, and also its album artists and writers. */
 export function ArtistsField({
   label = 'Artists',
   icon = MicVocalIcon,
   ...props
-}: Omit<ComponentProps<typeof ChipsField>, 'label' | 'known' | 'kind'> & { label?: string }) {
+}: LibraryChipsProps & { label?: string }) {
   const { data: artists = [] } = useQuery(queries.artists())
   const known = artists.map((item) => ({
     key: item.id,
@@ -254,11 +280,26 @@ export function ArtistsField({
 /** Genres of a song as chips, suggesting the genres the library's songs already name, the most common first. */
 export function GenresField({
   icon = TagsIcon,
+  artist,
+  trackId,
   ...props
-}: Omit<ComponentProps<typeof ChipsField>, 'label' | 'known' | 'kind'>) {
+}: LibraryChipsProps & {
+  artist: string | undefined
+  trackId: TrackId
+}) {
   const { data: genres = [] } = useQuery(queries.genres())
+  const { data: ranked = [] } = useQuery(queries.artistGenres(artist?.trim(), trackId))
+  const seen = new Set(props.value.map((name) => name.toLowerCase()))
+  const suggested: string[] = []
+  for (const name of ranked) {
+    const key = name.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    suggested.push(name)
+    if (suggested.length === ARTIST_GENRE_LIMIT) break
+  }
   const known = genres.map((item) => ({ key: item.name, label: item.name, subtitle: plural(item.trackCount, 'song') }))
-  return <ChipsField {...props} label="Genres" icon={icon} known={known} />
+  return <ChipsField {...props} label="Genres" icon={icon} known={known} suggested={suggested} />
 }
 
 /** Album field that suggests the library's named albums, only those of `owners` once they are given, with the cover of the one the text names. */

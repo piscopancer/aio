@@ -614,6 +614,31 @@ fn explained(error: &dyn std::error::Error) -> String {
   text
 }
 
+/// Catalog MP3s already carry their own metadata. Only replace fields supplied by the download.
+pub(super) fn set_catalog_tags<'a>(file: &'a mut TaggedFile, tags: &SongTags) -> Option<&'a mut Tag> {
+  if file.primary_tag().is_none()
+    && let Some(mut existing) = file.first_tag().cloned()
+  {
+    existing.re_map(file.primary_tag_type());
+    file.insert_tag(existing);
+  }
+  let tag = main_tag(file)?;
+  if let Some(title) = tags.title() {
+    tag.set_title(title.to_owned());
+  }
+  if let Some(artists) = tags.artists() {
+    set_credit(tag, Credit::TRACK, Some(artists));
+  }
+  if let Some(album) = tags.album().filter(|name| !is_placeholder(name)) {
+    tag.set_album(album.to_owned());
+  }
+  if tags.year().is_some() {
+    set_year(tag, tags.year());
+  }
+  mend_languages(tag);
+  Some(tag)
+}
+
 /// Writes every song tag, removing the ones `tags` leaves empty.
 pub fn set_song_tags(tag: &mut Tag, tags: &SongTags) {
   match tags.title() {

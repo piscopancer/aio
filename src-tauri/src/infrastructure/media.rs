@@ -114,10 +114,9 @@ impl YtDlpMedia {
     serde_json::from_slice(&self.output(args)?).map_err(fetch_error)
   }
 
-  fn get_bytes(&self, url: &str) -> AppResult<Vec<u8>> {
+  fn get_bytes(http: &ureq::Agent, url: &str) -> AppResult<Vec<u8>> {
     let mut bytes = Vec::new();
-    self
-      .http
+    http
       .get(url)
       .call()
       .map_err(fetch_error)?
@@ -152,9 +151,9 @@ impl YtDlpMedia {
   }
 
   /// The image `cover` points to, cut to a centred square and saved as JPEG, the cover shape the app shows.
-  fn square_cover(&self, cover: &CoverSource) -> AppResult<Vec<u8>> {
+  fn square_cover(http: &ureq::Agent, cover: &CoverSource) -> AppResult<Vec<u8>> {
     let bytes = match cover {
-      CoverSource::Web { url } => self.get_bytes(url)?,
+      CoverSource::Web { url } => Self::get_bytes(http, url)?,
       CoverSource::File { path } => std::fs::read(path).map_err(fetch_error)?,
     };
     let image = image::load_from_memory(&bytes).map_err(fetch_error)?;
@@ -416,22 +415,25 @@ impl MediaSource for YtDlpMedia {
     let mut file = lofty::read_from_path(path).map_err(fetch_error)?;
     let tag = main_tag(&mut file).ok_or_else(|| AppError::Fetch(format!("{} cannot hold tags", path.display())))?;
     set_song_tags(tag, tags);
-    // a missing cover only costs the artwork, not the song
-    if let Some(cover) = cover.and_then(|cover| {
-      self
-        .square_cover(cover)
-        .inspect_err(|error| eprintln!("cover of {} skipped: {error}", path.display()))
-        .ok()
-    }) {
+    embed_cover(&self.http, tag, path, cover);
+    file.save_to_path(path, WriteOptions::default()).map_err(fetch_error)
+  }
+}
+
+/// Keep any existing artwork if the requested cover cannot be retrieved or decoded.
+pub(super) fn embed_cover(http: &ureq::Agent, tag: &mut lofty::tag::Tag, path: &Path, cover: Option<&CoverSource>) {
+  let Some(cover) = cover else { return };
+  match YtDlpMedia::square_cover(http, cover) {
+    Ok(bytes) => {
       tag.remove_picture_type(PictureType::CoverFront);
       tag.push_picture(
-        Picture::unchecked(cover)
+        Picture::unchecked(bytes)
           .pic_type(PictureType::CoverFront)
           .mime_type(MimeType::Jpeg)
           .build(),
       );
     }
-    file.save_to_path(path, WriteOptions::default()).map_err(fetch_error)
+    Err(error) => eprintln!("cover of {} skipped: {error}", path.display()),
   }
 }
 
@@ -729,10 +731,20 @@ mod tests {
       let target = std::env::temp_dir().join(format!("aio live 100% test.{}", quality.extension()));
       let _ = std::fs::remove_file(&target);
       let mut steps = 0;
+      let tags = SongTags::new(
+        "Never Gonna Give You Up",
+        Artists::new(["Rick Astley"]).unwrap(),
+        Some("Whenever"),
+        Some(1987),
+      )
+      .unwrap();
+      let cover = video.thumbnail.clone().map(|url| CoverSource::Web { url });
       media
         .fetch(
           &FetchJob {
             source: &link,
+            tags: &tags,
+            cover: cover.as_ref(),
             resolve_url: &|| Ok(video.url.clone()),
             quality,
             stream_id: None,
@@ -742,20 +754,7 @@ mod tests {
           &mut |_| steps += 1,
         )
         .unwrap();
-      let tags = SongTags::new(
-        "Never Gonna Give You Up",
-        Artists::new(["Rick Astley"]).unwrap(),
-        Some("Whenever"),
-        Some(1987),
-      )
-      .unwrap();
-      media
-        .write_tags(
-          &target,
-          &tags,
-          video.thumbnail.clone().map(|url| CoverSource::Web { url }).as_ref(),
-        )
-        .unwrap();
+      media.write_tags(&target, &tags, cover.as_ref()).unwrap();
       let read = lofty::read_from_path(&target).unwrap();
       let tag = read.primary_tag().unwrap();
       assert_eq!(tag.artist().as_deref(), Some("Rick Astley"));

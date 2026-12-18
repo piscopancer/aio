@@ -208,6 +208,7 @@ pub trait LibraryQueries: Send + Sync {
   fn artists(&self) -> AppResult<Vec<Artist>>;
   /// The genres the library's songs name, the most common first.
   fn genres(&self) -> AppResult<Vec<Genre>>;
+  fn artist_genres(&self, artist: &str, exclude: TrackId) -> AppResult<Vec<String>>;
   fn genre_tracks(&self, name: &str) -> AppResult<Vec<Track>>;
   /// Indexed files with this genre, including tracks in hidden library folders.
   fn genre_files(&self, name: &str) -> AppResult<Vec<(TrackId, String)>>;
@@ -367,6 +368,8 @@ pub struct SpotifyTrack {
 /// One file to fetch, with the audio URL resolved only if the preview cannot be reused.
 pub struct FetchJob<'a> {
   pub source: &'a SongLink,
+  pub tags: &'a SongTags,
+  pub cover: Option<&'a CoverSource>,
   pub resolve_url: &'a dyn Fn() -> AppResult<String>,
   pub quality: AudioQuality,
   pub stream_id: Option<&'a str>,
@@ -413,6 +416,7 @@ pub enum FetchProgress {
     total_bytes: u32,
   },
   Converting,
+  Tagging,
 }
 
 pub enum AudioPreview {
@@ -502,6 +506,7 @@ pub struct OnlineLyrics {
 
 pub trait LyricsFinder: Send + Sync {
   fn find(&self, song: &LyricsQuery<'_>) -> AppResult<Option<OnlineLyrics>>;
+  fn matches(&self, song: &LyricsQuery<'_>) -> AppResult<Vec<LyricsMatch>>;
 }
 
 /// What Aio remembers of a song's lyrics; found text is kept only until the song file holds it.

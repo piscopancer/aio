@@ -9,7 +9,7 @@ use super::playback::PlayerHandle;
 use super::ports::{
   LibraryQueries, LyricsFind, LyricsFinder, LyricsQuery, LyricsRecord, LyricsState, LyricsStore, SongFiles,
 };
-use super::views::{LyricLine, LyricWord, LyricsOrigin, LyricsView, SearchLyrics, Track};
+use super::views::{LyricLine, LyricWord, LyricsMatch, LyricsOrigin, LyricsView, SearchLyrics, Track};
 use crate::domain::ids::TrackId;
 use crate::domain::lyrics::{Lyrics, same_recording};
 
@@ -150,6 +150,14 @@ impl LyricsService {
         Some(SearchLyrics { track_id: track.id, text })
       })
       .collect())
+  }
+
+  /// Browse alternatives without updating the automatic lookup cache or the song file.
+  pub fn matches(&self, id: TrackId) -> AppResult<Vec<LyricsMatch>> {
+    let track = self.track(id)?;
+    let mut matches = self.finder.matches(&query(&track))?;
+    matches.sort_by_key(|item| item.duration_ms.map_or(u32::MAX, |ms| ms.abs_diff(track.duration_ms)));
+    Ok(matches)
   }
 
   /// What LRCLIB has for a song whose file holds lyrics of its own, when its words or timing differ from the file's.

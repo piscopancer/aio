@@ -685,6 +685,16 @@ pub enum LyricsView {
   Missing,
 }
 
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct LyricsMatch {
+  pub id: u32,
+  pub title: String,
+  pub artist: String,
+  pub duration_ms: Option<u32>,
+  pub text: String,
+}
+
 /// Words available locally for a song, with timing and LRC headers removed.
 #[derive(Debug, Clone, Serialize, Type)]
 #[serde(rename_all = "camelCase")]

@@ -234,6 +234,13 @@ pub async fn list_genres(state: Ctx<'_>) -> AppResult<Vec<Genre>> {
 
 #[tauri::command]
 #[specta::specta]
+pub async fn get_artist_genres(state: Ctx<'_>, artist: String, exclude: TrackId) -> AppResult<Vec<String>> {
+  let q = queries(&state);
+  blocking(move || q.artist_genres(&artist, exclude)).await
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn get_genre_tracks(state: Ctx<'_>, name: String) -> AppResult<Vec<Track>> {
   let q = queries(&state);
   blocking(move || q.genre_tracks(&name)).await
@@ -346,6 +353,14 @@ pub async fn track_lyrics(state: Ctx<'_>, id: TrackId) -> AppResult<LyricsView> 
 pub async fn search_lyrics(state: Ctx<'_>) -> AppResult<Vec<SearchLyrics>> {
   let lyrics = state.lyrics.clone();
   blocking(move || lyrics.search_lyrics()).await
+}
+
+/// LRCLIB texts for the lyrics editor, closest in duration first.
+#[tauri::command]
+#[specta::specta]
+pub async fn lyrics_matches(state: Ctx<'_>, id: TrackId) -> AppResult<Vec<LyricsMatch>> {
+  let lyrics = state.lyrics.clone();
+  blocking(move || lyrics.matches(id)).await
 }
 
 /// What LRCLIB has for a song whose file holds other lyrics, if anything.

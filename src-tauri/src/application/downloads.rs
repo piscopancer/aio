@@ -844,6 +844,8 @@ impl DownloadService {
     let target = &reservation.path;
     let job = FetchJob {
       source: &source,
+      tags: &tags,
+      cover: request.cover.as_ref(),
       resolve_url: &resolve_url,
       quality: request.quality,
       stream_id: audio.as_ref().and_then(|audio| audio.stream_id.as_deref()),
@@ -869,11 +871,12 @@ impl DownloadService {
       let _ = std::fs::remove_file(target);
       return Err(AppError::Fetch("the download was cancelled".into()));
     }
+    // Catalog sources tag their temporary MP3 before making it visible to the folder monitor.
     let written = if catalog {
       Ok(())
     } else {
       self.set_stage(id, DownloadStage::Tagging);
-      self.media.write_tags(target, &tags, request.cover.as_ref())
+      self.media.write_tags(target, job.tags, job.cover)
     };
     if let Err(error) = self.begin_import(id) {
       let _ = std::fs::remove_file(target);
@@ -936,6 +939,7 @@ impl DownloadService {
         }
       }
       FetchProgress::Converting => self.set_stage(id, DownloadStage::Converting),
+      FetchProgress::Tagging => self.set_stage(id, DownloadStage::Tagging),
     })
   }
 

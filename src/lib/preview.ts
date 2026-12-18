@@ -28,7 +28,12 @@ export const usePreview = create<typeof idle>()(() => idle)
 
 let handoff = Promise.resolve(true)
 let mainPause: typeof handoff | undefined
-let chapterSession: symbol | undefined
+let chapterSession: { rate: number; fades: boolean } | undefined
+
+function previewFades() {
+  if (chapterSession?.fades === false && usePreview.getState().selection?.source === 'chapters') return false
+  return usePlayer.getState().fades
+}
 
 /** Volume of the main player as the audio element takes it, from 0 to 1. */
 const mainVolume = () => {
@@ -45,19 +50,23 @@ let unloading = false
 
 /** Match the main player's sine envelope, including the end of a stream with a known duration. */
 function applyVolume(sound: HTMLAudioElement) {
-  const remaining = (sound.duration - sound.currentTime) * 1000
-  const tail = usePlayer.getState().fades && Number.isFinite(remaining)
+  const remaining = remainingMs(sound)
+  const tail = previewFades() && Number.isFinite(remaining)
     ? Math.max(0, Math.min(1, remaining / PLAYBACK_FADE_MS))
     : 1
   sound.volume = mainVolume() * Math.sin(level * tail * Math.PI / 2)
+}
+
+function remainingMs(sound: HTMLAudioElement) {
+  return (sound.duration - sound.currentTime) * 1000 / sound.playbackRate
 }
 
 function updateTail(sound: HTMLAudioElement) {
   if (draining || sound.paused || level !== 1) return
   clearTimeout(timer)
   applyVolume(sound)
-  if (!usePlayer.getState().fades || !Number.isFinite(sound.duration)) return
-  const untilFade = (sound.duration - sound.currentTime) * 1000 - PLAYBACK_FADE_MS
+  if (!previewFades() || !Number.isFinite(sound.duration)) return
+  const untilFade = remainingMs(sound) - PLAYBACK_FADE_MS
   timer = setTimeout(() => updateTail(sound), Math.max(16, untilFade))
 }
 
@@ -67,7 +76,7 @@ function fade(sound: HTMLAudioElement, target: 0 | 1, complete: () => void) {
   const from = level
   const step = () => {
     const elapsed = performance.now() - start
-    const instant = !usePlayer.getState().fades || sound.paused || sound.ended || sound.error !== null || !mainVolume()
+    const instant = !previewFades() || sound.paused || sound.ended || sound.error !== null || !mainVolume()
     const distance = instant ? 1 : elapsed / PLAYBACK_FADE_MS
     level = target ? Math.min(1, from + distance) : Math.max(0, from - distance)
     applyVolume(sound)
@@ -169,7 +178,7 @@ async function playWhenMainIsSilent(
     }
 
     const sound = audio()
-    sound.volume = usePlayer.getState().fades ? 0 : mainVolume()
+    sound.volume = previewFades() ? 0 : mainVolume()
     try {
       await sound.play()
     } catch (error) {
@@ -228,7 +237,10 @@ async function playSelection(selection: PreviewSelection, resolveUrl: () => Prom
     // another preview started or the preview closed while the address was resolved
     if (request !== previewRequest) return
     sound.src = url
-    if (source === 'chapters') sound.currentTime = usePreview.getState().positionMs / 1000
+    if (source === 'chapters') {
+      sound.playbackRate = chapterSession?.rate ?? 1
+      sound.currentTime = usePreview.getState().positionMs / 1000
+    }
     // the main player started by hand meanwhile, so the preview waits paused
     if (usePreview.getState().status === 'loading') {
       await playWhenMainIsSilent(request, source, source === 'dialog')
@@ -254,6 +266,14 @@ function playLocalPreview(source: LocalPreviewSource, trackId: Track['id'], posi
   )
 }
 
+/** Reads the audio clock between timeupdate events for precise lyric marks and animation. */
+export function editorPosition(trackId: Track['id'], cursor: number) {
+  const { selection, positionMs, status } = usePreview.getState()
+  if (selection?.source !== 'chapters' || selection.trackId !== trackId) return cursor
+  if (status === 'loading' || unloading || !element?.hasAttribute('src')) return positionMs
+  return Math.round(element.currentTime * 1000)
+}
+
 export function playChapterPreview(trackId: Track['id'], positionMs: Track['durationMs']) {
   return playLocalPreview('chapters', trackId, positionMs)
 }
@@ -264,8 +284,8 @@ export function playPlaylistSongPreview(trackId: Track['id']) {
 }
 
 /** Holds the main player paused for the lifetime of the chapter editor, including preview pauses and file writes. */
-export function beginChapterPreview(trackId: Track['id']) {
-  const session = Symbol()
+export function beginChapterPreview(trackId: Track['id'], { fades = true } = {}) {
+  const session = { rate: 1, fades }
   chapterSession = session
   const { selection } = usePreview.getState()
   if (selection !== null) stopPreview(selection.source)
@@ -280,6 +300,14 @@ export function beginChapterPreview(trackId: Track['id']) {
       if (request === previewRequest) releaseMain(true)
     })
   }
+}
+
+export function setEditorPreviewRate(rate: number) {
+  if (!chapterSession) return
+  chapterSession.rate = rate
+  if (unloading || !element || usePreview.getState().selection?.source !== 'chapters') return
+  element.playbackRate = rate
+  updateTail(element)
 }
 
 function pauseSound(resume: boolean) {

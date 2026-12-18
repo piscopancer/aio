@@ -1546,6 +1546,23 @@ impl LibraryQueries for SqliteStore {
       .collect()
   }
 
+  fn artist_genres(&self, artist: &str, exclude: TrackId) -> AppResult<Vec<String>> {
+    let credited = track_artists::table
+      .inner_join(artists::table)
+      .filter(artists::name.eq(artist))
+      .select(track_artists::track_id);
+    let names = track_genres::table
+      .inner_join(tracks::table)
+      .filter(present())
+      .filter(tracks::id.ne(column(exclude.0)?))
+      .filter(tracks::id.eq_any(credited))
+      .group_by(track_genres::name)
+      .select(track_genres::name)
+      .order((count(track_genres::track_id).desc(), track_genres::name))
+      .load(&mut *self.conn())?;
+    Ok(names)
+  }
+
   fn genre_tracks(&self, name: &str) -> AppResult<Vec<Track>> {
     let conn = &mut *self.conn();
     let tagged = track_genres::table

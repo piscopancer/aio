@@ -7,7 +7,7 @@ use serde::Deserialize;
 use super::tools::fetch_error;
 use crate::application::error::AppResult;
 use crate::application::ports::{LyricsFind, LyricsFinder, LyricsQuery, OnlineLyrics};
-use crate::application::views::LyricsOrigin;
+use crate::application::views::{LyricsMatch, LyricsOrigin};
 use crate::domain::lyrics::same_recording;
 
 const API: &str = "https://lrclib.net/api";
@@ -19,6 +19,8 @@ const CLIENT: &str = concat!("Aio/", env!("CARGO_PKG_VERSION"));
 #[serde(rename_all = "camelCase")]
 struct Entry {
   id: u32,
+  track_name: Option<String>,
+  artist_name: Option<String>,
   /// Seconds.
   duration: Option<f64>,
   #[serde(default)]
@@ -42,18 +44,22 @@ impl Entry {
       || self.plain_lyrics.as_deref().is_some_and(|text| !text.trim().is_empty())
   }
 
+  fn take_text(&mut self) -> Option<String> {
+    self
+      .synced_lyrics
+      .take()
+      .filter(|text| !text.trim().is_empty())
+      .or_else(|| self.plain_lyrics.take().filter(|text| !text.trim().is_empty()))
+  }
+
   /// Synced lyrics over plain ones; an entry with neither and no instrumental mark has nothing to offer.
-  fn into_lyrics(self, fallback_length_ms: u32) -> Option<OnlineLyrics> {
+  fn into_lyrics(mut self, fallback_length_ms: u32) -> Option<OnlineLyrics> {
     let length_ms = self.length_ms().unwrap_or(fallback_length_ms);
     let find = if self.instrumental {
       LyricsFind::Instrumental
     } else {
-      let text = self
-        .synced_lyrics
-        .filter(|text| !text.trim().is_empty())
-        .or(self.plain_lyrics.filter(|text| !text.trim().is_empty()))?;
       LyricsFind::Text {
-        text,
+        text: self.take_text()?,
         origin: LyricsOrigin::Lrclib { id: self.id },
       }
     };
@@ -112,6 +118,23 @@ impl Lrclib {
 }
 
 impl LyricsFinder for Lrclib {
+  fn matches(&self, song: &LyricsQuery<'_>) -> AppResult<Vec<LyricsMatch>> {
+    Ok(self
+      .search(song)?
+      .into_iter()
+      .filter_map(|mut entry| {
+        let text = entry.take_text()?;
+        Some(LyricsMatch {
+          id: entry.id,
+          duration_ms: entry.length_ms(),
+          title: entry.track_name.unwrap_or_else(|| song.title.to_owned()),
+          artist: entry.artist_name.unwrap_or_else(|| song.artist.unwrap_or_default().to_owned()),
+          text,
+        })
+      })
+      .collect())
+  }
+
   fn find(&self, song: &LyricsQuery<'_>) -> AppResult<Option<OnlineLyrics>> {
     if let (Some(artist), Some(album)) = (song.artist, song.album)
       && let Some(lyrics) = self

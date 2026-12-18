@@ -3,7 +3,6 @@ import {
   CircleAlertIcon,
   DiscIcon,
   HashIcon,
-  InfoIcon,
   LoaderCircleIcon,
   MessageSquareTextIcon,
   ScrollTextIcon,
@@ -52,11 +51,9 @@ import {
   DialogHeader,
   DialogSaveButton,
 } from '@/components/ui/dialog'
-import { InlineNote } from '@/components/ui/inline-note'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { TextAreaField } from '@/components/ui/text-area-field'
 import { NumericTextField, TextField } from '@/components/ui/text-field'
-import { plural } from '@/lib/format'
 import { mutations, queries } from '@/lib/query'
 import { closeTrackEditor, useTrackEditor } from '@/lib/track-editor'
 import { cn } from '@/lib/utils'
@@ -160,7 +157,7 @@ function TagsForm({ track, tags }: { track: Track; tags: TrackTags }) {
       '',
     )
 
-  const { main, ownOwners, owners, rehomed, joined, own } = useAlbumPlacement(
+  const { main, ownOwners, owners, joined, own } = useAlbumPlacement(
     track,
     tags,
     album,
@@ -183,14 +180,6 @@ function TagsForm({ track, tags }: { track: Track; tags: TrackTags }) {
     }
   }
   const destination = joined ?? own
-  // what of the album this edit changes, which goes to its other songs as well
-  const shared = [
-    rehomed && 'album artists',
-    cover.kind !== 'keep' && 'cover',
-    year !== albumYear && 'year',
-    releaseType !== albumType && 'release type',
-  ].filter((part) => part !== false)
-  const others = joined?.trackCount ?? (own === null ? 0 : own.trackCount - 1)
 
   const yearValid = albumYearValid(year)
   const blocked = !yearValid || !numberValid(trackNo) || !numberValid(discNo)
@@ -272,7 +261,13 @@ function TagsForm({ track, tags }: { track: Track; tags: TrackTags }) {
                       variants={foundNames((match) => (match.genre === null ? [] : [match.genre]), genres)}
                       onPick={addGenre}
                     >
-                      <GenresField hint={HINTS.genres} value={genres} onValueChange={setGenres} />
+                      <GenresField
+                        hint={HINTS.genres}
+                        value={genres}
+                        onValueChange={setGenres}
+                        artist={artists[0]}
+                        trackId={track.id}
+                      />
                     </Field>
                     <div className="col-span-2 grid grid-cols-2 gap-3">
                       {contributors.map(({ key, label, icon, value, change }) => (
@@ -282,7 +277,7 @@ function TagsForm({ track, tags }: { track: Track; tags: TrackTags }) {
                       ))}
                     </div>
                     <LrcField
-                      trackId={track.id}
+                      track={track}
                       popoverBoundary={popoverBoundary}
                       openTranscription={openTranscription}
                       label="Lyrics"
@@ -370,11 +365,6 @@ function TagsForm({ track, tags }: { track: Track; tags: TrackTags }) {
                 </div>
               </div>
             </SongCard>
-            {destination !== null && others > 0 && shared.length > 0 && (
-              <InlineNote icon={<InfoIcon />}>
-                The new {CHANGES.format(shared)} also go to the other {plural(others, 'song')} of {destination.title}
-              </InlineNote>
-            )}
           </DialogBody>
         </ScrollArea>
         {searchHeight !== undefined && searched && (
@@ -430,11 +420,8 @@ function useAlbumPlacement(
   const target = rehomed ? current : findAlbum(albums, album, owners)
   const joined = target !== undefined && target.id !== track.albumId ? target : null
   const own = target?.id === track.albumId ? target : null
-  return { main, ownOwners, owners, rehomed, joined, own }
+  return { main, ownOwners, owners, joined, own }
 }
-
-/** Joins the parts of an album an edit changes into one phrase, such as `cover and year`. */
-const CHANGES = new Intl.ListFormat('en', { type: 'conjunction' })
 
 /** What each field of the form stands for in the file, shown on hover over its title; tag names go in backticks. */
 const HINTS = {

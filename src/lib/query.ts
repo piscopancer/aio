@@ -144,6 +144,11 @@ export const queries = {
   artists: () =>
     queryOptions({ queryKey: [...roots.library, 'artists'], queryFn: () => unwrap(commands.listArtists()) }),
   genres: () => queryOptions({ queryKey: [...roots.library, 'genres'], queryFn: () => unwrap(commands.listGenres()) }),
+  artistGenres: (artist: string | undefined, exclude: TrackId) =>
+    queryOptions({
+      queryKey: [...roots.library, 'artistGenres', artist, exclude],
+      queryFn: artist ? () => unwrap(commands.getArtistGenres(artist, exclude)) : skipToken,
+    }),
   genreTracks: (name: string) =>
     queryOptions({ queryKey: [...roots.library, 'genre', name], queryFn: () => unwrap(commands.getGenreTracks(name)) }),
   artist: (id: ArtistId) =>
@@ -236,6 +241,13 @@ export const queries = {
     queryOptions({
       queryKey: searchLyricsKey,
       queryFn: () => unwrap(commands.searchLyrics()),
+      meta: { inline: true },
+    }),
+  lyricsMatches: (id: TrackId) =>
+    queryOptions({
+      queryKey: [...roots.lyrics, id, 'matches'],
+      queryFn: () => unwrap(commands.lyricsMatches(id)),
+      staleTime: SEARCH_FRESH_MS,
       meta: { inline: true },
     }),
   /** What LRCLIB has for a song whose file holds other lyrics, null when it has nothing different. */

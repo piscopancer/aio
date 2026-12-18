@@ -22,6 +22,7 @@ export const commands = {
   getAlbum: (id: AlbumId) => typedError<AlbumDetail, AppError>(__TAURI_INVOKE("get_album", { id })),
   listArtists: () => typedError<Artist[], AppError>(__TAURI_INVOKE("list_artists")),
   listGenres: () => typedError<Genre[], AppError>(__TAURI_INVOKE("list_genres")),
+  getArtistGenres: (artist: string, exclude: TrackId) => typedError<string[], AppError>(__TAURI_INVOKE("get_artist_genres", { artist, exclude })),
   getGenreTracks: (name: string) => typedError<Track[], AppError>(__TAURI_INVOKE("get_genre_tracks", { name })),
   getArtist: (id: ArtistId) => typedError<ArtistDetail, AppError>(__TAURI_INVOKE("get_artist", { id })),
   listPlaylists: () => typedError<Playlist[], AppError>(__TAURI_INVOKE("list_playlists")),
@@ -143,6 +144,8 @@ export const commands = {
   trackLyrics: (id: TrackId) => typedError<LyricsView, AppError>(__TAURI_INVOKE("track_lyrics", { id })),
   /**  The texts available locally for the library's songs. */
   searchLyrics: () => typedError<SearchLyrics[], AppError>(__TAURI_INVOKE("search_lyrics")),
+  /**  LRCLIB texts for the lyrics editor, closest in duration first. */
+  lyricsMatches: (id: TrackId) => typedError<LyricsMatch[], AppError>(__TAURI_INVOKE("lyrics_matches", { id })),
   /**  What LRCLIB has for a song whose file holds other lyrics, if anything. */
   lrclibLyrics: (id: TrackId) => typedError<LyricsView | null, AppError>(__TAURI_INVOKE("lrclib_lyrics", { id })),
   /**  Writes lyrics into the song's file over those it holds. */
@@ -472,6 +475,14 @@ export type LyricLine = {
 
 export type LyricWord = {
   startMs: number,
+  text: string,
+};
+
+export type LyricsMatch = {
+  id: number,
+  title: string,
+  artist: string,
+  durationMs: number | null,
   text: string,
 };
 

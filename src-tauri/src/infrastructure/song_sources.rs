@@ -12,7 +12,8 @@ use lofty::tag::Accessor;
 use ureq::ResponseExt;
 use url::Url;
 
-use super::media::BROWSER_AGENT;
+use super::files::set_catalog_tags;
+use super::media::{BROWSER_AGENT, embed_cover};
 use super::tools::fetch_error;
 use crate::application::error::AppResult;
 use crate::application::ports::{AudioPreview, FetchJob, FetchProgress, MediaSource, SongFinder, SongSource};
@@ -606,13 +607,21 @@ impl SongSource for Catalog {
         });
       }
     }
-    let file = lofty::read_from(&mut output.reopen().map_err(fetch_error)?).map_err(|_| unavailable())?;
+    let mut file = lofty::read_from(&mut output.reopen().map_err(fetch_error)?).map_err(|_| unavailable())?;
     if file.file_type() != FileType::Mpeg
       || file.properties().duration().is_zero()
       || total.is_some_and(|expected| u64::from(expected) != received)
     {
       return Err(unavailable());
     }
+    if job.cancelled.load(Ordering::Relaxed) {
+      return Err(fetch_error("the download was cancelled"));
+    }
+    progress(FetchProgress::Tagging);
+    let tag = set_catalog_tags(&mut file, job.tags).ok_or_else(unavailable)?;
+    embed_cover(&self.http, tag, job.target, job.cover);
+    file.save_to(&mut output.reopen().map_err(fetch_error)?, lofty::config::WriteOptions::default())
+      .map_err(fetch_error)?;
     output.persist_noclobber(job.target).map_err(fetch_error)?;
     Ok(())
   }

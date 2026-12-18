@@ -5,6 +5,8 @@ import { AlbumCover } from '@/components/cover'
 import { CoverPicker, editCoverPickerGap, editCoverPickerSize } from '@/components/cover-picker'
 import { ArtistsField } from '@/components/library-fields'
 import { FieldLabel } from '@/components/ui/field-label'
+import { PillTabsTrigger, tabPillListClass } from '@/components/ui/tab-pills'
+import { Tabs, TabsList } from '@/components/ui/tabs'
 import { NumericTextField } from '@/components/ui/text-field'
 import { RELEASE_TYPE_LABELS } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -126,20 +128,22 @@ export function ReleaseTypeField({
       >
         Type
       </FieldLabel>
-      <div className="flex h-10 gap-1 rounded-md bg-secondary p-1">
-        {RELEASE_TYPES.map((type) => (
-          <button
-            key={type}
-            type="button"
-            aria-pressed={value === type}
-            disabled={disabled}
-            onClick={() => onValueChange(value === type ? null : type)}
-            className="flex-1 cursor-pointer rounded text-xs font-semibold text-muted-foreground transition-colors hover:text-foreground disabled:pointer-events-none disabled:opacity-50 aria-pressed:bg-foreground/15 aria-pressed:text-foreground"
-          >
-            {RELEASE_TYPE_LABELS[type]}
-          </button>
-        ))}
-      </div>
+      <Tabs value={value ?? ''} activationMode="manual">
+        <TabsList aria-labelledby={labelId} className={tabPillListClass}>
+          {RELEASE_TYPES.map((type) => (
+            <PillTabsTrigger
+              key={type}
+              value={type}
+              activeLayoutId={value === type ? labelId : undefined}
+              disabled={disabled}
+              onClick={() => onValueChange(value === type ? null : type)}
+              className="flex-1 justify-center px-2 disabled:pointer-events-none disabled:opacity-50"
+            >
+              {RELEASE_TYPE_LABELS[type]}
+            </PillTabsTrigger>
+          ))}
+        </TabsList>
+      </Tabs>
     </div>
   )
 }

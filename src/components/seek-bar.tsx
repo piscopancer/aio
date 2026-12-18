@@ -93,6 +93,7 @@ export function SeekBar({
 }
 
 const chapterHintTransition = { duration: 0.16, ease: 'easeOut' } as const
+export const hintMoveTransition = { ...chapterHintTransition, duration: 0.13 } as const
 
 const ChapterMarkers = memo(function ChapterMarkers({
   chapters,
@@ -162,7 +163,7 @@ const ChapterMarkers = memo(function ChapterMarkers({
                 className="pointer-events-none absolute inset-y-0 w-0"
                 initial={false}
                 animate={{ left: toPercent((activeZone.start + activeZone.end) / 2) }}
-                transition={{ ...chapterHintTransition, duration: reducedMotion ? 0 : 0.13 }}
+                transition={reducedMotion ? { duration: 0 } : hintMoveTransition}
               />
             </TooltipTrigger>
             <TooltipContent
@@ -170,7 +171,9 @@ const ChapterMarkers = memo(function ChapterMarkers({
               updatePositionStrategy="always"
               className="text-center"
             >
-              <AnimatedChapterHint chapter={activeZone.chapter} />
+              <AnimatedHintWidth aria-hidden>
+                <ChapterHint {...activeZone.chapter} />
+              </AnimatedHintWidth>
             </TooltipContent>
           </>
         )}
@@ -238,7 +241,10 @@ const ChapterMarkers = memo(function ChapterMarkers({
   )
 })
 
-function AnimatedChapterHint({ chapter }: { chapter: TrackChapter }) {
+export function AnimatedHintWidth({
+  children,
+  'aria-hidden': hidden,
+}: Pick<ComponentProps<'div'>, 'aria-hidden' | 'children'>) {
   const reducedMotion = useReducedMotion()
   const measureRef = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState<HTMLDivElement['offsetWidth']>()
@@ -252,20 +258,20 @@ function AnimatedChapterHint({ chapter }: { chapter: TrackChapter }) {
     const observer = new ResizeObserver(measure)
     observer.observe(element)
     return () => observer.disconnect()
-  }, [chapter.startMs, chapter.title, reducedMotion])
+  }, [reducedMotion])
 
-  if (reducedMotion) return <ChapterHint {...chapter} />
+  if (reducedMotion) return children
 
   return (
     <motion.div
-      aria-hidden
+      aria-hidden={hidden}
       className="flex justify-center overflow-hidden"
       initial={false}
       animate={{ width: width ?? 'auto' }}
       transition={chapterHintTransition}
     >
       <div ref={measureRef} className="w-max shrink-0">
-        <ChapterHint {...chapter} />
+        {children}
       </div>
     </motion.div>
   )

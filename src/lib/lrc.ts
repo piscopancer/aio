@@ -3,6 +3,11 @@ import type { LyricLine, LyricWord } from '@/bindings'
 
 export const STEP_MS = 10
 export const USER_SCROLL_HOLD_MS = 3000
+
+export function lyricProgress(ms: number, start: number, end: number) {
+  return Math.min(1, Math.max(0, (ms - start) / Math.max(1, end - start)))
+}
+
 const time = String.raw`\d+:\d+(?:[.:]\d{1,3})?`
 const lineStamp = new RegExp(`^\\[(${time})\\]`)
 const wordStamp = new RegExp(`<(${time})>`, 'g')
@@ -137,7 +142,12 @@ function parseBacking(raw: string, offset: number) {
   const startMs = Math.max(0, start - offset)
   const endMs = Math.max(startMs, end - offset)
   const { text, words } = voice(body.slice(0, last.index), offset)
-  return { startMs, endMs, text, words: words.length > 1 ? words : [] }
+  return {
+    startMs,
+    endMs,
+    text: words.length ? text : text.replace(wordStamp, ''),
+    words: words.length === 1 && words[0]?.startMs === startMs ? [] : words,
+  }
 }
 
 function encodeBacking(bg: Backing) {
@@ -170,9 +180,21 @@ export class LyricsDraft {
   private readonly originals = new Map<string, string>()
 
   constructor(
-    source: string,
+    source: string | LyricsDraft,
     readonly duration: number,
   ) {
+    if (source instanceof LyricsDraft) {
+      // Sync edits mutate rows and words. The source metadata is fixed after parsing.
+      this.tags = source.tags
+      this.originals = source.originals
+      const copyWord = (word: LyricWord) => ({ ...word })
+      this.rows = source.rows.map((row) => ({
+        ...row,
+        words: row.words.map(copyWord),
+        backing: row.backing && { ...row.backing, words: row.backing.words.map(copyWord) },
+      }))
+      return
+    }
     const lines = source.split(/\r?\n/)
     const offset = Number(lines.map((line) => offsetTag.exec(line.trim())).find(Boolean)?.[1] ?? 0)
     let group: Row[] = []
@@ -411,25 +433,21 @@ export class LyricsDraft {
     return -1
   }
 
-  private setLineStart(index: number, ms: number) {
+  private setLineStart(index: number, ms: number, fromWord = false) {
     const row = this.rows[index]
     const before = this.previousTimed(index)
     const previous = this.rows[before]
     const end = this.end(index)
     if (!row || ms < 0 || ms <= (previous?.startMs ?? -1) || ms >= end || ms >= this.duration) return false
     const old = row.startMs
-    if (previous?.startMs != null && (previous.backing || previous.words.length)) {
-      const was = old ?? end
-      if ((previous.words.at(-1)?.startMs ?? -1) >= ms || (previous.backing?.endMs ?? 0) > ms) {
-        this.rows[before] = rescale(previous, previous.startMs, was, previous.startMs, ms)
-      }
+    if (previous?.startMs != null && (previous.words.at(-1)?.startMs ?? -1) >= ms) {
+      previous.words = rescale(previous, previous.startMs, old ?? end, previous.startMs, ms).words
     }
-    if (old !== null && ((row.words[0]?.startMs ?? end) < ms || (row.backing?.startMs ?? end) < ms)) {
-      this.rows[index] = rescale(row, old, end, ms, end)
-    } else {
-      row.startMs = ms
-      if (row.words[0] && row.words[0].startMs === old) row.words[0].startMs = ms
+    if (!fromWord && old !== null && row.words[0] && row.words[0].startMs < ms) {
+      row.words = rescale(row, old, end, ms, end).words
     }
+    row.startMs = ms
+    if (row.words[0]) row.words[0].startMs = ms
     return true
   }
 
@@ -440,7 +458,11 @@ export class LyricsDraft {
     const at = target.word === null ? null : target.word + Number(edge === 'end')
     const word = at === null ? undefined : part.words[at]
     const until = target.backing && row.backing ? row.backing.endMs : this.end(target.row)
-    if (at !== null && word) {
+    if (at === 0 && word && !target.backing) {
+      if (ms >= (part.words[1]?.startMs ?? until)) return false
+      return this.setLineStart(target.row, ms, true)
+    }
+    if (at !== null && at > 0 && word) {
       const before = part.words[at - 1]?.startMs
       if (
         ms < (before === undefined ? (part.startMs ?? 0) : before + 1) ||
@@ -453,14 +475,11 @@ export class LyricsDraft {
     if (target.backing && row.backing) {
       const bg = row.backing
       if (edge === 'start') {
-        if (ms < (row.startMs ?? 0) || ms >= bg.endMs) return false
-        if (bg.words[0] && (bg.words[0].startMs === bg.startMs || bg.words[0].startMs < ms)) {
-          if (ms >= (bg.words[1]?.startMs ?? bg.endMs)) return false
-          bg.words[0].startMs = ms
-        }
+        if (ms >= (bg.words[1]?.startMs ?? bg.endMs)) return false
+        if (bg.words[0]) bg.words[0].startMs = ms
         bg.startMs = ms
       } else {
-        if (ms > this.end(target.row) || ms <= (bg.words.at(-1)?.startMs ?? bg.startMs)) return false
+        if (ms <= (bg.words.at(-1)?.startMs ?? bg.startMs)) return false
         bg.endMs = ms
       }
       return true
@@ -486,37 +505,100 @@ export class LyricsDraft {
     for (let row = target.row + 1; row < this.rows.length; row++) {
       const line = this.rows[row]
       const part = backing ? line?.backing : line
-      if (!part?.text.trim()) continue
+      if (!part) continue
       return { target: { ...target, row, word: part.words.length ? 0 : null }, done: false }
     }
     return { target, done: true }
+  }
+
+  private moveMarkBoundary(index: number, ms: number) {
+    const row = this.rows[index]
+    if (!row) return false
+    // Keep document order when a new mark crosses an existing line boundary.
+    const before = this.rows.slice(0, index).filter((line) => line.startMs !== null)
+    const after = this.rows.slice(index + 1).filter((line) => line.startMs !== null)
+    if (ms < before.length || ms >= this.duration - after.length) return false
+    const changed = new Set([row])
+    row.startMs = ms
+    let boundary = ms
+    for (const line of before.toReversed()) {
+      if (line.startMs === null || line.startMs < boundary) break
+      line.startMs = --boundary
+      changed.add(line)
+    }
+    boundary = ms
+    for (const line of after) {
+      if (line.startMs === null || line.startMs > boundary) break
+      line.startMs = ++boundary
+      changed.add(line)
+    }
+    const timed = [...before, row, ...after]
+    for (const [at, line] of timed.entries()) {
+      const next = timed[at + 1]
+      if (!changed.has(line) && !(next && changed.has(next))) continue
+      const start = line.startMs ?? 0
+      const end = next?.startMs ?? this.duration
+      for (const item of line.words) item.startMs = Math.max(start, Math.min(end - 1, item.startMs))
+    }
+    return true
   }
 
   mark(target: Target, ms: number, continueWords = false) {
     const { row, word, backing } = target
     const segment = this.segment({ ...target, word: null })
     if (!segment || ms < 0 || ms >= this.duration) return null
-    // Once the line has ended, keep all remaining timestamps and advance to the next line.
-    if ((word !== null || continueWords) && ms >= segment.end) return this.nextWordTarget(target)
+    const bg = backing ? this.rows[row]?.backing : null
     if (word !== null) {
       const { part, start, end } = segment
-      if (!part.words[word] || start === null || ms < start || ms <= (part.words[word - 1]?.startMs ?? -1))
-        return null
-      const rest = part.words.slice(word).map((item) => item.text)
-      part.words.splice(word, rest.length, ...distribute(rest, ms, end))
-      if (rest.length === 1) return this.nextWordTarget(target)
+      const selected = part.words[word]
+      if (!selected || start === null) return null
+      const backingShift = bg && ms >= end ? ms - selected.startMs : null
+      if (bg) {
+        bg.startMs = Math.min(bg.startMs, ms)
+        if (ms >= end) bg.endMs = Math.min(this.duration, ms + Math.max(1, end - selected.startMs))
+      } else if (ms < start) {
+        if (!this.moveMarkBoundary(row, ms)) return null
+      } else if (ms >= end) {
+        const next = this.next(row)
+        const lastEnd = this.duration - this.rows.slice(next + 1).filter((line) => line.startMs !== null).length - 1
+        const until = Math.min(lastEnd, ms + Math.max(1, end - selected.startMs))
+        if (next < 0 || until <= ms || !this.moveMarkBoundary(next, until)) return null
+      }
+      if (word === 0) part.startMs = ms
+      for (const item of part.words.slice(0, word)) item.startMs = Math.min(item.startMs, ms)
+      const rest = part.words.slice(word)
+      const until = bg?.endMs ?? this.end(row)
+      const moved = backingShift === null
+        ? distribute(rest.map((item) => item.text), ms, until)
+        : rest.map((item) => ({ ...item, startMs: Math.min(until - 1, item.startMs + backingShift) }))
+      part.words.splice(word, rest.length, ...moved)
+      if (word === part.words.length - 1) return this.nextWordTarget(target)
       return { target: { ...target, word: word + 1 }, done: false }
     }
-    if (continueWords) return this.adjust(target, 'start', ms) ? this.nextWordTarget(target) : null
-    if (backing) return this.adjust(target, 'start', ms) ? { target, done: true } : null
+    if (bg) {
+      const { startMs, endMs } = bg
+      if (ms >= endMs) bg.endMs = Math.min(this.duration, ms + Math.max(1, endMs - startMs))
+      bg.startMs = ms
+      if (bg.words.some((item) => item.startMs < ms)) {
+        bg.words = distribute(bg.words.map((item) => item.text), ms, bg.endMs)
+      } else if (bg.words[0]) {
+        bg.words[0].startMs = ms
+      }
+      return continueWords ? this.nextWordTarget(target) : { target, done: true }
+    }
     const empty = this.rows.every((item) => !item.text.trim() && !item.backing)
-    if (empty && segment.start !== null) {
+    if (empty && segment.start !== null && !this.rows[row + 1]) {
       if (ms <= segment.start || ms >= segment.end) return null
       return { target: this.insert(row + 1, ms), done: false }
     }
-    if (!this.setLineStart(row, ms)) return null
-    const next = this.rows.findIndex((item, index) => index > row && !!item.text.trim())
-    return { target: next < 0 ? target : lineTarget(next), done: !empty && next < 0 }
+    if (!this.setLineStart(row, ms)) {
+      if (!this.moveMarkBoundary(row, ms)) return null
+      const first = segment.part.words[0]
+      if (first) first.startMs = ms
+    }
+    if (continueWords) return this.nextWordTarget(target)
+    const next = this.rows[row + 1] ? lineTarget(row + 1) : null
+    return { target: next ?? target, done: !empty && !next }
   }
 }
 

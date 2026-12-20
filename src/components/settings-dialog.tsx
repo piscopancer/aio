@@ -84,7 +84,7 @@ export function SettingsDialog({ children }: { children: ReactNode }) {
       }}
     >
       <DialogTrigger asChild>{children}</DialogTrigger>
-      <DialogContent aria-describedby={undefined} className="h-[calc(100dvh-4rem)] max-w-2xl bg-background">
+      <DialogContent expandable aria-describedby={undefined} className="h-[calc(100dvh-4rem)] max-w-2xl bg-background">
         <DialogHeader heading="Settings" />
         {view !== undefined && <SettingsTabs active={view.tab} onChange={(tab) => update(() => ({ tab }))} />}
       </DialogContent>

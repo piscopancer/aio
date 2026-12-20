@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="currentColor">
+  <mask id="blossom-cutout-core-drop" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+    <g transform="translate(32 32)">
+      <g id="blossom-cutout-core-drop-petal">
+        <path d="M0-2C-4-9-11.7-14-11.7-20.8C-11.7-26.4-8.1-30.8-4-30.8C-2.8-30.8-1.8-30.3 0-30.3S2.8-30.8 4-30.8C8.1-30.8 11.7-26.4 11.7-20.8C11.7-14 4-9 0-2Z" fill="white"/>
+        <path d="M0 0V-22" fill="none" stroke="black" stroke-width="1.8"/>
+        <circle fill="black" cx="0" cy="-22" r="2.4"/>
+        <g id="blossom-cutout-core-drop-side">
+          <path d="M0 0Q0-9 4.6-15" fill="none" stroke="black" stroke-width="1.2"/>
+          <circle fill="black" cx="4.6" cy="-15" r="1.5"/>
+        </g>
+        <use href="#blossom-cutout-core-drop-side" transform="scale(-1 1)"/>
+      </g>
+      <use href="#blossom-cutout-core-drop-petal" transform="rotate(72)"/>
+      <use href="#blossom-cutout-core-drop-petal" transform="rotate(144)"/>
+      <use href="#blossom-cutout-core-drop-petal" transform="rotate(216)"/>
+      <use href="#blossom-cutout-core-drop-petal" transform="rotate(288)"/>
+    </g>
+    <circle fill="black" cx="32" cy="32" r="11"/>
+  </mask>
+  <rect width="64" height="64" mask="url(#blossom-cutout-core-drop)"/>
+  <circle cx="32" cy="32" r="9"/>
+</svg>

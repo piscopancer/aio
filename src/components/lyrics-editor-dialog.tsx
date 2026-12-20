@@ -12,6 +12,7 @@ import {
   MinusIcon,
   ScissorsIcon,
   MicVocalIcon,
+  PanelRightIcon,
   PlayIcon,
   PlusIcon,
   Redo2Icon,
@@ -21,7 +22,9 @@ import {
   Undo2Icon,
   WholeWordIcon,
 } from 'lucide-react'
+import { easeInOut } from 'motion/react'
 import {
+  type ComponentProps,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
@@ -37,10 +40,11 @@ import {
   useRef,
   useState,
 } from 'react'
+import { create } from 'zustand'
 import type { Track } from '@/bindings'
 import { Cover } from '@/components/cover'
 import { VolumeControl } from '@/components/player-bar'
-import { PlayerSlider, useSliderDraft } from '@/components/player-slider'
+import { PlayerSlider } from '@/components/player-slider'
 import { PlayerTrackText } from '@/components/player-track-text'
 import { credit, MS_PER_SECOND } from '@/lib/format'
 import { PreviewIcon } from '@/components/found-song-row'
@@ -48,8 +52,8 @@ import { Hint } from '@/components/hint'
 import { Halftone } from '@/components/halftone'
 import { HintIconButton } from '@/components/hint-icon-button'
 import { LrcEditor } from '@/components/lrc-editor'
-import { FindLyricsDialog, lyricsPreviewDialogClass } from '@/components/find-lyrics-dialog'
-import { type LyricCursor, LyricProgress, paintLyrics } from '@/components/lyric-progress'
+import { FindLyricsDialog, LyricsPreview, lyricsPreviewDialogClass } from '@/components/find-lyrics-dialog'
+import { type LyricCursor, LyricProgress, createLyricPainter } from '@/components/lyric-progress'
 import { SeekBar } from '@/components/seek-bar'
 import { Button } from '@/components/ui/button'
 import { SelectionCheckbox } from '@/components/ui/checkbox'
@@ -67,6 +71,7 @@ import {
   type WordSelection,
   formatTime,
   lineTarget,
+  lyricProgress,
   parseTime,
 } from '@/lib/lrc'
 import { SEEK_STEP_SECONDS } from '@/lib/player'
@@ -74,23 +79,28 @@ import {
   beginChapterPreview,
   editorPosition,
   pausePreview,
-  playChapterPreview,
+  playLyricsPreview,
   seekPreview,
   setEditorPreviewRate,
+  usePausedPreviewPosition,
   usePreview,
 } from '@/lib/preview'
 import { useShortcutOverride } from '@/lib/shortcuts'
 import { cn } from '@/lib/utils'
 
-const boundaryStepSeconds = 10
+const useLyricsPreviewVisible = create<boolean>(() => true)
 const wordLayouts = [
   { value: 'inline', label: 'Inline', icon: ListMinusIcon },
   { value: 'stacked', label: 'Stacked', icon: ListTreeIcon },
 ] as const
 const undoKeys = ['Ctrl', 'Z'] as const
 const redoKeys = [undoKeys[0], 'Shift', undoKeys[1]] as const
-const stepMs = (shift: boolean) => (shift ? STEP_MS * 10 : STEP_MS)
-const toolClass = 'h-9 justify-start rounded-md px-2 hover:bg-foreground/5'
+const stepMs = (shift: boolean) => (shift ? 100 : 50)
+const toolbarGroupClass = 'flex items-center gap-0.5'
+const toolbarItemClass =
+  'h-10 rounded-md bg-(--button-secondary-background) text-foreground first:rounded-l-[1.25rem] last:rounded-r-[1.25rem] hover:bg-foreground/10'
+const toolbarIconClass = cn(toolbarItemClass, 'w-10')
+const toolbarLabelClass = cn(toolbarItemClass, 'flex items-center gap-2 px-3 text-sm font-semibold')
 type Song = { track: Track }
 type LineCaret = { range: Range; editor: HTMLDivElement } & ({ text: string } | { words: WordSelection })
 type FieldTarget = Target & { inStack?: boolean; continueWords?: boolean }
@@ -112,6 +122,8 @@ export function LyricsEditorDialog({
   const pendingCaret = useRef<PendingCaret>(null)
   const [{ text, draft }, setSnapshot] = useState(() => ({ text: value, draft: new LyricsDraft(value, durationMs) }))
   const [sync, setSync] = useState(true)
+  const previewVisible = useLyricsPreviewVisible()
+  const showPreview = sync && previewVisible
   const [follow, setFollow] = useState(false)
   const [wordLayout, setWordLayout] = useState<(typeof wordLayouts)[number]>(wordLayouts[0])
   const stacked = wordLayout.value === 'stacked'
@@ -122,8 +134,7 @@ export function LyricsEditorDialog({
   const [wordTiming, setWordTiming] = useState(false)
   const [done, setDone] = useState(false)
   const [cursor, setCursor] = useState(0)
-  const loaded = usePreview((state) => state.selection?.source === 'chapters' && state.selection.trackId === trackId)
-  const playing = usePreview((state) => loaded && state.status === 'playing')
+  const loaded = usePreview((state) => state.selection?.source === 'lyrics' && state.selection.trackId === trackId)
   const seek = loaded ? seekPreview : setCursor
   const playback = { track, cursor, loaded, seek }
   function setText(source: string) {
@@ -158,7 +169,7 @@ export function LyricsEditorDialog({
     if (sync) setText(source)
   }
 
-  useEffect(() => beginChapterPreview(trackId, { fades: false }), [trackId])
+  useEffect(() => beginChapterPreview(trackId, 'lyrics'), [trackId])
 
   useEffect(() => {
     const editor = view.current
@@ -181,7 +192,8 @@ export function LyricsEditorDialog({
     const editor = view.current
     if (!editor) return
     const source = editor.state.doc.toString()
-    const next = new LyricsDraft(source, durationMs)
+    // A blur can commit another edit before React delivers the updated snapshot.
+    const next = new LyricsDraft(source === text ? draft : source, durationMs)
     const before = next.serialize()
     action(next)
     const insert = next.serialize()
@@ -283,7 +295,6 @@ export function LyricsEditorDialog({
     sync && target.word !== null && (wordTiming || caret === 'boundary') && active?.start != null
       ? {
           start: active.start,
-          min: before ? before.startMs + 1 : (active.part.startMs ?? 0),
           end: active.end,
           onJoin: before ? () => join(target) : undefined,
         }
@@ -330,44 +341,48 @@ export function LyricsEditorDialog({
           </TabsList>
         </Tabs>
       )}
-      <HintIconButton
-        type="button"
-        aria-label="Undo"
-        keys={undoKeys}
-        disabled={!available.undo}
-        onClick={() => history(undo)}
-      >
-        <Undo2Icon />
-      </HintIconButton>
-      <HintIconButton
-        type="button"
-        aria-label="Redo"
-        keys={redoKeys}
-        disabled={!available.redo}
-        onClick={() => history(redo)}
-      >
-        <Redo2Icon />
-      </HintIconButton>
-
-      {sync && active && row && (
-        <Button
+      <div className={toolbarGroupClass}>
+        <HintIconButton
           type="button"
-          variant="ghost"
-          size="sm"
-          className={toolClass}
-          disabled={row.startMs === null || !!row.backing}
-          onClick={() => change((next) => select(next.addBacking(target.row), true))}
+          className={toolbarIconClass}
+          aria-label="Undo"
+          keys={undoKeys}
+          disabled={!available.undo}
+          onClick={() => history(undo)}
         >
-          <MicVocalIcon /> Backing
-        </Button>
-      )}
-      <PreviewSpeed />
-      {sync && (
-        <label className="flex h-9 cursor-pointer items-center gap-2 px-2 text-sm font-semibold">
-          <SelectionCheckbox checked={follow} onCheckedChange={(value) => setFollow(value === true)} />
-          Follow
-        </label>
-      )}
+          <Undo2Icon />
+        </HintIconButton>
+        <HintIconButton
+          type="button"
+          className={toolbarIconClass}
+          aria-label="Redo"
+          keys={redoKeys}
+          disabled={!available.redo}
+          onClick={() => history(redo)}
+        >
+          <Redo2Icon />
+        </HintIconButton>
+      </div>
+      <div className={toolbarGroupClass}>
+        {sync && active && row && (
+          <Button
+            type="button"
+            variant="ghost"
+            className={toolbarLabelClass}
+            disabled={row.startMs === null || !!row.backing}
+            onClick={() => change((next) => select(next.addBacking(target.row), true))}
+          >
+            <MicVocalIcon /> Backing
+          </Button>
+        )}
+        <PreviewSpeed />
+        {sync && (
+          <label className={cn(toolbarLabelClass, 'cursor-pointer')}>
+            <SelectionCheckbox checked={follow} onCheckedChange={(value) => setFollow(value === true)} />
+            Follow
+          </label>
+        )}
+      </div>
       <div className="ml-auto flex items-center gap-2">
         <TokenizeDialog
           {...previewProps}
@@ -378,6 +393,17 @@ export function LyricsEditorDialog({
           duration={durationMs}
         />
         <FindLyricsDialog {...previewProps} track={track} onSeek={seek} />
+        {sync && (
+          <HintIconButton
+            type="button"
+            aria-label="Preview"
+            aria-pressed={previewVisible}
+            variant={previewVisible ? 'secondary' : 'ghost'}
+            onClick={() => useLyricsPreviewVisible.setState(!previewVisible)}
+          >
+            <PanelRightIcon />
+          </HintIconButton>
+        )}
       </div>
     </div>
   )
@@ -390,7 +416,8 @@ export function LyricsEditorDialog({
       }}
     >
       <DialogContent
-        className="h-[calc(100dvh-4rem)] w-[calc(100dvw-2rem)] max-w-6xl"
+        expandable
+        className={cn('h-[calc(100dvh-4rem)] w-[calc(100dvw-2rem)]', showPreview ? 'max-w-[108rem]' : 'max-w-6xl')}
         onKeyDown={(event) => {
           if (event.ctrlKey && !event.altKey && !event.metaKey && event.code === `Key${undoKeys[1]}`) {
             if (event.defaultPrevented || event.nativeEvent.isComposing) return
@@ -429,7 +456,7 @@ export function LyricsEditorDialog({
         >
           <DialogHeader heading={label} className="items-center py-4" />
           {tools}
-          <div className="relative flex min-h-0 flex-1">
+          <div data-lyrics-workspace="" className="relative flex min-h-0 flex-1">
             <TabsContent
               forceMount
               inert={!sync}
@@ -450,7 +477,7 @@ export function LyricsEditorDialog({
                   stacked={stacked}
                   centerLine={centerLine}
                   pendingCaret={pendingCaret}
-                  follow={follow && playing}
+                  follow={follow}
                   visible={sync}
                   draft={draft}
                   target={target}
@@ -500,14 +527,14 @@ export function LyricsEditorDialog({
                     sideOffset={8}
                     hideWhenDetached
                     className="p-1 shadow-lg [&_button]:transition-colors"
-                    updatePositionStrategy="always"
                     onOpenAutoFocus={(event) => {
                       if (wordTiming || splitLine || selectedWords) event.preventDefault()
                     }}
                     onInteractOutside={(event) => {
                       if (
-                        event.target instanceof HTMLElement &&
-                        (event.target.isContentEditable || event.target.hasAttribute('data-boundary'))
+                        (event.target instanceof HTMLElement &&
+                          (event.target.isContentEditable || event.target.hasAttribute('data-boundary'))) ||
+                        (event.target instanceof Element && event.target.closest('[data-mark]'))
                       )
                         event.preventDefault()
                     }}
@@ -533,7 +560,9 @@ export function LyricsEditorDialog({
                         duration={durationMs}
                         getPosition={getPosition}
                         onApply={(edge, ms) => {
-                          if (ms !== boundary[edge]) change((next) => next.adjust(target, edge, ms))
+                          if (ms !== boundary[edge] || (edge === 'start' && target.word === 0 && active?.part.startMs !== ms)) {
+                            change((next) => next.adjust(target, edge, ms))
+                          }
                         }}
                       />
                     ) : (
@@ -542,8 +571,8 @@ export function LyricsEditorDialog({
                   </PopoverContent>
                 )}
               </Popover>
-              {sync && active && row && <MarkButton done={done} onMark={mark} />}
             </TabsContent>
+            {sync && active && row && <MarkButton done={done} onMark={mark} />}
             <TabsContent forceMount value="text" className="flex min-h-0 min-w-0 flex-col data-[state=inactive]:hidden">
               <LrcEditor
                 label={label}
@@ -554,6 +583,11 @@ export function LyricsEditorDialog({
                 onChange={documentChanged}
               />
             </TabsContent>
+            {showPreview && (
+              <div className="mr-4 mb-1 flex w-1/4 shrink-0 overflow-hidden rounded-lg bg-surface">
+                <LyricsPreview draft={draft} text={text} clock={getPosition} onSeek={seek} />
+              </div>
+            )}
           </div>
         </Tabs>
         <Transport {...playback} onCenter={sync ? () => centerLine.current?.() : undefined} />
@@ -566,6 +600,7 @@ const rateStep = 0.25
 const normalRate = 1
 const minRate = 0.25
 const maxRate = 2
+const widestRateLabel = `×${maxRate - rateStep}`
 
 // Each side gets half the track, even though there are fewer slow speeds.
 function rateSpan(direction: number) {
@@ -575,7 +610,8 @@ function rateSpan(direction: number) {
 function PreviewSpeed() {
   const [rate, setRate] = useState(normalRate)
   const offset = rate - normalRate
-  const [position, setDraft] = useSliderDraft(1 + offset / rateSpan(offset))
+  const position = 1 + offset / rateSpan(offset)
+  const [sliding, setSliding] = useState(false)
   const label = `×${rate}`
 
   function apply(next: number) {
@@ -586,12 +622,14 @@ function PreviewSpeed() {
 
   function setPosition(value: number) {
     const delta = value - 1
-    apply(normalRate + Math.round((delta * rateSpan(delta)) / rateStep) * rateStep)
+    const steps = (normalRate + delta * rateSpan(delta) - rate) / rateStep
+    // Click the nearest stop, but wait for a full step when dragging in either direction.
+    apply(rate + (sliding ? Math.trunc(steps) : Math.round(steps)) * rateStep)
   }
 
   return (
     <div
-      className="flex shrink-0 items-center gap-2 px-2 text-xs font-bold text-muted-foreground"
+      className={cn(toolbarLabelClass, 'grid shrink-0 grid-cols-[max-content_4rem]')}
       onKeyDownCapture={(event) => {
         const { key } = event
         if (key === 'ArrowLeft' || key === 'ArrowDown') apply(rate - rateStep)
@@ -603,15 +641,21 @@ function PreviewSpeed() {
         event.stopPropagation()
       }}
     >
-      <span className="w-9 text-right tabular-nums">{label}</span>
+      <span aria-hidden className="invisible col-start-1 row-start-1 tabular-nums">{widestRateLabel}</span>
       <PlayerSlider
         aria-label={`Playback speed ${label}`}
-        className="w-24 [&_[data-slot=slider-range]]:hidden [&_[data-slot=slider-thumb]]:opacity-100"
+        className="col-span-2 col-start-1 row-start-1 h-full [&_[data-slot=slider-range]]:hidden"
+        thumbContent={
+          <span className="block text-center font-mono text-xs" style={{ width: `${widestRateLabel.length}ch` }}>
+            {label}
+          </span>
+        }
+        thumbHint={sliding ? label : null}
         max={2}
         step={0.01}
         value={position}
         applyWhileDragging
-        onDraftChange={setDraft}
+        onDraftChange={(draft) => setSliding(draft !== null)}
         onApply={setPosition}
       />
     </div>
@@ -678,7 +722,8 @@ function TokenizeDialog({
 
 function TokenPreview({ draft, clock }: { draft: LyricsDraft; clock: () => number }) {
   const list = useRef<HTMLDivElement>(null)
-  const pausedPosition = usePreview((state) => (state.status === 'playing' ? null : state.positionMs))
+  const paint = useRef<((ms: number) => void) | null>(null)
+  const pausedPosition = usePausedPreviewPosition()
   const lines = useMemo(
     () => draft.rows.flatMap((row, index) => {
       const main = { line: row, end: draft.end(index), backing: false }
@@ -689,18 +734,37 @@ function TokenPreview({ draft, clock }: { draft: LyricsDraft; clock: () => numbe
   useLayoutEffect(() => {
     const rows = list.current?.children
     if (!rows) return
-    let frame = 0
-    let previous: number | undefined
-    const tick = () => {
-      const ms = clock()
-      lines.forEach(({ line, end }, index) => {
-        if (line.startMs === null) return
-        if (previous !== undefined && Math.max(ms, previous) < line.startMs) return
-        if (previous !== undefined && Math.min(ms, previous) >= end) return
-        const row = rows[index]
-        if (row) paintLyrics(row, ms)
-      })
+    const passages = lines.flatMap(({ line, end }, index) => {
+      const row = rows[index]
+      return row && line.startMs !== null ? [{ start: line.startMs, end, paint: createLyricPainter(row) }] : []
+    })
+    let active = passages
+    let previous = -Infinity
+    let next = -Infinity
+    paint.current = (ms) => {
+      if (ms < previous || ms >= next) {
+        next = Infinity
+        active = passages.filter(({ start, end, paint }) => {
+          if (ms < start) next = Math.min(next, start)
+          else if (ms < end) {
+            next = Math.min(next, end)
+            return true
+          }
+          if ((previous < end && ms >= end) || (previous >= start && ms < start)) paint(ms)
+          return false
+        })
+      }
+      for (const passage of active) passage.paint(ms)
       previous = ms
+    }
+    return () => {
+      paint.current = null
+    }
+  }, [lines])
+  useLayoutEffect(() => {
+    let frame = 0
+    const tick = () => {
+      paint.current?.(clock())
       if (pausedPosition === null) frame = requestAnimationFrame(tick)
     }
     tick()
@@ -728,27 +792,28 @@ function TokenPreview({ draft, clock }: { draft: LyricsDraft; clock: () => numbe
   )
 }
 
+type EditorPlayback = Song & {
+  cursor: number
+  loaded: boolean
+  seek: (ms: number) => void
+}
+
 function Transport({
   track,
   cursor,
   loaded,
   seek,
   onCenter,
-}: Song & {
-  cursor: number
-  loaded: boolean
-  seek: (ms: number) => void
-  onCenter?: (() => void) | undefined
-}) {
+}: EditorPlayback & { onCenter?: (() => void) | undefined }) {
   const { id: trackId, durationMs } = track
-  const { positionMs, status } = usePreview()
+  const status = usePreview((state) => state.status)
   function skip(direction: -1 | 1) {
     const position = editorPosition(trackId, cursor)
     seek(Math.min(durationMs, Math.max(0, position + direction * SEEK_STEP_SECONDS * MS_PER_SECOND)))
   }
   function toggle() {
     if (loaded && status !== 'paused') pausePreview()
-    else void playChapterPreview(trackId, cursor)
+    else void playLyricsPreview(trackId, cursor)
   }
   useShortcutOverride('togglePlayback', toggle)
   return (
@@ -787,21 +852,14 @@ function Transport({
         {onCenter && (
           <HintIconButton
             type="button"
-            className="absolute top-0 right-0 hover:bg-foreground/10 lg:right-10"
+            className="absolute top-0 right-15 hover:bg-foreground/10"
             aria-label="Center current line"
             onClick={onCenter}
           >
             <LocateFixedIcon />
           </HintIconButton>
         )}
-        <SeekBar
-          aria-label="Preview position"
-          durationMs={durationMs}
-          step={STEP_MS}
-          formatPosition={formatTime}
-          positionMs={loaded ? Math.round(positionMs) : cursor}
-          onSeek={seek}
-        />
+        <EditorSeekBar track={track} loaded={loaded} cursor={cursor} seek={seek} />
       </div>
       <div className="justify-self-end">
         <VolumeControl showShortcut={false} />
@@ -810,10 +868,42 @@ function Transport({
   )
 }
 
+function EditorSeekBar({ track, loaded, cursor, seek }: EditorPlayback) {
+  const position = usePreview((state) => (loaded ? Math.round(state.positionMs) : cursor))
+  return (
+    <SeekBar
+      aria-label="Preview position"
+      durationMs={track.durationMs}
+      step={STEP_MS}
+      formatPosition={formatTime}
+      positionMs={position}
+      onSeek={seek}
+    />
+  )
+}
+
 function MarkButton({ done, onMark }: { done: boolean; onMark: () => void }) {
   const loading = usePreview((state) => state.status === 'loading')
+  const disabled = done || loading
+  const button = useRef<HTMLButtonElement>(null)
+  // A :has() on the entire Sync tab invalidates every row as the virtual list scrolls.
+  useLayoutEffect(() => {
+    const mark = button.current
+    const sync = mark?.closest('[data-lyrics-workspace]')?.querySelector('[data-lyrics-sync]')
+    if (!mark || !sync || disabled) return
+    const show = () => sync.setAttribute('data-mark-hover', '')
+    const hide = () => sync.removeAttribute('data-mark-hover')
+    if (mark.matches(':hover')) show()
+    mark.addEventListener('mouseenter', show)
+    mark.addEventListener('mouseleave', hide)
+    return () => {
+      mark.removeEventListener('mouseenter', show)
+      mark.removeEventListener('mouseleave', hide)
+      hide()
+    }
+  }, [disabled])
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10">
+    <div className="pointer-events-none absolute inset-x-4 bottom-1 z-10 overflow-hidden rounded-b-lg">
       <Halftone isolated className="z-0 text-card" />
       <div className="relative z-10 flex w-full justify-center bg-card/50 py-4">
         <HintIconButton
@@ -822,8 +912,9 @@ function MarkButton({ done, onMark }: { done: boolean; onMark: () => void }) {
           variant="default"
           className="pointer-events-auto size-10"
           aria-label="Mark"
+          ref={button}
           data-mark=""
-          disabled={done || loading}
+          disabled={disabled}
           onClick={onMark}
         >
           <CircleDotIcon className="size-5" />
@@ -850,7 +941,6 @@ function JoinButton({ onJoin, preserveSelection }: { onJoin: () => void; preserv
 
 function BoundaryEditor({
   start,
-  min,
   splitButton,
   onJoin,
   end,
@@ -859,7 +949,6 @@ function BoundaryEditor({
   onApply,
 }: {
   start: number
-  min: number
   splitButton: ReactNode
   onJoin: (() => void) | undefined
   end: number
@@ -867,36 +956,15 @@ function BoundaryEditor({
   getPosition: () => number
   onApply: ApplyTime
 }) {
-  const allowed = (ms: number) => ms >= min && ms < end && ms <= duration
-  function jump(direction: -1 | 1) {
-    const step = boundaryStepSeconds * MS_PER_SECOND
-    if (end - min <= step) return null
-    const ms = start + direction * step
-    return (
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        className={toolClass}
-        disabled={!allowed(ms)}
-        onClick={() => onApply('start', ms)}
-      >
-        {direction < 0 ? '−' : '+'}
-        {boundaryStepSeconds} s
-      </Button>
-    )
-  }
   const joinButton = onJoin && <JoinButton onJoin={onJoin} />
   if (!splitButton) return joinButton
   return (
     <div className="flex items-center gap-1">
       {splitButton}
       {joinButton}
-      {jump(-1)}
-      <div className="w-88 rounded-md bg-surface ring-1 ring-surface">
+      <div className="w-88">
         <TimeControl getPosition={getPosition} duration={duration} value={start} end={end} apply={onApply} />
       </div>
-      {jump(1)}
     </div>
   )
 }
@@ -928,27 +996,26 @@ function TimeControl({
   const endRef = useRef<HTMLInputElement>(null)
   const [draft, setDraft] = useState<{ edge: Edge; text: string } | null>(null)
   const [shift, setShift] = useState(false)
-  const [hovered, setHovered] = useState(false)
-  useEffect(() => {
-    if (!hovered) return
-    const syncShift = (event: KeyboardEvent) => {
-      if (event.key === 'Shift') setShift(event.shiftKey)
-    }
-    const reset = () => setShift(false)
-    window.addEventListener('keydown', syncShift, true)
-    window.addEventListener('keyup', syncShift, true)
-    window.addEventListener('blur', reset)
-    return () => {
-      window.removeEventListener('keydown', syncShift, true)
-      window.removeEventListener('keyup', syncShift, true)
-      window.removeEventListener('blur', reset)
-    }
-  }, [hovered])
+  const hover = useRef<AbortController | null>(null)
+  useEffect(() => () => hover.current?.abort(), [])
 
-  function step(input: HTMLInputElement, edge: Edge, direction: 1 | -1, shiftKey = false) {
+  function watchShift(event: ReactPointerEvent<HTMLDivElement>) {
+    setShift(event.shiftKey)
+    if (hover.current) return
+    hover.current = new AbortController()
+    const options = { capture: true, signal: hover.current.signal }
+    const syncShift = (key: KeyboardEvent) => {
+      if (key.key === 'Shift') setShift(key.shiftKey)
+    }
+    window.addEventListener('keydown', syncShift, options)
+    window.addEventListener('keyup', syncShift, options)
+    window.addEventListener('blur', () => setShift(false), options)
+  }
+
+  function step(input: HTMLInputElement, edge: Edge, direction: 1 | -1, amount: number = STEP_MS) {
     const ms = parseTime(input.value.trim())
     if (ms === null) return
-    setTime(input, edge, ms + direction * stepMs(shiftKey))
+    setTime(input, edge, ms + direction * amount)
   }
 
   function setTime(input: HTMLInputElement, edge: Edge, ms: number) {
@@ -970,8 +1037,16 @@ function TimeControl({
     const wrapper = startRef.current?.parentElement
     if (!wrapper) return
     const handle = (event: WheelEvent) => wheel(event)
-    wrapper.addEventListener('wheel', handle, { passive: false })
-    return () => wrapper.removeEventListener('wheel', handle)
+    const listen = () => wrapper.addEventListener('wheel', handle, { passive: false })
+    const stop = () => wrapper.removeEventListener('wheel', handle)
+    if (wrapper.contains(document.activeElement)) listen()
+    wrapper.addEventListener('focusin', listen)
+    wrapper.addEventListener('focusout', stop)
+    return () => {
+      stop()
+      wrapper.removeEventListener('focusin', listen)
+      wrapper.removeEventListener('focusout', stop)
+    }
   }, [])
 
   const percent = (ms: number) => Math.min(100, (ms / Math.max(1, duration)) * 100)
@@ -997,7 +1072,7 @@ function TimeControl({
             if (!input) return
             input.focus()
             if (direction === 0) setTime(input, edge, getPosition())
-            else step(input, edge, direction, event.shiftKey)
+            else step(input, edge, direction, stepMs(event.shiftKey))
           }}
         >
           <Icon className={snap ? 'size-4' : 'size-5'} />
@@ -1063,13 +1138,15 @@ function TimeControl({
 
   return (
     <div
-      className={cn('relative min-w-0', timeGrid)}
-      onPointerEnter={(event) => {
-        setHovered(true)
-        setShift(event.shiftKey)
-      }}
+      className={cn(
+        'relative min-w-0 bg-surface ring-1 ring-surface',
+        timeGrid,
+        wordRow ? 'group-first/word:rounded-t-md group-last/word:rounded-b-md' : 'rounded-md',
+      )}
+      onPointerEnter={watchShift}
       onPointerLeave={() => {
-        setHovered(false)
+        hover.current?.abort()
+        hover.current = null
         setShift(false)
       }}
       onKeyDownCapture={(event) => setShift(event.shiftKey)}
@@ -1209,7 +1286,7 @@ function SyncRows({
   anchor,
   centerLine,
   pendingCaret,
-  follow,
+  follow: followEnabled,
   visible,
   draft,
   trackId,
@@ -1403,6 +1480,7 @@ function SyncRows({
     if (!moving) return
     const height = moving.offsetHeight
     const origin = moving.offsetTop
+    const stackLimit = stack ? stack.offsetHeight - height - origin : null
     setDragged(passage?.row ?? from)
     let to = from
     let y = startY
@@ -1417,7 +1495,7 @@ function SyncRows({
       frame = 0
       if (!scroll || !moving) return
       const distance = y - startY + scroll.scrollTop - top
-      const delta = stack ? Math.max(-origin, Math.min(distance, stack.offsetHeight - height - origin)) : distance
+      const delta = stackLimit === null ? distance : Math.max(-origin, Math.min(distance, stackLimit))
       moving.style.translate = `0 ${delta}px`
       if (stack) {
         to = Math.max(0, Math.min(elements.size - 1, from + Math.round(delta / height)))
@@ -1481,7 +1559,8 @@ function SyncRows({
     actions.current = { ...callbacks, fieldKey, backspace, startDrag }
   })
 
-  const pausedPosition = usePreview((state) => (!visible || state.status === 'playing' ? null : state.positionMs))
+  const pausedPosition = usePausedPreviewPosition(visible)
+  const follow = followEnabled && visible && pausedPosition === null
   const active = useRef(-1)
   const timed = useMemo(
     () => draft.rows.flatMap((row, index) => (row.startMs === null ? [] : [{ index, start: row.startMs }])),
@@ -1542,12 +1621,27 @@ function SyncRows({
     }
   }
 
+  const painter = useRef<ReturnType<typeof createRowPainter> | null>(null)
+  function paintRow(index: number, ms: number) {
+    const row = virtual.elementsCache.get(index)
+    if (!row) {
+      painter.current = null
+      return
+    }
+    if (!painter.current || painter.current.row !== row) {
+      const start = draft.rows[index]?.startMs
+      if (start == null) return
+      painter.current = createRowPainter(row, start, draft.end(index))
+    }
+    painter.current.paint(ms)
+  }
+
   // Newly mounted rows also need the paused frame when scrolling by hand.
   useLayoutEffect(() => {
+    painter.current = null
     if (!visible) return
     showPhase(active.current)
-    const row = virtual.elementsCache.get(active.current)
-    if (row) paintLyrics(row, editorPosition(trackId, cursor))
+    paintRow(active.current, editorPosition(trackId, cursor))
   }, [items, visible, trackId, cursor, draft, target, editing, measuredStacked])
 
   useEffect(() => {
@@ -1565,8 +1659,7 @@ function SyncRows({
         showPhase(index)
         if (follow && resumeTimer.current === null) centerRow(index)
       }
-      const row = virtual.elementsCache.get(index)
-      if (row) paintLyrics(row, ms)
+      paintRow(index, ms)
       if (pausedPosition === null) frame = requestAnimationFrame(tick)
     }
     tick()
@@ -1623,6 +1716,28 @@ function SyncRows({
   )
 }
 
+function createRowPainter(row: HTMLLIElement, start: number, end: number) {
+  const fill = row.querySelector<HTMLElement>('[data-line-fill]')
+  const words = createLyricPainter(row)
+  const fadeFraction = 0.1
+  let lastEdge = -1
+  return {
+    row,
+    paint(ms: number) {
+      if (fill) {
+        const progress = lyricProgress(ms, start, end)
+        fill.style.transform = `translateX(${(progress - 1) * 100}%)`
+        const edge = easeInOut(Math.min(1, Math.min(progress, 1 - progress) / fadeFraction))
+        if (edge !== lastEdge) {
+          fill.style.setProperty('--line-edge', String(edge))
+          lastEdge = edge
+        }
+      }
+      words(ms)
+    },
+  }
+}
+
 /** Keep the moving anchor outside the editable text so it can't affect the caret or saved lyrics. */
 function LyricAnchor({
   editor,
@@ -1672,15 +1787,15 @@ function LyricAnchor({
 
   return (
     <PopoverAnchor asChild>
-      <span ref={anchorRef} aria-hidden className="pointer-events-none absolute w-0" />
+      <span ref={anchorRef} aria-hidden className="pointer-events-none absolute w-px -translate-x-1/2" />
     </PopoverAnchor>
   )
 }
 
 function playFrom(trackId: Track['id'], startMs: number) {
   const { selection } = usePreview.getState()
-  if (selection?.source === 'chapters' && selection.trackId === trackId) seekPreview(startMs)
-  void playChapterPreview(trackId, startMs)
+  if (selection?.source === 'lyrics' && selection.trackId === trackId) seekPreview(startMs)
+  void playLyricsPreview(trackId, startMs)
 }
 
 function focusLyricField(event: ReactMouseEvent<HTMLDivElement>) {
@@ -1692,13 +1807,33 @@ function focusLyricField(event: ReactMouseEvent<HTMLDivElement>) {
 function lyricFieldClass(highlight: boolean, timed: boolean, backing: boolean) {
   return cn(
     'min-h-9 min-w-0 flex-1 cursor-text content-center text-left text-base font-semibold wrap-anywhere caret-primary outline-none select-text',
-    'rounded-sm px-1',
+    'rounded-md px-1',
     highlight ? 'bg-foreground/15' : 'hover:bg-foreground/5',
     timed &&
       'transition-opacity group-data-[phase=future]:opacity-35 group-data-[phase=future]:[--unsung:var(--foreground)] group-data-[phase=past]:opacity-65 group-data-[phase=past]:[--unsung:var(--foreground)]',
     backing && 'text-sm opacity-75',
   )
 }
+
+// Pass coordinates separately so moving the caret doesn't rebuild six tooltips per word.
+const RowTimeControl = memo(function RowTimeControl({
+  row,
+  backing,
+  word,
+  actions,
+  ...times
+}: Target & Pick<ComponentProps<typeof TimeControl>, 'value' | 'end' | 'duration'> & { actions: RefObject<RowActions> }) {
+  const item = { row, backing, word }
+  return (
+    <TimeControl
+      {...times}
+      wordRow={word !== null}
+      getPosition={() => actions.current.getPosition()}
+      onFocus={() => actions.current.select(item)}
+      apply={(edge, ms) => actions.current.onAdjust(item, edge, ms)}
+    />
+  )
+})
 
 function WordStack({
   passage,
@@ -1810,15 +1945,7 @@ function WordStack({
                 <LyricAnchor key={`anchor-${revisions[index] ?? 0}`} editor={editor} anchor={anchor} boundary={false} />
               )}
             </div>
-            <TimeControl
-              wordRow
-              getPosition={() => actions.current.getPosition()}
-              value={startMs}
-              end={wordEnd}
-              duration={duration}
-              onFocus={() => actions.current.select(item)}
-              apply={(edge, ms) => actions.current.onAdjust(item, edge, ms)}
-            />
+            <RowTimeControl {...item} actions={actions} value={startMs} end={wordEnd} duration={duration} />
             <HintIconButton
               type="button"
               aria-label="Delete word"
@@ -1947,13 +2074,12 @@ const SyncRow = memo(function SyncRow({
             />
           )}
         </div>
-        <TimeControl
-          getPosition={() => actions.current.getPosition()}
+        <RowTimeControl
+          {...here}
+          actions={actions}
           value={line.startMs}
           end={line.startMs === null ? null : end}
           duration={duration}
-          onFocus={() => actions.current.select(here)}
-          apply={(edge, ms) => actions.current.onAdjust(here, edge, ms)}
         />
         <HintIconButton
           type="button"
@@ -1994,10 +2120,19 @@ const SyncRow = memo(function SyncRow({
       data-row={index}
       className={cn(
         'group absolute inset-x-0 flex items-start border-b border-foreground/5 pl-2 hover:bg-surface-hover data-dragging:z-10 data-dragging:bg-surface-hover',
+        row.startMs !== null && 'isolate',
         selected && 'bg-secondary/60',
         last && 'border-b-0',
       )}
     >
+      {row.startMs !== null && (
+        <div aria-hidden className="pointer-events-none absolute inset-0 -z-10 overflow-clip group-data-[phase=past]:bg-foreground/2">
+          <div
+            data-line-fill=""
+            className="hidden size-full bg-foreground/2 will-change-transform after:absolute after:inset-y-0 after:right-0 after:border-r after:border-foreground/20 after:opacity-[var(--line-edge,0)] group-data-[phase=current]:block"
+          />
+        </div>
+      )}
       <button
         type="button"
         aria-label="Move line"

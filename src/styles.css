@@ -27,9 +27,12 @@
   inset-inline-end: calc((1 - var(--player-slider-progress)) * 100%);
 }
 
+[data-slot='player-slider'] :is([data-slot='slider-thumb'], [data-slot='slider-content-thumb']) {
+  outline: 2px solid var(--surface);
+}
+
 [data-slot='player-slider'] [data-slot='slider-thumb'] {
   inset-inline-start: calc(var(--player-slider-progress) * (100% - var(--slider-thumb-size)) + var(--slider-thumb-size) / 2);
-  outline: 2px solid var(--surface);
   scale: 0.75;
 }
 
@@ -213,7 +216,7 @@
   }
 }
 
-[data-lyrics-sync]:has([data-mark]:enabled:hover) {
+[data-lyrics-sync][data-mark-hover] {
   [data-mark-target='text'],
   [data-mark-target='line'] {
     background-image: linear-gradient(to right, var(--primary), var(--foreground)) !important;
@@ -232,43 +235,73 @@
   }
 }
 
+.lyric-word,
 .lyric-letter {
-  --lyric-wave-radius: 4;
-  --lyric-light-radius: 6;
-  /* Follow the shared wave up to the peak, then decay at the letter's own pace. */
-  --lyric-rise: max(0, var(--lyric-index) - var(--lyric-position, calc(-1 * var(--lyric-light-radius))));
-  --lyric-fall: max(0, (var(--lyric-time-ms, var(--lyric-peak-ms)) - var(--lyric-peak-ms)) / max(1, var(--lyric-letter-ms)));
-  --lyric-position-offset: calc(var(--lyric-rise) - var(--lyric-fall));
-  --lyric-distance: calc(var(--lyric-position-offset) / var(--lyric-wave-radius));
-  --lyric-angle: calc(clamp(-1, var(--lyric-distance), 1) * 90deg);
-  --lyric-light-angle: calc(clamp(-1, var(--lyric-position-offset) / var(--lyric-light-radius), 1) * 90deg);
-  --lyric-letter-brightness: cos(max(0deg, var(--lyric-light-angle)));
-  color: color-mix(in oklab, var(--foreground) calc(45% + 55% * var(--lyric-letter-brightness)), transparent);
+  display: inline-block;
+  --lyric-elapsed-ms: calc(var(--lyric-time-ms, 0) - var(--lyric-start-ms));
+  --lyric-since-end: calc(var(--lyric-elapsed-ms) - var(--lyric-duration-ms));
+  --fill: clamp(0, var(--lyric-elapsed-ms) / max(1, var(--lyric-duration-ms)), 1);
+}
+
+.lyric-letter {
+  --lyric-before: calc(1 - var(--fill));
+  --lyric-after: clamp(0, var(--lyric-since-end) / var(--lyric-tail-ms), 1);
+  --lyric-wave: calc((1 + cos((var(--lyric-before) + var(--lyric-after)) * 180deg)) / 2);
+  --lyric-release: clamp(0, (var(--lyric-time-ms, 0) - var(--lyric-end-ms)) / var(--lyric-release-ms), 1);
+  --lyric-fade: calc((1 + cos(var(--lyric-release) * 180deg)) / 2);
+  --lyric-dim: calc(15% * (1 - var(--lyric-wave)) + 20% * (1 - cos(var(--lyric-before) * 180deg)));
+  color: color-mix(in oklab, var(--foreground) calc(100% - var(--lyric-dim) * var(--lyric-fade)), transparent);
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .lyric-letter {
+  .lyric-sustained {
     display: inline-block;
-    --lyric-wave: cos(var(--lyric-angle));
-    --lyric-letter-lift: calc(var(--lyric-wave) * var(--lyric-wave) * var(--lyric-wave));
-    /* A letter held for 40–240 ms grows by 6–24% at the crest of the wave. */
-    --lyric-intensity: clamp(0, (var(--lyric-letter-ms) - 40) / (240 - 40), 1);
+    --lyric-accent: 0;
+    --lyric-word-shadow: 0 0 0.22em color-mix(in oklab, var(--foreground) calc(20% * var(--lyric-accent)), transparent);
+    transform-origin: center bottom;
+    scale: calc(1 + 0.04 * var(--lyric-accent));
+  }
+
+  .lyric-word,
+  .lyric-letter {
+    --lyric-drop: clamp(0, var(--lyric-since-end) / var(--lyric-drop-ms), 1);
+    --lyric-shrink: clamp(0,
+      (var(--lyric-since-end) - var(--lyric-shrink-delay-ms)) /
+      (var(--lyric-release-ms) - var(--lyric-shrink-delay-ms)), 1);
+    /* Height peaks first, so words and letters stay enlarged as they descend. */
+    --lyric-lift: calc((cos(var(--lyric-drop) * 180deg) - cos(min(1, var(--fill) / 0.8) * 180deg)) / 2);
+    --lyric-growth: calc((cos(var(--lyric-shrink) * 180deg) - cos(var(--fill) * 180deg)) / 2);
+    --lyric-blended-motion: calc((var(--lyric-lift) + var(--lyric-growth)) / 2);
+    --lyric-glow-opacity: calc((25% + 75% * var(--lyric-intensity)) * var(--lyric-blended-motion));
+    --lyric-shadow: 0 0 var(--lyric-glow-radius) color-mix(in oklab, var(--foreground) var(--lyric-glow-opacity), transparent);
+  }
+
+  .lyric-word {
+    --lyric-intensity: clamp(0, var(--lyric-duration-ms) / var(--lyric-long-ms), 1);
+    --lyric-glow-radius: calc(0.1em + 0.2em * var(--lyric-intensity));
+    text-shadow: var(--lyric-shadow);
+    transform: translateY(calc((-0.04em - 0.12em * var(--lyric-intensity)) * var(--lyric-lift)))
+      scale(calc(1 + (0.025 + 0.075 * var(--lyric-intensity)) * var(--lyric-growth)));
+  }
+
+  .lyric-letter {
+    /* A letter held for 40–240 ms grows by 10–30% at the crest of the wave. */
+    --lyric-intensity: clamp(0, (var(--lyric-duration-ms) - 40) / (240 - 40), 1);
     --lyric-sustain: calc(var(--lyric-intensity) * var(--lyric-intensity));
-    --lyric-extra-intensity: clamp(0, (var(--lyric-letter-ms) - 600) / (1000 - 600), 1);
+    --lyric-extra-intensity: clamp(0, (var(--lyric-duration-ms) - 600) / (1000 - 600), 1);
     --lyric-letter-growth: calc(
-      0.06 + 0.12 * var(--lyric-intensity) + 0.06 * var(--lyric-sustain) + 0.12 * var(--lyric-extra-intensity)
+      0.10 + 0.14 * var(--lyric-intensity) + 0.06 * var(--lyric-sustain) + 0.12 * var(--lyric-extra-intensity)
     );
-    --lyric-height: calc((0.06em + 0.18em * var(--lyric-intensity)) * var(--lyric-letter-lift));
-    --lyric-glow-radius: calc(0.1em + 0.1em * var(--lyric-intensity) * (1 + var(--lyric-letter-lift)) + 0.08em * var(--lyric-extra-intensity));
-    --lyric-glow: calc((cos(var(--lyric-light-angle)) + var(--lyric-letter-lift)) / 2);
-    --lyric-glow-opacity: calc((25% + 75% * var(--lyric-intensity)) * var(--lyric-glow));
-    --lyric-highlight: cos(calc(clamp(-1, var(--lyric-position-offset), 1) * 90deg));
-    --lyric-highlight-opacity: calc(100% * var(--lyric-extra-intensity) * var(--lyric-highlight) * var(--lyric-highlight));
-    transform: translateY(calc(-1 * var(--lyric-height)))
-      scale(calc(1 + var(--lyric-letter-growth) * var(--lyric-letter-lift)));
+    --lyric-height: calc((0.05em + 0.11em * var(--lyric-intensity) + 0.02em * var(--lyric-extra-intensity)) * var(--lyric-blended-motion));
+    --lyric-glow-radius: calc(0.12em + 0.12em * var(--lyric-intensity) * (1 + var(--lyric-lift)) + 0.08em * var(--lyric-extra-intensity));
+    --lyric-highlight-opacity: calc((15% + 20% * var(--lyric-intensity) + 65% * var(--lyric-extra-intensity)) * var(--lyric-blended-motion));
+    will-change: transform;
+    transform: translate3d(0, calc(-1 * var(--lyric-height)), 0)
+      scale(calc(1 + var(--lyric-letter-growth) * var(--lyric-growth)));
     text-shadow:
       0 0 0.12em color-mix(in oklab, var(--foreground) var(--lyric-highlight-opacity), transparent),
-      0 0 var(--lyric-glow-radius) color-mix(in oklab, var(--foreground) var(--lyric-glow-opacity), transparent);
+      var(--lyric-shadow),
+      var(--lyric-word-shadow);
   }
 }
 

@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="currentColor">
+  <mask id="blossom-cutout" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+    <g transform="translate(32 32)">
+      <g id="blossom-cutout-petal">
+        <path d="M0-1C-5-9-13-16-13-22C-13-28-7-31 0-29C7-31 13-28 13-22C13-16 5-9 0-1Z" fill="white"/>
+        <path d="M0 0V-19M0 0Q0-9-5-13M0 0Q0-9 5-13" fill="none" stroke="black" stroke-width="1.8"/>
+        <circle fill="black" cx="-5" cy="-13" r="2.1"/>
+        <circle fill="black" cx="0" cy="-19" r="2.3"/>
+        <circle fill="black" cx="5" cy="-13" r="2.1"/>
+      </g>
+      <use href="#blossom-cutout-petal" transform="rotate(72)"/>
+      <use href="#blossom-cutout-petal" transform="rotate(144)"/>
+      <use href="#blossom-cutout-petal" transform="rotate(216)"/>
+      <use href="#blossom-cutout-petal" transform="rotate(288)"/>
+    </g>
+    <circle fill="black" cx="32" cy="32" r="5.5"/>
+  </mask>
+  <rect width="64" height="64" mask="url(#blossom-cutout)"/>
+</svg>

@@ -64,7 +64,7 @@ export function TrackEditDialog() {
   return (
     <Dialog open={track !== null} onOpenChange={(open) => !open && closeTrackEditor()}>
       {track !== null && (
-        <DialogContent className="max-w-5xl has-data-found:max-w-7xl" aria-describedby={undefined}>
+        <DialogContent expandable className="group/tags max-w-5xl has-data-found:max-w-7xl" aria-describedby={undefined}>
           <DialogHeader heading="Edit details" />
           <TagsLoader key={track.id} track={track} />
         </DialogContent>
@@ -195,6 +195,7 @@ function TagsForm({ track, tags }: { track: Track; tags: TrackTags }) {
 
   return (
     <DialogForm
+      className="group-data-expanded/tags:flex-1"
       onSubmit={() => {
         save.mutate(
           {
@@ -223,7 +224,7 @@ function TagsForm({ track, tags }: { track: Track; tags: TrackTags }) {
     >
       <div
         ref={setPopoverBoundary}
-        className={cn('flex min-h-0', searchHeight === undefined && 'flex-1')}
+        className={cn('flex min-h-0 group-data-expanded/tags:flex-1', searchHeight === undefined && 'flex-1')}
         style={{ height: searchHeight }}
       >
         <ScrollArea className="min-h-0 min-w-0 flex-1">

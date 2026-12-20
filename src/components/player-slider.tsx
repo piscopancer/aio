@@ -42,6 +42,7 @@ export function PlayerSlider({
   | 'children'
   | 'disabled'
   | 'step'
+  | 'thumbContent'
   | 'thumbHint'
   | 'onPointerEnter'
   | 'onPointerLeave'
@@ -62,6 +63,7 @@ export function PlayerSlider({
     startX: PointerEvent['clientX']
     dragging: boolean
     target?: SliderValue
+    grip?: { width: number; travel: number; offset: number }
   } | null>(null)
   const reducedMotion = useReducedMotion()
   const progress = Math.min(1, Math.max(0, value / max))
@@ -187,7 +189,7 @@ export function PlayerSlider({
       ref={sliderRef}
       data-slot="player-slider"
       data-pressed={pressed || undefined}
-      className={cn('relative flex min-w-0', className)}
+      className={cn('group/player relative flex min-w-0', className)}
       style={sliderStyle}
     >
       <Slider
@@ -198,6 +200,18 @@ export function PlayerSlider({
           if (props.disabled || event.button !== 0 || !event.isPrimary) return
           seekAnimation.current = null
           pointer.current = { id: event.pointerId, startX: event.clientX, dragging: false }
+          if (props.thumbContent != null) {
+            // Radix maps the full track to the value range. A wide thumb travels only
+            // the remaining width, and a grab near its edge should keep that offset.
+            const thumb = event.currentTarget.querySelector<HTMLElement>('[data-slot="slider-content-thumb"]')
+            if (thumb) {
+              const { width, left, right } = event.currentTarget.getBoundingClientRect()
+              const travel = width - thumb.getBoundingClientRect().width
+              const x = event.currentTarget.dir === 'rtl' ? right - event.clientX : event.clientX - left
+              const offset = event.target === thumb ? x - progress * travel : (width - travel) / 2
+              if (travel > 0) pointer.current.grip = { width, travel, offset }
+            }
+          }
           onDraftChange(value)
           setPressed(true)
         }}
@@ -225,9 +239,13 @@ export function PlayerSlider({
         }}
         onPointerCancel={(event) => endGesture(event.pointerId)}
         onLostPointerCapture={(event) => endGesture(event.pointerId)}
-        onValueChange={([next]) => {
+        onValueChange={([raw]) => {
           const gesture = pointer.current
-          if (next === undefined || gesture === null) return
+          if (raw === undefined || gesture === null) return
+          const grip = gesture.grip
+          const next = grip
+            ? Math.max(0, Math.min(max, (raw * grip.width - grip.offset * max) / grip.travel))
+            : raw
           if (!applyWhileDragging && !gesture.dragging) {
             if (gesture.target !== undefined) return
             animateSeek(next)

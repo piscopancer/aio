@@ -33,7 +33,10 @@ export function SeekBar({
   const [chapterSnap, setChapterSnap] = useState(false)
   const hasChapters = !!chapters?.length && !disabled
   const positionLabel = durationMs === undefined ? '-:--' : formatPosition(showPlaybackPosition ? positionMs : shown)
-  const clock = 'relative w-10 shrink-0 text-xs whitespace-nowrap text-muted-foreground tabular-nums'
+  const clock = cn(
+    'relative shrink-0 text-xs whitespace-nowrap text-muted-foreground tabular-nums',
+    formatPosition === formatClock ? 'w-10' : 'w-15',
+  )
 
   useEffect(() => {
     if (!hasChapters) return
@@ -58,9 +61,7 @@ export function SeekBar({
 
   return (
     <div data-slot="seek-bar" className={cn('flex w-full items-center gap-2', className)}>
-      <span className={cn(clock, 'end-2 flex justify-end', formatPosition !== formatClock && 'w-20')}>
-        {positionLabel}
-      </span>
+      <span className={cn(clock, 'end-2 flex justify-end')}>{positionLabel}</span>
       <PlayerSlider
         aria-label={label}
         className="flex-1"

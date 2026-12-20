@@ -10,7 +10,8 @@ import { queries, queryClient } from '@/lib/query'
 /** Playback state of a song being previewed. */
 export type PreviewStatus = 'loading' | 'playing' | 'paused'
 type OnlinePreviewSource = 'dialog' | 'search'
-type LocalPreviewSource = 'chapters' | 'playlist-picker'
+type EditorSource = 'chapters' | 'lyrics'
+type LocalPreviewSource = EditorSource | 'playlist-picker'
 type PreviewSelection =
   | { source: OnlinePreviewSource; song: FoundSong }
   | { source: LocalPreviewSource; trackId: Track['id'] }
@@ -26,12 +27,17 @@ const idle: {
 
 export const usePreview = create<typeof idle>()(() => idle)
 
+/** Repaint on paused seeks without subscribing React to the running audio clock. */
+export function usePausedPreviewPosition(visible = true) {
+  return usePreview((state) => (!visible || state.status === 'playing' ? null : state.positionMs))
+}
+
 let handoff = Promise.resolve(true)
 let mainPause: typeof handoff | undefined
-let chapterSession: { rate: number; fades: boolean } | undefined
+let chapterSession: { rate: number } | undefined
 
 function previewFades() {
-  if (chapterSession?.fades === false && usePreview.getState().selection?.source === 'chapters') return false
+  if (usePreview.getState().selection?.source === 'lyrics') return false
   return usePlayer.getState().fades
 }
 
@@ -237,7 +243,7 @@ async function playSelection(selection: PreviewSelection, resolveUrl: () => Prom
     // another preview started or the preview closed while the address was resolved
     if (request !== previewRequest) return
     sound.src = url
-    if (source === 'chapters') {
+    if (source === 'chapters' || source === 'lyrics') {
       sound.playbackRate = chapterSession?.rate ?? 1
       sound.currentTime = usePreview.getState().positionMs / 1000
     }
@@ -269,7 +275,7 @@ function playLocalPreview(source: LocalPreviewSource, trackId: Track['id'], posi
 /** Reads the audio clock between timeupdate events for precise lyric marks and animation. */
 export function editorPosition(trackId: Track['id'], cursor: number) {
   const { selection, positionMs, status } = usePreview.getState()
-  if (selection?.source !== 'chapters' || selection.trackId !== trackId) return cursor
+  if (selection?.source !== 'lyrics' || selection.trackId !== trackId) return cursor
   if (status === 'loading' || unloading || !element?.hasAttribute('src')) return positionMs
   return Math.round(element.currentTime * 1000)
 }
@@ -278,14 +284,18 @@ export function playChapterPreview(trackId: Track['id'], positionMs: Track['dura
   return playLocalPreview('chapters', trackId, positionMs)
 }
 
+export function playLyricsPreview(trackId: Track['id'], positionMs: Track['durationMs']) {
+  return playLocalPreview('lyrics', trackId, positionMs)
+}
+
 export function playPlaylistSongPreview(trackId: Track['id']) {
   if (chapterSession !== undefined) return Promise.resolve()
   return playLocalPreview('playlist-picker', trackId)
 }
 
 /** Holds the main player paused for the lifetime of the chapter editor, including preview pauses and file writes. */
-export function beginChapterPreview(trackId: Track['id'], { fades = true } = {}) {
-  const session = { rate: 1, fades }
+export function beginChapterPreview(trackId: Track['id'], source: EditorSource = 'chapters') {
+  const session = { rate: 1 }
   chapterSession = session
   const { selection } = usePreview.getState()
   if (selection !== null) stopPreview(selection.source)
@@ -293,7 +303,7 @@ export function beginChapterPreview(trackId: Track['id'], { fades = true } = {})
 
   return () => {
     if (chapterSession !== session) return
-    const stopped = stopChapterPreview(trackId)
+    const stopped = stopChapterPreview(trackId, source)
     chapterSession = undefined
     const request = previewRequest
     void stopped.then(() => {
@@ -305,7 +315,7 @@ export function beginChapterPreview(trackId: Track['id'], { fades = true } = {})
 export function setEditorPreviewRate(rate: number) {
   if (!chapterSession) return
   chapterSession.rate = rate
-  if (unloading || !element || usePreview.getState().selection?.source !== 'chapters') return
+  if (unloading || !element || usePreview.getState().selection?.source !== 'lyrics') return
   element.playbackRate = rate
   updateTail(element)
 }
@@ -313,8 +323,15 @@ export function setEditorPreviewRate(rate: number) {
 function pauseSound(resume: boolean) {
   const request = previewRequest
   const attempt = ++playAttempt
-  const stopped = silence(audio(), false)
-  usePreview.setState({ status: 'paused' })
+  const sound = audio()
+  // Freeze the clock before notifying the lyric painters, even between timeupdate events.
+  if (usePreview.getState().selection?.source === 'lyrics' && !sound.paused && !unloading) {
+    sound.pause()
+    usePreview.setState({ status: 'paused', positionMs: sound.currentTime * 1000 })
+  } else {
+    usePreview.setState({ status: 'paused' })
+  }
+  const stopped = silence(sound, false)
   void stopped.then(() => {
     if (request === previewRequest && attempt === playAttempt) releaseMain(resume)
   })
@@ -363,9 +380,9 @@ export function useStopPreviewOnClose(source: PreviewSource, open = true) {
 }
 
 /** Releases the preview's audio file before the editor rewrites it. */
-export function stopChapterPreview(trackId: Track['id']) {
+export function stopChapterPreview(trackId: Track['id'], source: EditorSource = 'chapters') {
   const { selection } = usePreview.getState()
-  if (selection?.source === 'chapters' && selection.trackId === trackId) stopPreview('chapters')
+  if (selection?.source === source && selection.trackId === trackId) stopPreview(source)
   return Promise.all([handoff, draining])
 }
 

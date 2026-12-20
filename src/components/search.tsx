@@ -5,13 +5,13 @@ import { type KeyboardEvent, type ReactNode, memo, useCallback, useDeferredValue
 import type { Album, Artist, FoundSong, Genre, Playlist, Track } from '@/bindings'
 import { ArtistCounts } from '@/components/count'
 import { AlbumCover, Cover, PlaylistArtwork } from '@/components/cover'
-import { CompactDownloadMoreButton } from '@/components/downloads-button'
+// import { CompactDownloadMoreButton } from '@/components/downloads-button'
 import { FoundSongRow } from '@/components/found-song-row'
 import { GenreArtwork } from '@/components/genre-artwork'
 import { Hint } from '@/components/hint'
 import { PasteDownloadLinkButton, pasteDownloadLink, useClipboardDownloadLink } from '@/components/paste-download-link-button'
 import { isPlaylistLink, isSpotifyProfileLink, linkService } from '@/components/service-icon'
-import { SongResultSkeletons, songResultLayout } from '@/components/song-result-skeletons'
+import { /* SongResultSkeletons, */ songResultLayout } from '@/components/song-result-skeletons'
 import { TrackMenu } from '@/components/track-menu'
 import { Button } from '@/components/ui/button'
 import { ClearButton } from '@/components/ui/clear-button'
@@ -20,15 +20,15 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { SearchInput } from '@/components/ui/search-input'
 import { Shortcut } from '@/components/ui/shortcut'
 import { useActiveOptionList } from '@/lib/active-option'
-import { useDebounced } from '@/lib/debounce'
+// import { useDebounced } from '@/lib/debounce'
 import { albumCreditAndYear, credit, plural } from '@/lib/format'
-import { useLibrarySongMatches } from '@/lib/library-song-matches'
+// import { useLibrarySongMatches } from '@/lib/library-song-matches'
 import { player, songsContext } from '@/lib/player'
 import { useStopPreviewOnClose } from '@/lib/preview'
 import { queries } from '@/lib/query'
 import { type RecentEntry, clearSearches, forgetSearch, rememberSearch, useRecentSearches } from '@/lib/recent-searches'
 import { type SearchResults, indexSearchLyrics, searchLibrary } from '@/lib/search'
-import { DOWNLOAD_MORE_KEYS, SEARCH_INPUT_ID, SEARCH_KEYS, isDownloadMoreShortcut } from '@/lib/shortcuts'
+import { /* DOWNLOAD_MORE_KEYS, */ SEARCH_INPUT_ID, SEARCH_KEYS, isDownloadMoreShortcut } from '@/lib/shortcuts'
 import { cn } from '@/lib/utils'
 
 /** A section of the popover: the matches of one kind, or the recently picked results when the field is empty. */
@@ -95,7 +95,7 @@ export function Search({
   const anchorRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
-  const downloadButtonRef = useRef<HTMLButtonElement>(null)
+  // const downloadButtonRef = useRef<HTMLButtonElement>(null)
   const clipboardLink = useClipboardDownloadLink()
   const updateQuery = (text: string) => {
     setQuery(text)
@@ -132,7 +132,7 @@ export function Search({
     event.preventDefault()
     downloadSearch(query)
   }
-  const onlineQuery = useDebounced(searchText, 400)
+  // const onlineQuery = useDebounced(searchText, 400)
   const local = useRows(deferredQuery, finish, open)
   const localSections = new Map<LibrarySection, { start: number; rows: LibraryRow[] }>()
   for (const [index, row] of local.entries()) {
@@ -140,6 +140,7 @@ export function Search({
     if (section) section.rows.push(row)
     else localSections.set(row.section, { start: index, rows: [row] })
   }
+  /*
   const searchOnline = open && searching && onlineQuery === searchText
   const online = useQuery({ ...queries.downloadSearch(onlineQuery), enabled: searchOnline })
   const libraryMatchesFor = useLibrarySongMatches(searchOnline && online.data !== undefined)
@@ -155,7 +156,9 @@ export function Search({
     }))
   }, [downloadSearch, libraryMatchesFor, online.data, onlineQuery, searchOnline])
   const rows: Row[] = [...local, ...songResults]
-  const shown = open
+  */
+  const rows = local
+  const shown = open && (!searching || rows.length > 0)
   const renderRow = (row: Row, index: number) => (
     <SearchRow
       key={row.key}
@@ -172,6 +175,7 @@ export function Search({
   const listRef = useActiveOptionList(active)
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    /*
     if (event.key === 'Tab' && !event.shiftKey && shown && clipboardLink === null) {
       const button =
         listRef.current?.querySelector<HTMLButtonElement>('[data-active=true] [data-song-preview]') ??
@@ -182,6 +186,7 @@ export function Search({
         return
       }
     }
+    */
     const step = { ArrowDown: 1, ArrowUp: -1 }[event.key]
     if (step !== undefined && rows.length > 0) {
       event.preventDefault()
@@ -264,6 +269,7 @@ export function Search({
         onMouseDown={(event) => event.preventDefault()}
         onKeyDown={(event) => {
           handleDownloadShortcut(event)
+          /*
           if (event.key !== 'Tab' || !event.shiftKey || !(event.target instanceof Element)) return
 
           if (event.target === downloadButtonRef.current) {
@@ -274,6 +280,7 @@ export function Search({
             const previous = downloadButtonRef.current ?? inputRef.current
             previous?.focus()
           }
+          */
         }}
       >
         <ScrollArea
@@ -293,7 +300,7 @@ export function Search({
                       key={section}
                       role="group"
                       aria-label={sectionTitles[section]}
-                      className={cn((searching || index < localSections.size - 1) && 'pb-3')}
+                      className={cn(index < localSections.size - 1 && 'pb-3')}
                     >
                       <SearchSectionHeading section={section}>
                         {section === 'recent' && (
@@ -312,6 +319,7 @@ export function Search({
                 )}
               </div>
             )}
+            {/*
             {searching && (
               <div>
                 <SearchSectionHeading section="online" className="pr-2">
@@ -338,6 +346,7 @@ export function Search({
                 )}
               </div>
             )}
+            */}
           </div>
         </ScrollArea>
       </PopoverContent>

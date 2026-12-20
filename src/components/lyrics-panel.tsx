@@ -14,7 +14,7 @@ import {
   SaveIcon,
   XIcon,
 } from 'lucide-react'
-import { type AnimationPlaybackControls, animate, motion } from 'motion/react'
+import { AnimatePresence, type AnimationPlaybackControls, type MotionValue, animate, motion, useMotionValue } from 'motion/react'
 import {
   type CSSProperties,
   type ComponentProps,
@@ -22,16 +22,24 @@ import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from 'react'
-import type { LyricsView as FoundLyrics, LyricLine, LyricsOrigin, Track, TrackId } from '@/bindings'
+import {
+  type LyricsView as FoundLyrics,
+  type LyricLine,
+  type LyricsOrigin,
+  PLAYBACK_FADE_MS,
+  type Track,
+  type TrackId,
+} from '@/bindings'
 import { ConfirmationDialogContent } from '@/components/confirmation-dialog-content'
 import { Cover } from '@/components/cover'
 import { CoverGradient } from '@/components/cover-gradient'
 import { HintIconButton } from '@/components/hint-icon-button'
-import { LyricProgress, paintLyrics } from '@/components/lyric-progress'
+import { type BlossomTiming, LyricBlossom, useActiveBlossom } from '@/components/lyric-blossom'
 import { Marquee } from '@/components/marquee'
 import { Transport, VolumeControl } from '@/components/player-bar'
 import { TumbleweedMessage } from '@/components/tumbleweed-message'
@@ -52,7 +60,7 @@ import {
   togglePanel,
   useLayout,
 } from '@/lib/layout'
-import { type Backing, USER_SCROLL_HOLD_MS, backingByLine, lyricGraphemes } from '@/lib/lrc'
+import { type Backing, USER_SCROLL_HOLD_MS, backingByLine, lyricGraphemes, lyricProgress } from '@/lib/lrc'
 import { currentItem, player, usePlayer } from '@/lib/player'
 import { mutations, queries, queryClient } from '@/lib/query'
 import { cn } from '@/lib/utils'
@@ -157,10 +165,11 @@ function ViewButtons({ view }: { view: LyricsView }) {
 /** Right panel with the lyrics of the playing song, following the song line by line when they are timed. */
 export function LyricsPanel() {
   const track = usePlayingTrack()
+  const visible = useLayout((state) => state.lyricsView === 'panel')
 
   return (
-    <aside className="relative isolate flex w-105 shrink-0 flex-col overflow-hidden rounded-lg">
-      <CoverGradient cover={track?.cover ?? null} />
+    <aside data-lyrics-view className="relative isolate flex w-105 shrink-0 flex-col overflow-hidden rounded-lg">
+      {visible && <CoverGradient cover={track?.cover ?? null} />}
       <header className="flex items-center justify-between gap-2 px-4 py-3">
         <div className="flex min-w-0 items-center gap-2">
           <h2 className="font-bold">Lyrics</h2>
@@ -269,7 +278,7 @@ function Stage({
   }, [])
 
   return (
-    <div onMouseMove={onMouseMove} className={cn('isolate flex overflow-hidden', className)}>
+    <div data-lyrics-view onMouseMove={onMouseMove} className={cn('isolate flex overflow-hidden', className)}>
       <CoverGradient cover={track?.cover ?? null} />
       <div
         className={cn(
@@ -423,32 +432,70 @@ function indexAt(lines: readonly Pick<LyricLine, 'startMs'>[], ms: LyricLine['st
 }
 
 /** The sung line without word stamps fills white from the top down to `--fill`, from 0 to 1, over the dimmed rest as the unsung words of a stamped line are, glowing the more it fills. */
-const FILLING = {
+const lineFilling = (direction: 'right' | 'bottom', edge = '0.15em') => ({
   backgroundImage:
-    'linear-gradient(to bottom, var(--foreground) calc(var(--fill, 0) * 100% - 0.15em), color-mix(in oklab, var(--foreground) 45%, transparent) calc(var(--fill, 0) * 100% + 0.15em))',
+    `linear-gradient(to ${direction}, var(--foreground) calc(var(--fill, 0) * 100% - ${edge}), color-mix(in oklab, var(--foreground) 45%, transparent) calc(var(--fill, 0) * 100% + ${edge}))`,
   backgroundClip: 'text',
   color: 'transparent',
   filter:
     'drop-shadow(0 0 calc(var(--fill, 0) * 0.3em) color-mix(in oklab, var(--foreground) calc(var(--fill, 0) * 70%), transparent))',
-} satisfies CSSProperties
+}) satisfies CSSProperties
+const verticalFill = lineFilling('bottom')
+const horizontalFill = lineFilling('right')
+const wordFill = lineFilling('right', 'min(0.35em, var(--fill) * 100%, (1 - var(--fill)) * 100%)')
+const letterWaveThresholdMs = 1500
+const wordReleaseMs = 420
+const maxLetterReleaseMs = 1500
+const waveStyle = {
+  '--lyric-drop-ms': 240,
+  '--lyric-shrink-delay-ms': 100,
+  '--lyric-release-ms': wordReleaseMs,
+  '--lyric-long-ms': letterWaveThresholdMs,
+} as CSSProperties
 
 /** Reads the playback position in milliseconds, moved on smoothly between the player's quarter-second reports. */
-function usePlaybackClock() {
+function usePlaybackClock(duration: Track['durationMs']) {
   const { positionMs, isPlaying } = usePlayer.getState()
-  const base = useRef({ positionMs, isPlaying, at: performance.now() })
+  const base = useRef({ positionMs, at: performance.now(), runFor: isPlaying ? Infinity : 0 })
+  const [pausedPosition, setPausedPosition] = useState<number | null>(isPlaying ? null : positionMs)
   useEffect(() => {
-    const mark = ({ positionMs, isPlaying }: { positionMs: number; isPlaying: boolean }) => {
-      base.current = { positionMs, isPlaying, at: performance.now() }
-    }
-    mark(usePlayer.getState())
-    return usePlayer.subscribe((state, before) => {
-      if (state.positionMs !== before.positionMs || state.isPlaying !== before.isPlaying) mark(state)
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let riseStart = -Infinity
+    const initial = usePlayer.getState()
+    base.current = { positionMs: initial.positionMs, at: performance.now(), runFor: initial.isPlaying ? Infinity : 0 }
+    setPausedPosition(initial.isPlaying ? null : initial.positionMs)
+    const unsubscribe = usePlayer.subscribe((state, before) => {
+      const sameTrack = currentItem(state)?.key === currentItem(before)?.key
+      if (sameTrack && state.positionMs === before.positionMs && state.isPlaying === before.isPlaying) return
+      clearTimeout(timer)
+      const at = performance.now()
+      if (state.isPlaying && (!before.isPlaying || !sameTrack)) {
+        // A quick resume reverses the unfinished fade from its current level.
+        const remaining = sameTrack ? Math.max(0, base.current.at + base.current.runFor - at) : 0
+        riseStart = state.fades ? at - remaining : -Infinity
+      }
+      // The native player stops reporting progress on pause, but its source advances at
+      // normal speed until the volume reaches zero. A seek or resume replaces this estimate.
+      const fading = sameTrack && before.isPlaying && !state.isPlaying && state.fades && !state.previewActive
+      const tail = fading ? Math.min(PLAYBACK_FADE_MS, at - riseStart, Math.max(0, duration - state.positionMs)) : 0
+      base.current = { positionMs: state.positionMs, at, runFor: state.isPlaying ? Infinity : tail }
+      if (tail > 0) {
+        const end = state.positionMs + tail
+        timer = setTimeout(() => setPausedPosition(end), Math.ceil(tail))
+      } else if (!state.isPlaying || !before.isPlaying) {
+        setPausedPosition(state.isPlaying ? null : state.positionMs)
+      }
     })
+    return () => {
+      unsubscribe()
+      clearTimeout(timer)
+    }
+  }, [duration])
+  const clock = useCallback(() => {
+    const { positionMs, at, runFor } = base.current
+    return positionMs + Math.min(runFor, performance.now() - at)
   }, [])
-  return useCallback(() => {
-    const { positionMs, isPlaying, at } = base.current
-    return isPlaying ? positionMs + performance.now() - at : positionMs
-  }, [])
+  return { clock, pausedPosition }
 }
 
 function PlayingSyncedLyrics({ lyrics, duration, size }: {
@@ -456,9 +503,10 @@ function PlayingSyncedLyrics({ lyrics, duration, size }: {
   duration: Track['durationMs']
   size: Size
 }) {
-  const clock = usePlaybackClock()
+  const { clock, pausedPosition } = usePlaybackClock(duration)
   const view = useLayout((state) => state.lyricsView)
   const backing = useMemo(() => backingByLine(lyrics.text, duration), [lyrics.text, duration])
+  if (size === 'panel' && view !== 'panel') return null
   return (
     <SyncedLyrics
       lines={lyrics.lines}
@@ -467,8 +515,9 @@ function PlayingSyncedLyrics({ lyrics, duration, size }: {
       origin={lyrics.origin}
       size={size}
       clock={clock}
+      pausedPosition={pausedPosition}
       onSeek={seekTo}
-      keyboardSeek={(size === 'panel') === (view === 'panel')}
+      keyboardSeek
       animateLetters={size === 'panel' || view === 'fullscreen'}
     />
   )
@@ -481,6 +530,7 @@ export function SyncedLyrics({
   origin,
   size,
   clock,
+  pausedPosition,
   onSeek,
   keyboardSeek = false,
   animateLetters = true,
@@ -491,63 +541,83 @@ export function SyncedLyrics({
   origin?: LyricsOrigin
   size: Size
   clock: () => number
+  pausedPosition: number | null
   onSeek: (ms: number) => void
   keyboardSeek?: boolean
   animateLetters?: boolean
 }) {
   const scrollRef = useRef<HTMLDivElement>(null)
+  const listRef = useRef<HTMLDivElement>(null)
   const scrolling = useRef<AnimationPlaybackControls | null>(null)
   const userScrolledAt = useRef(-Infinity)
-  const [active, setActive] = useState(() => indexAt(lines, clock()))
-  const activeEnd = lines[active + 1]?.startMs ?? duration
-
-  const activeLine = lines[active]
-  const wave = useMemo(
-    () => animateLetters && activeLine?.words.length ? letterWave(activeLine, activeEnd) : undefined,
-    [animateLetters, activeLine, activeEnd],
+  const boundaries = useMemo(
+    () => backing.flatMap((bg) => bg?.text ? [bg, { startMs: bg.endMs }, { startMs: bg.endMs + maxLetterReleaseMs }] : []).sort((a, b) => a.startMs - b.startMs),
+    [backing],
+  )
+  const [position, setPosition] = useState(clock)
+  const playback = useMotionValue(position)
+  const active = indexAt(lines, position)
+  const blossom = useActiveBlossom(listRef, scrollRef, lines, active, duration, origin?.kind === 'lrclib')
+  const backingIndex = indexAt(boundaries, position)
+  const [seekStart, setSeekStart] = useState(-Infinity)
+  const seekLine = useCallback((ms: number) => {
+    setSeekStart(ms)
+    setPosition(ms)
+    playback.set(ms)
+    onSeek(ms)
+  }, [onSeek, playback])
+  // Only voices that ended during continuous playback can still be settling.
+  const releaseStart = Math.max(seekStart, position - maxLetterReleaseMs)
+  const releasingFrom = indexAt(lines, releaseStart)
+  const hasWordTiming = useMemo(
+    () => lines.some((line) => line.words.length) || backing.some((line) => line?.words.length),
+    [lines, backing],
   )
 
-  // Update the current line's highlight directly from playback without rendering on each frame.
+  // Render only when a main or backing voice starts or ends.
   useEffect(() => {
     let frame = 0
-    let previousIndex: ReturnType<typeof indexAt> | undefined
     const tick = () => {
       const ms = clock()
-      const index = indexAt(lines, ms)
-      if (index !== previousIndex) {
-        previousIndex = index
-        setActive(index)
-      }
-      const current = scrollRef.current?.querySelector<HTMLElement>(`[data-current][data-index="${index}"]`)
-      const line = lines[index]
-      if (current && backing[index]) paintLyrics(current, ms)
-      const letters = current?.querySelector<HTMLElement>('[data-letter-wave]')
-      if (letters && wave) {
-        const at = Math.max(0, indexAt(wave.starts, ms))
-        const start = wave.starts[at]?.startMs
-        const end = wave.starts[at + 1]?.startMs ?? activeEnd
-        if (start !== undefined) {
-          const step = Math.max(end - start, 1)
-          const elapsed = ms - start
-          letters.style.setProperty('--lyric-position', String(at + elapsed / step))
-          letters.style.setProperty('--lyric-time-ms', String(ms))
-        }
-      } else {
-        for (const word of current?.querySelectorAll<HTMLElement>('[data-start]') ?? [])
-          word.toggleAttribute('data-sung', Number(word.dataset['start']) <= ms)
-      }
-      const filling = current?.querySelector<HTMLElement>('[data-fill]')
-      if (filling != null && line !== undefined) {
-        // the line is sung until the next one starts, the last one until the song ends
-        const end = lines[index + 1]?.startMs ?? duration
-        const progress = Math.min(Math.max((ms - line.startMs) / Math.max(end - line.startMs, 1), 0), 1)
-        filling.style.setProperty('--fill', String(progress))
-      }
-      frame = requestAnimationFrame(tick)
+      playback.set(ms)
+      if (seekStart !== -Infinity && (ms < seekStart || ms >= seekStart + maxLetterReleaseMs)) {
+        setSeekStart(-Infinity)
+        setPosition(ms)
+      } else if (
+        indexAt(lines, ms) !== active ||
+        indexAt(lines, Math.max(seekStart, ms - maxLetterReleaseMs)) !== releasingFrom ||
+        indexAt(boundaries, ms) !== backingIndex
+      ) setPosition(ms)
+      if (pausedPosition === null) frame = requestAnimationFrame(tick)
     }
-    frame = requestAnimationFrame(tick)
+    tick()
     return () => cancelAnimationFrame(frame)
-  }, [lines, clock, backing, duration, wave, activeEnd])
+  }, [lines, clock, active, boundaries, backingIndex, releasingFrom, playback, pausedPosition, seekStart])
+
+  // Match the native scroll limits to the same line centers used by playback.
+  useLayoutEffect(() => {
+    const container = scrollRef.current
+    const list = listRef.current
+    if (!container || !list || !lines.length) return
+    const firstLine = list.children.item(0)
+    const lastLine = list.children.item(lines.length - 1)
+    if (!(firstLine instanceof HTMLElement) || !(lastLine instanceof HTMLElement)) return
+    const credit = lastLine.nextElementSibling
+    const update = () => {
+      const height = container.clientHeight
+      const top = (height - firstLine.offsetHeight) / 2
+      const bottom = (height - lastLine.offsetHeight) / 2 - (credit?.clientHeight ?? 0)
+      list.style.paddingTop = `${Math.max(0, top)}px`
+      list.style.paddingBottom = `${Math.max(0, bottom)}px`
+    }
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(container)
+    observer.observe(firstLine)
+    observer.observe(lastLine)
+    if (credit) observer.observe(credit)
+    return () => observer.disconnect()
+  }, [lines.length, origin?.kind])
 
   const first = useRef(true)
   useEffect(() => {
@@ -580,7 +650,7 @@ export function SyncedLyrics({
     scrolling.current?.stop()
   }, [])
 
-  // the arrow keys jump to the line before or after the sung one; only the lyrics in front listen, as the panel stays mounted behind the stage
+  // Only the playing lyrics handle arrow keys, not the search preview.
   useEffect(() => {
     if (!keyboardSeek) return
     const onKeyDown = (event: KeyboardEvent) => {
@@ -594,11 +664,11 @@ export function SyncedLyrics({
       event.preventDefault()
       // a jump asked for by key is followed at once, even right after scrolling by hand
       userScrolledAt.current = -Infinity
-      onSeek(line.startMs)
+      seekLine(line.startMs)
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [keyboardSeek, lines, active, onSeek])
+  }, [keyboardSeek, lines, active, seekLine])
 
   const holdScroll = () => {
     userScrolledAt.current = performance.now()
@@ -617,18 +687,25 @@ export function SyncedLyrics({
       onWheel={holdScroll}
       onTouchMove={holdScroll}
     >
-      <div className="flex flex-col py-[50vh]">
+      <div ref={listRef} className="flex flex-col">
         {lines.map((line, index) => (
           <SungLine
             // the same line can be sung twice, so its place keys it
             key={index}
             line={line}
-            onSeek={onSeek}
+            onSeek={seekLine}
             backing={backing[index]}
+            backingActive={isBackingActive(backing[index], position)}
+            backingReleasing={isBackingReleasing(backing[index], position, releaseStart)}
+            playback={playback}
+            end={lines[index + 1]?.startMs ?? duration}
+            blossom={index === active ? blossom : undefined}
+            animateLetters={animateLetters}
+            releasing={index >= releasingFrom && index < active}
+            hasWordTiming={hasWordTiming}
             index={index}
             distance={Math.min(Math.max(index - active, -LOOK_DISTANCE), LOOK_DISTANCE)}
             size={size}
-            wave={index === active ? wave : undefined}
           />
         ))}
         {origin && <Credit origin={origin} />}
@@ -637,33 +714,56 @@ export function SyncedLyrics({
   )
 }
 
-/** A line of timed lyrics, dimmed and blurred by its distance from the sung one; memoized, so a new sung line renders only the lines whose look changes rather than the whole song. */
+const voiceTransition = { type: 'spring', stiffness: 200, damping: 26 } as const
+
+/** A line of timed lyrics, dimmed and blurred by its distance from the sung one. */
 const SungLine = memo(function SungLine({
   line,
   onSeek,
   backing,
+  backingActive,
+  backingReleasing,
   index,
   distance,
+  blossom,
   size,
-  wave,
+  playback,
+  end,
+  animateLetters,
+  releasing,
+  hasWordTiming,
 }: {
   line: LyricLine
   onSeek: (ms: number) => void
   backing: Backing | null | undefined
+  backingActive: boolean
+  backingReleasing: boolean
   index: number
   /** Lines from the sung one, cut at `LOOK_DISTANCE` either way, beyond which every line looks the same. */
   distance: number
+  blossom: BlossomTiming | undefined
   size: Size
-  wave: ReturnType<typeof letterWave> | undefined
+  playback: MotionValue<number>
+  end: number
+  animateLetters: boolean
+  releasing: boolean
+  hasWordTiming: boolean
 }) {
   const current = distance === 0
   const away = Math.abs(distance)
+  const prepareScale = away <= 1 && 'will-change-transform'
+  const opacity = current ? 1 : distance < 0 ? 0.65 : 0.35
+  const blur = `blur(${away * 0.5}px)`
   return (
     <button
       type="button"
       data-index={index}
       data-current={current || undefined}
-      aria-label={wave ? [line.text, backing?.text].filter(Boolean).join(' ') : undefined}
+      aria-label={
+        animateLetters && (((current || releasing) && line.text) || ((backingActive || backingReleasing) && backing?.text))
+          ? [line.text, backing?.text].filter(Boolean).join(' ')
+          : undefined
+      }
       onClick={() => onSeek(line.startMs)}
       className="group/line w-full cursor-pointer py-2 text-left"
     >
@@ -671,108 +771,239 @@ const SungLine = memo(function SungLine({
         initial={false}
         animate={{
           // the lines already sung stay whiter than those still to come, as if the fill had left its trace on them
-          opacity: current ? 1 : distance < 0 ? 0.65 : 0.35,
+          opacity: line.text ? opacity : 1,
           // the sung line stands about a fifth larger than the rest
-          scale: current ? 1 : 0.83,
-          filter: `blur(${current ? 0 : away * 0.5}px)`,
+          scale: current || !line.text ? 1 : 0.83,
+          filter: line.text ? blur : 'none',
         }}
-        transition={{ type: 'spring', stiffness: 200, damping: 26 }}
-        className={cn(lineText[size], 'block origin-left font-bold group-hover/line:opacity-100!')}
+        transition={voiceTransition}
+        className={cn(lineText[size], 'block origin-left font-bold group-hover/line:opacity-100!', prepareScale)}
       >
-        {line.text === '' ? (
-          <span className="tracking-[0.4em]">♪</span>
-        ) : line.words.length === 0 ? (
-          current ? (
-            <span data-fill className="inline-block" style={FILLING}>
-              {line.text}
-            </span>
-          ) : (
-            line.text
-          )
-        ) : wave ? (
-          <span data-letter-wave>{wave.content}</span>
-        ) : (
-          line.words.map((word, at) => (
-            <span
-              // words repeat within a line, so their place keys them
-              key={at}
-              data-start={word.startMs}
-              className={cn(current && 'text-foreground/45 transition-colors duration-150 data-sung:text-foreground')}
-            >
-              {word.text}
-            </span>
-          ))
-        )}
-        {backing && (
-          <span className="mt-1 block text-[0.7em] opacity-75">
-            {current ? <LyricProgress line={backing} end={backing.endMs} /> : backing.text}
+        {!line.text ? (
+          <span className="block h-[1lh]">
+            <span className="sr-only">♪</span>
+            <AnimatePresence>
+              {blossom && <LyricBlossom key={line.startMs} playback={playback} timing={blossom} />}
+            </AnimatePresence>
           </span>
+        ) : current || (releasing && animateLetters) ? (
+          <SungVoice
+            line={line}
+            end={end}
+            playback={playback}
+            animateLetters={animateLetters}
+            hasWordTiming={hasWordTiming}
+          />
+        ) : (
+          restingVoice(line, animateLetters)
         )}
       </motion.span>
+      {backing?.text && (
+        <motion.span
+          initial={false}
+          animate={{
+            opacity: current || backingActive ? 0.35 : 0.75 * opacity,
+            scale: backingActive ? 1 : 0.83,
+            filter: backingActive ? 'blur(0px)' : blur,
+          }}
+          transition={voiceTransition}
+          style={!line.text ? { translate: '0 var(--blossom-shift, 0px)' } : undefined}
+          className={cn(lineText[size], 'mt-1 block origin-left font-bold', prepareScale)}
+        >
+          <span data-blossom-backing={!line.text || undefined} className="block text-[0.7em]">
+            {backingActive || (backingReleasing && animateLetters) ? (
+              <SungVoice line={backing} end={backing.endMs} playback={playback} animateLetters={animateLetters} hasWordTiming={hasWordTiming} />
+            ) : (
+              restingVoice(backing, animateLetters)
+            )}
+          </span>
+        </motion.span>
+      )}
     </button>
   )
 })
 
+function isBackingActive(bg: Backing | null | undefined, ms: number) {
+  return !!bg?.text && bg.startMs <= ms && ms < bg.endMs
+}
+
+function isBackingReleasing(bg: Backing | null | undefined, ms: number, releaseStart: number) {
+  return !!bg?.text && releaseStart < bg.endMs && bg.endMs <= ms
+}
+
+function restingVoice(line: LyricLine, animateLetters: boolean) {
+  if (!animateLetters) return line.words.length ? line.text : <span className="inline-block">{line.text}</span>
+  return line.text.split(/(\s+)/u).map((part, index) => (part.trim() ? wordBox(index, part) : part))
+}
+
+function SungVoice({
+  line,
+  end,
+  playback,
+  animateLetters,
+  hasWordTiming,
+}: {
+  line: LyricLine
+  end: number
+  playback: MotionValue<number>
+  animateLetters: boolean
+  hasWordTiming: boolean
+}) {
+  const ref = useRef<HTMLSpanElement>(null)
+  const wave = useMemo(
+    () => animateLetters ? letterWave(line, end) : undefined,
+    [animateLetters, line, end],
+  )
+
+  useLayoutEffect(() => {
+    const element = ref.current
+    if (!element) return
+    const sustained = wave?.accents.length ? element.querySelectorAll<HTMLElement>('.lyric-sustained') : null
+    const words = !wave && line.words.length ? element.querySelectorAll<HTMLElement>('[data-start]') : null
+    let last = -2
+    const paint = (ms: number) => {
+      if (wave) {
+        element.style.setProperty('--lyric-time-ms', String(ms))
+        if (sustained) {
+          for (const [index, { start, end }] of wave.accents.entries()) {
+            const progress = 1 - Math.abs(2 * lyricProgress(ms, start, end) - 1)
+            const accent = progress * progress * (3 - 2 * progress)
+            sustained.item(index).style.setProperty('--lyric-accent', String(accent))
+          }
+        }
+      } else if (words) {
+        const at = indexAt(line.words, ms)
+        if (at === last) return
+        last = at
+        words.forEach((word, index) => word.toggleAttribute('data-sung', index <= at))
+      } else {
+        const progress = lyricProgress(ms, line.startMs, end)
+        element.style.setProperty('--fill', String(progress))
+      }
+    }
+    paint(playback.get())
+    return playback.on('change', paint)
+  }, [playback, wave, line, end])
+
+  if (wave) return <span ref={ref} data-letter-wave style={waveStyle}>{wave.content}</span>
+  if (!line.words.length) {
+    return <span ref={ref} className="inline-block" style={hasWordTiming ? horizontalFill : verticalFill}>{line.text}</span>
+  }
+  return (
+    <span ref={ref}>
+      {line.words.map((word, at) => (
+        <span
+          key={at}
+          data-start={word.startMs}
+          className="text-foreground/45 transition-colors duration-150 data-sung:text-foreground"
+        >
+          {word.text}
+        </span>
+      ))}
+    </span>
+  )
+}
+
+/** Both states measure the same unbroken word, even across hyphens and syllable timestamps. */
+function wordBox(key: number, text: string, letters?: ReactNode[]) {
+  return (
+    <span key={key} className="relative inline-block whitespace-nowrap">
+      {letters ? (
+        <>
+          <span className="invisible">{text}</span>
+          <span className="absolute inset-0">{letters}</span>
+        </>
+      ) : text}
+    </span>
+  )
+}
+
 function letterWave(line: LyricLine, endMs: number) {
   const groups: LyricLine['words'] = []
-  for (const word of line.words) {
+  for (const word of line.words.length ? line.words : [line]) {
     const previous = groups.at(-1)
     if (previous?.startMs === word.startMs) previous.text += word.text
     else groups.push({ ...word })
   }
 
   // Keep the wave continuous across timing changes and allow wrapping only between words.
-  const starts: Pick<LyricLine, 'startMs'>[] = []
   const content: ReactNode[] = []
+  const accents: { start: number; end: number }[] = []
   let word: ReactNode[] = []
   let wordText = ''
   function flushWord() {
     if (!word.length) return
-    // Keep the original kerning for layout even when the letters animate independently.
-    content.push(
-      <span key={content.length} className="relative inline-block whitespace-nowrap">
-        <span className="invisible">{wordText}</span>
-        <span className="absolute inset-0">{word}</span>
-      </span>,
-    )
+    content.push(wordBox(content.length, wordText, word))
     word = []
     wordText = ''
   }
 
   for (const [group, { startMs, text }] of groups.entries()) {
-    const letters = Array.from(lyricGraphemes.segment(text))
-    const count = letters.filter(({ segment }) => segment.trim() !== '').length
+    const parts = text.split(/(\s+)/u).map((part) => ({
+      text: part,
+      letters: part.trim() ? Array.from(lyricGraphemes.segment(part)) : [],
+    }))
+    const count = parts.reduce((total, part) => total + part.letters.length, 0)
     const end = groups[group + 1]?.startMs ?? endMs
     const step = Math.max(end - startMs, 0) / Math.max(count, 1)
-    let letter = 0
-    for (const { segment } of letters) {
-      if (segment.trim() === '') {
+    let wordStart = startMs
+    for (const part of parts) {
+      if (!part.text) continue
+      if (!part.letters.length) {
         flushWord()
-        content.push(segment)
+        content.push(part.text)
         continue
       }
-      const index = starts.length
-      const peakMs = startMs + letter * step
-      starts.push({ startMs: peakMs })
-      letter += 1
-      wordText += segment
+      const duration = part.letters.length * step
+      const start = wordStart
+      wordStart += duration
+      wordText += part.text
+      if (duration < letterWaveThresholdMs) {
+        word.push(
+          <span
+            key={word.length}
+            className="lyric-word"
+            style={{
+              backgroundImage: wordFill.backgroundImage,
+              backgroundClip: wordFill.backgroundClip,
+              color: wordFill.color,
+              '--lyric-start-ms': start,
+              '--lyric-duration-ms': duration,
+            } as CSSProperties}
+          >
+            {part.text}
+          </span>,
+        )
+        continue
+      }
+      accents.push({ start, end: start + duration })
+      const tail = Math.max(3 * step, 0.85 * duration)
+      const release = Math.min(maxLetterReleaseMs, Math.max(600, step * 3))
       word.push(
-        <span
-          key={index}
-          className="lyric-letter"
-          style={{
-            '--lyric-index': index,
-            '--lyric-peak-ms': peakMs,
-            '--lyric-letter-ms': step,
-          } as CSSProperties}
-        >
-          {segment}
+        <span key={word.length} className="lyric-sustained">
+          {part.letters.map(({ segment }, index) => (
+            <span
+              key={index}
+              className="lyric-letter"
+              style={{
+                '--lyric-start-ms': start + index * step,
+                '--lyric-duration-ms': step,
+                '--lyric-release-ms': release,
+                '--lyric-drop-ms': release * 0.8,
+                '--lyric-shrink-delay-ms': release * 0.15,
+                '--lyric-tail-ms': tail,
+                '--lyric-end-ms': start + duration,
+              } as CSSProperties}
+            >
+              {segment}
+            </span>
+          ))}
         </span>,
       )
     }
   }
   flushWord()
-  return { starts, content }
+  return { content, accents }
 }
 
 /** Switches between the file's lyrics and the different ones LRCLIB has, saves LRCLIB's into the file, and copies the lyrics shown. */

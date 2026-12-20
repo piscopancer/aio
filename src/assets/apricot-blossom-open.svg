@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="currentColor">
+  <g transform="translate(32 32)">
+    <g id="blossom-open-petal">
+      <path d="M-6-10C-9-14-13-16-13-22C-13-28-7-31 0-29C7-31 13-28 13-22C13-16 9-14 6-10C11-19 7-25 0-25C-7-25-11-19-6-10Z"/>
+      <path d="M0 0V-19M0 0Q0-9-5-13M0 0Q0-9 5-13" fill="none" stroke="currentColor" stroke-width="1.8"/>
+      <circle cx="-5" cy="-13" r="2.1"/>
+      <circle cx="0" cy="-19" r="2.3"/>
+      <circle cx="5" cy="-13" r="2.1"/>
+    </g>
+    <use href="#blossom-open-petal" transform="rotate(72)"/>
+    <use href="#blossom-open-petal" transform="rotate(144)"/>
+    <use href="#blossom-open-petal" transform="rotate(216)"/>
+    <use href="#blossom-open-petal" transform="rotate(288)"/>
+  </g>
+  <circle cx="32" cy="32" r="5.5"/>
+</svg>

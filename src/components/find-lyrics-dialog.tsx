@@ -16,6 +16,7 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { TextSkeletonLine } from '@/components/ui/text-skeleton'
 import { reportError } from '@/lib/errors'
 import { LyricsDraft } from '@/lib/lrc'
+import { usePausedPreviewPosition } from '@/lib/preview'
 import { queries } from '@/lib/query'
 import { cn } from '@/lib/utils'
 
@@ -30,12 +31,22 @@ type Playback = {
 }
 
 function MatchPreview({ text, track, clock, onSeek }: Playback & { text: string }) {
+  const draft = useMemo(() => new LyricsDraft(text, track.durationMs), [text, track.durationMs])
+  return <LyricsPreview draft={draft} text={text} clock={clock} onSeek={onSeek} />
+}
+
+export function LyricsPreview({
+  draft,
+  text,
+  clock,
+  onSeek,
+}: Pick<Playback, 'clock' | 'onSeek'> & { draft: LyricsDraft; text: string }) {
   const preview = useRef<EditorView>(null)
+  const pausedPosition = usePausedPreviewPosition()
   const { lines, backing } = useMemo(() => {
-    const draft = new LyricsDraft(text, track.durationMs)
-    const lines = draft.rows.flatMap((row) => row.startMs === null ? [] : [{ ...row, startMs: row.startMs }])
+    const lines = draft.rows.filter((row): row is typeof row & { startMs: number } => row.startMs !== null)
     return { lines, backing: lines.map((line) => line.backing) }
-  }, [text, track.durationMs])
+  }, [draft])
 
   if (!lines.length) {
     return <LrcEditor label="Lyrics" size="large" readOnly viewRef={preview} value={text} />
@@ -45,9 +56,10 @@ function MatchPreview({ text, track, clock, onSeek }: Playback & { text: string 
       <SyncedLyrics
         lines={lines}
         backing={backing}
-        duration={track.durationMs}
+        duration={draft.duration}
         size="panel"
         clock={clock}
+        pausedPosition={pausedPosition}
         onSeek={onSeek}
       />
     </div>

@@ -1,14 +1,23 @@
 import { Fragment } from 'react'
 import type { LyricLine } from '@/bindings'
+import { lyricProgress } from '@/lib/lrc'
 import { cn } from '@/lib/utils'
 
-/** Fill only the active passage, without sending the audio clock through React. */
-export function paintLyrics(root: Element, ms: number) {
-  for (const span of root.querySelectorAll<HTMLElement>('[data-lyric-start]')) {
-    const start = Number(span.dataset['lyricStart'])
-    const end = Number(span.dataset['lyricEnd'])
-    const progress = Math.min(1, Math.max(0, (ms - start) / Math.max(1, end - start)))
-    span.style.setProperty('--sung', `${progress * 100}%`)
+/** Read the timestamps once per mounted passage and only repaint words that changed. */
+export function createLyricPainter(root: Element) {
+  const spans = Array.from(root.querySelectorAll<HTMLElement>('[data-lyric-start]'), (span) => ({
+    span,
+    start: Number(span.dataset['lyricStart']),
+    end: Number(span.dataset['lyricEnd']),
+    previous: -1,
+  }))
+  return (ms: number) => {
+    for (const item of spans) {
+      const progress = lyricProgress(ms, item.start, item.end)
+      if (progress === item.previous) continue
+      item.previous = progress
+      item.span.style.setProperty('--sung', `${progress * 100}%`)
+    }
   }
 }
 

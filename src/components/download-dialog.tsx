@@ -325,6 +325,7 @@ function DownloadForm({
 
   return (
     <DialogContent
+      expandable
       className="h-[calc(100dvh-4rem)] w-[calc(100%-2rem)] max-w-[1200px] bg-background px-2 pb-2"
       onEscapeKeyDown={(event) => {
         if (selected !== null) {

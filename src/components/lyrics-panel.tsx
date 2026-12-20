@@ -807,7 +807,7 @@ const SungLine = memo(function SungLine({
             filter: backingActive ? 'blur(0px)' : blur,
           }}
           transition={voiceTransition}
-          style={!line.text ? { translate: '0 var(--blossom-shift, 0px)' } : undefined}
+          style={!line.text ? { translate: '0 var(--blossom-shift, 0px)' } : {}}
           className={cn(lineText[size], 'mt-1 block origin-left font-bold', prepareScale)}
         >
           <span data-blossom-backing={!line.text || undefined} className="block text-[0.7em]">

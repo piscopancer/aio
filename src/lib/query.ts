@@ -341,13 +341,6 @@ export const queries = {
       meta: { inline: true },
       staleTime: SEARCH_FRESH_MS,
     }),
-  /** Playback address for a found song, refreshed because temporary audio can be evicted. */
-  downloadStream: (link: string) =>
-    queryOptions({
-      queryKey: [...roots.downloads, 'stream', link],
-      queryFn: () => unwrap(commands.streamDownload(link)),
-      staleTime: 0,
-    }),
 }
 
 /** Marks every library view stale, used when the backend reports a library change. */

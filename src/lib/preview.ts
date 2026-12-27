@@ -1,21 +1,16 @@
 import { convertFileSrc } from '@tauri-apps/api/core'
 import { useEffect } from 'react'
 import { create } from 'zustand'
-import { PLAYBACK_FADE_MS, type FoundSong, type Track } from '@/bindings'
+import { PLAYBACK_FADE_MS, type Track } from '@/bindings'
 import { reportError } from '@/lib/errors'
 import { commands, unwrap } from '@/lib/ipc'
 import { usePlayer } from '@/lib/player'
-import { queries, queryClient } from '@/lib/query'
 
 /** Playback state of a song being previewed. */
 export type PreviewStatus = 'loading' | 'playing' | 'paused'
-type OnlinePreviewSource = 'dialog' | 'search'
 type EditorSource = 'chapters' | 'lyrics'
-type LocalPreviewSource = EditorSource | 'playlist-picker'
-type PreviewSelection =
-  | { source: OnlinePreviewSource; song: FoundSong }
-  | { source: LocalPreviewSource; trackId: Track['id'] }
-type PreviewSource = PreviewSelection['source']
+type PreviewSource = EditorSource | 'playlist-picker'
+type PreviewSelection = { source: PreviewSource; trackId: Track['id'] }
 
 /** The current preview and its position. */
 const idle: {
@@ -133,10 +128,8 @@ function audio() {
     if (!draining && made.ended) pausePreview()
   })
   made.addEventListener('error', () => {
-    const { selection, status } = usePreview.getState()
+    const { selection } = usePreview.getState()
     if (unloading || made.error === null || selection === null) return
-    const directStream = selection.source === 'dialog' && made.src === selection.song.videoUrl
-    if (!('trackId' in selection) && !(directStream && status === 'playing')) return
     failPreview(selection.source, new Error(made.error.message || 'The song could not be played.'))
   })
   element = made
@@ -167,11 +160,7 @@ function releaseMain(resume: boolean) {
 let previewRequest = 0
 let playAttempt = 0
 
-async function playWhenMainIsSilent(
-  request: typeof previewRequest,
-  source: PreviewSource,
-  retryStartup = false,
-) {
+async function playWhenMainIsSilent(request: typeof previewRequest, source: PreviewSource) {
   const paused = pauseMain()
   const attempt = ++playAttempt
   const isCurrentAttempt = () => request === previewRequest && attempt === playAttempt && paused === mainPause
@@ -185,21 +174,7 @@ async function playWhenMainIsSilent(
 
     const sound = audio()
     sound.volume = previewFades() ? 0 : mainVolume()
-    try {
-      await sound.play()
-    } catch (error) {
-      if (!isCurrentAttempt()) return
-      if (
-        !retryStartup ||
-        usePreview.getState().status !== 'loading' ||
-        (error instanceof DOMException && error.name === 'NotAllowedError')
-      ) {
-        throw error
-      }
-
-      sound.load()
-      await sound.play()
-    }
+    await sound.play()
   } catch (error) {
     if (isCurrentAttempt()) failPreview(source, error)
   }
@@ -207,15 +182,11 @@ async function playWhenMainIsSilent(
 
 function failPreview(source: PreviewSource, error: unknown) {
   stopPreview(source)
-  if (source !== 'search') reportError(error)
+  reportError(error)
 }
 
 function isSamePreview(current: PreviewSelection | null, next: PreviewSelection) {
-  if (current === null) return false
-  if ('trackId' in current) {
-    return 'trackId' in next && current.source === next.source && current.trackId === next.trackId
-  }
-  return 'song' in next && current.source === next.source && current.song.videoUrl === next.song.videoUrl
+  return current?.source === next.source && current.trackId === next.trackId
 }
 
 async function playSelection(selection: PreviewSelection, resolveUrl: () => Promise<string>, positionMs = 0) {
@@ -249,22 +220,14 @@ async function playSelection(selection: PreviewSelection, resolveUrl: () => Prom
     }
     // the main player started by hand meanwhile, so the preview waits paused
     if (usePreview.getState().status === 'loading') {
-      await playWhenMainIsSilent(request, source, source === 'dialog')
+      await playWhenMainIsSilent(request, source)
     }
   } catch (error) {
     if (request === previewRequest) failPreview(source, error)
   }
 }
 
-/** Plays a found song, resuming where it paused when it is already loaded. */
-export function playPreview(song: FoundSong, source: OnlinePreviewSource = 'dialog') {
-  if (chapterSession !== undefined) return Promise.resolve()
-  return playSelection({ source, song }, () =>
-    queryClient.fetchQuery({ ...queries.downloadStream(song.videoUrl), meta: { inline: source === 'dialog' } }),
-  )
-}
-
-function playLocalPreview(source: LocalPreviewSource, trackId: Track['id'], positionMs?: Track['durationMs']) {
+function playLocalPreview(source: PreviewSource, trackId: Track['id'], positionMs?: Track['durationMs']) {
   return playSelection(
     { source, trackId },
     async () => convertFileSrc(await unwrap(commands.chapterPreviewFile(trackId))),

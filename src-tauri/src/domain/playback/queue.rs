@@ -126,6 +126,7 @@ pub struct Queue<T> {
   shuffle: bool,
   repeat: RepeatMode,
   last_key: u32,
+  queued_after: Option<(QueueKey, QueueKey)>,
 }
 
 impl<T: Clone> Queue<T> {
@@ -138,6 +139,7 @@ impl<T: Clone> Queue<T> {
       shuffle,
       repeat,
       last_key: 0,
+      queued_after: None,
     }
   }
 
@@ -270,6 +272,27 @@ impl<T: Clone> Queue<T> {
     }
     self.entries.insert(index, entry);
     self.current = Some(index);
+  }
+
+  /// Consecutive additions at the same playback position stay in insertion order.
+  pub fn insert_next(&mut self, items: Vec<T>, play: bool) {
+    if items.is_empty() { return; }
+    let entries: Vec<_> = items.into_iter().map(|item| self.entry(item)).collect();
+    let current = self.current().map(QueueEntry::key);
+    let tail = self.queued_after.filter(|(key, _)| !play && Some(*key) == current).map(|(_, tail)| tail);
+    let insert = |list: &mut Vec<QueueEntry<T>>| {
+      let index = list.iter().position(|entry| Some(entry.key()) == tail)
+        .or_else(|| list.iter().position(|entry| Some(entry.key()) == current))
+        .map_or(0, |i| i + 1);
+      list.splice(index..index, entries.iter().cloned());
+      index
+    };
+    if let Some(original) = &mut self.unshuffled { insert(original); }
+    let index = insert(&mut self.entries);
+    if play || self.current.is_none() { self.current = Some(index); }
+    self.queued_after = if play { None } else {
+      self.current().zip(entries.last()).map(|(current, last)| (current.key(), last.key()))
+    };
   }
 
   pub fn remove(&mut self, key: QueueKey) -> Result<Removal, PlaybackError> {

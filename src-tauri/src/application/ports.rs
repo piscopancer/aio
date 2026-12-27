@@ -272,11 +272,17 @@ pub struct PlaybackSettings {
   pub discord_status: bool,
 }
 
-/// What the player was doing when the app last ran: its queue, each song named by its id, and the position in the
-/// current song.
+/// Local songs keep their numeric representation so existing sessions still load.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+pub enum SavedSong {
+  Library(TrackId),
+  Online(Box<super::views::OnlineSong>),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlayerSession {
-  pub queue: QueueSnapshot<TrackId>,
+  pub queue: QueueSnapshot<SavedSong>,
   pub position_ms: u32,
 }
 
@@ -292,6 +298,9 @@ pub trait SettingsStore: Send + Sync {
 
 /// The sound device; implementations live on the audio thread and need not be `Send`. A `fade` of zero cuts at once.
 pub trait AudioOutput {
+  fn prepare_next(&mut self, _url: Option<&str>) {}
+  fn stream_loading(&self) -> bool { false }
+  fn poll_stream(&mut self) -> AppResult<()> { Ok(()) }
   /// Replaces whatever is loaded with this track, starting at its beginning; the track replaced fades out over `fade`
   /// while this one fades in over it, at once when `play`.
   fn load(&mut self, track: &Track, volume: Volume, play: bool, fade: Duration) -> AppResult<()>;
@@ -435,6 +444,7 @@ pub trait MediaSource: Send + Sync {
   /// Songs on YouTube Music matching the query, best first.
   fn search_songs(&self, query: &str) -> AppResult<Vec<Candidate>>;
   fn spotify_track(&self, id: &str) -> AppResult<SpotifyTrack>;
+  fn cached_m4a(&self, _source: &SongLink) -> bool { false }
   fn audio_stream(&self, source: &SongLink, url: &str) -> AppResult<AudioPreview>;
   fn fetch(&self, job: &FetchJob<'_>, progress: &mut dyn FnMut(FetchProgress)) -> AppResult<()>;
   /// Writes the tags and, when given, a square cover made from the image `cover` points to.

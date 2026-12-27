@@ -1,11 +1,11 @@
 import { XIcon } from 'lucide-react'
 import { memo, useState } from 'react'
 import type { QueueItem } from '@/bindings'
-import { Cover } from '@/components/cover'
+import { Cover, SourceCover } from '@/components/cover'
 import { Equalizer } from '@/components/equalizer'
 import { HintIconButton } from '@/components/hint-icon-button'
 import { Marquee } from '@/components/marquee'
-import { credit } from '@/lib/format'
+import { credit, webCoverSource } from '@/lib/format'
 import { togglePanel } from '@/lib/layout'
 import { currentItem, player, usePlayer } from '@/lib/player'
 import { cn } from '@/lib/utils'
@@ -72,7 +72,9 @@ const QueueRow = memo(function QueueRow({ item, current = false }: { item: Queue
       className="group flex items-center gap-3 rounded-md p-2 hover:bg-surface-hover"
       style={{ height: ROW_HEIGHT }}
     >
-      <Cover src={track.cover} kind="track" className="size-12" />
+      {track.online
+        ? <SourceCover source={webCoverSource(track.cover)} className="size-12" />
+        : <Cover src={track.cover} kind="track" className="size-12" />}
       <div className="flex min-w-0 flex-1 flex-col">
         <Marquee className={cn(current && 'text-primary')}>{track.title}</Marquee>
         {track.artists.length > 0 && (

@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use super::downloads::now;
 use super::error::AppResult;
 use super::ports::{
-  AudioOutput, LibraryQueries, Notifier, PlayHistory, PlaybackSettings, PlayerSession, SettingsStore,
+  AudioOutput, LibraryQueries, Notifier, PlayHistory, PlaybackSettings, PlayerSession, SavedSong, SettingsStore,
 };
 use super::views::{PlayerState, QueueItem, Track};
 use crate::domain::ids::{PlayId, TrackId};
@@ -49,6 +49,7 @@ pub enum PlayerCommand {
   SetCrossfade(Crossfade),
   SetDiscordStatus(bool),
   Enqueue(Vec<Track>),
+  Online(Vec<super::views::OnlineSong>, bool),
   Remove(QueueKey),
   /// Drops the queued songs the library no longer offers, such as those of a folder just hidden.
   Prune,
@@ -102,6 +103,7 @@ pub fn player_channel(settings: PlaybackSettings) -> (PlayerHandle, PlayerInbox)
     index: None,
     is_playing: false,
     preview_active: false,
+    stream_loading: false,
     position_ms: 0,
     volume: settings.volume.percent(),
     muted: false,
@@ -219,7 +221,7 @@ pub struct PlaybackService<O: AudioOutput> {
   /// Where the current song resumes when it is first played, after the session was restored at startup.
   resume_at: Option<Duration>,
   /// The queue and position saved last, so that only what changed is written again.
-  saved_queue: Option<QueueSnapshot<TrackId>>,
+  saved_queue: Option<QueueSnapshot<SavedSong>>,
   saved_position_ms: u32,
   saved_at: Instant,
 }
@@ -297,7 +299,18 @@ impl<O: AudioOutput> PlaybackService<O> {
       if !self.playing || self.playing_before_preview.is_some() {
         continue;
       }
-      if self.output.finished() {
+      let next = match self.queue.following() {
+        Following::Entry(entry) => entry.item().online.as_ref().map(|online| online.song.video_url.as_str()),
+        _ => None,
+      };
+      self.output.prepare_next(next);
+      let was_loading = self.output.stream_loading();
+      if let Err(error) = self.output.poll_stream() {
+        self.stop(Duration::ZERO);
+        self.notifier.playback_failed(&error);
+        self.publish();
+        self.save_session();
+      } else if self.output.finished() {
         if let Err(error) = self.next(Advance::TrackEnded) {
           self.notifier.playback_failed(&error);
         }
@@ -310,6 +323,9 @@ impl<O: AudioOutput> PlaybackService<O> {
         self.publish();
         self.save_session();
       } else {
+        if was_loading && !self.output.stream_loading() {
+          self.publish();
+        }
         if self.saved_at.elapsed() >= SAVE_POSITION_EVERY {
           self.save_session();
           self.keep_listen();
@@ -406,6 +422,11 @@ impl<O: AudioOutput> PlaybackService<O> {
         self.discord_status = shown;
         self.save_settings()
       }
+      PlayerCommand::Online(songs, play) => {
+        let tracks = songs.into_iter().map(|song| song.track()).collect();
+        self.queue.insert_next(tracks, play);
+        if play { self.load_current(true, self.fade()) } else { Ok(()) }
+      }
       PlayerCommand::Enqueue(tracks) => {
         self.queue.enqueue(tracks);
         Ok(())
@@ -419,7 +440,10 @@ impl<O: AudioOutput> PlaybackService<O> {
         }
       },
       PlayerCommand::Prune => {
-        let ids: Vec<TrackId> = self.queue.entries().iter().map(|entry| entry.item().id).collect();
+        let ids: Vec<TrackId> = self.queue.entries().iter()
+          .filter(|entry| entry.item().online.is_none())
+          .map(|entry| entry.item().id)
+          .collect();
         let kept: HashSet<TrackId> = self
           .queries
           .tracks_by_ids(&ids)?
@@ -431,7 +455,7 @@ impl<O: AudioOutput> PlaybackService<O> {
           .queue
           .entries()
           .iter()
-          .filter(|entry| !kept.contains(&entry.item().id))
+          .filter(|entry| entry.item().online.is_none() && !kept.contains(&entry.item().id))
           .map(QueueEntry::key)
           .collect();
         // the playing song goes last, so the player moves on once, to a song that stays
@@ -513,6 +537,7 @@ impl<O: AudioOutput> PlaybackService<O> {
       }
       Following::Entry(entry) => Some(Some(Duration::from_millis(entry.item().duration_ms.into()))),
     };
+    if ending.duration_ms == 0 { return Ok(false); }
     let length = Duration::from_millis(ending.duration_ms.into());
     self.output.fade_tail(self.fade());
     let Some(next) = next else { return Ok(false) };
@@ -545,6 +570,7 @@ impl<O: AudioOutput> PlaybackService<O> {
     self.output.load(&track, self.audible(), play, fade)?;
     self.loaded = true;
     self.playing = play;
+    if track.online.is_some() { return Ok(()); }
     let length = Duration::from_millis(track.duration_ms.into());
     self.listening = Some(Listening {
       listen: Listen::new(track.id, self.queue.context(), length, now()),
@@ -692,7 +718,10 @@ impl<O: AudioOutput> PlaybackService<O> {
     let Some(session) = self.settings.player_session() else {
       return;
     };
-    let mut ids = session.queue.items.clone();
+    let mut ids: Vec<_> = session.queue.items.iter().filter_map(|item| match item {
+      SavedSong::Library(id) => Some(*id),
+      SavedSong::Online(_) => None,
+    }).collect();
     ids.sort_unstable();
     ids.dedup();
     let tracks: HashMap<TrackId, Track> = match self.queries.tracks_by_ids(&ids) {
@@ -702,7 +731,10 @@ impl<O: AudioOutput> PlaybackService<O> {
         return;
       }
     };
-    let (queue, current_kept) = session.queue.resolve(|id| tracks.get(&id).cloned());
+    let (queue, current_kept) = session.queue.resolve(|item| match item {
+      SavedSong::Library(id) => tracks.get(&id).cloned(),
+      SavedSong::Online(song) => Some(song.track()),
+    });
     self.queue.restore(queue);
     if self.queue.current().is_some() {
       let stopped = Duration::from_millis(session.position_ms.into());
@@ -717,7 +749,7 @@ impl<O: AudioOutput> PlaybackService<O> {
   /// Saves the queue when it changed, or else the position when it moved; a failure is only logged, since playing
   /// goes on all the same.
   fn save_session(&mut self) {
-    let queue = self.queue.snapshot(|track| track.id);
+    let queue = self.queue.snapshot(|track| track.online.clone().map_or(SavedSong::Library(track.id), SavedSong::Online));
     let position_ms = self.position_ms();
     let saved = if self.saved_queue.as_ref() != Some(&queue) {
       let session = PlayerSession { queue, position_ms };
@@ -743,6 +775,7 @@ impl<O: AudioOutput> PlaybackService<O> {
       index: self.queue.current_index().and_then(|index| u32::try_from(index).ok()),
       is_playing: self.playing,
       preview_active: self.playing_before_preview.is_some(),
+      stream_loading: self.playing && self.playing_before_preview.is_none() && self.output.stream_loading(),
       position_ms: self.position_ms(),
       volume: self.volume.percent(),
       muted: self.muted,

@@ -19,6 +19,7 @@ export function SeekBar({
   children,
   step = 1000,
   formatPosition = formatClock,
+  loading = false,
   showPlaybackPosition = false,
   disabled = durationMs === undefined,
 }: Pick<ComponentProps<typeof PlayerSlider>, 'aria-label' | 'className' | 'disabled' | 'step' | 'children'> & {
@@ -27,6 +28,7 @@ export function SeekBar({
   onSeek: typeof player.seek
   chapters?: readonly TrackChapter[] | null | undefined
   formatPosition?: typeof formatClock
+  loading?: boolean
   showPlaybackPosition?: boolean
 }) {
   const [shown, setDraft, sliding] = useSliderDraft(positionMs)
@@ -64,7 +66,7 @@ export function SeekBar({
       <span className={cn(clock, 'end-2 flex justify-end')}>{positionLabel}</span>
       <PlayerSlider
         aria-label={label}
-        className="flex-1"
+        className={cn('flex-1', loading && '[--pulse-min-opacity:0.6] motion-safe:animate-[skeleton-pulse_2s_ease-in-out_infinite]')}
         disabled={disabled}
         max={Math.max(durationMs ?? 0, 1)}
         step={step}

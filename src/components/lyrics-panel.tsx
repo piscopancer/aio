@@ -36,7 +36,7 @@ import {
   type TrackId,
 } from '@/bindings'
 import { ConfirmationDialogContent } from '@/components/confirmation-dialog-content'
-import { Cover } from '@/components/cover'
+import { Cover, SourceCover } from '@/components/cover'
 import { CoverGradient } from '@/components/cover-gradient'
 import { HintIconButton } from '@/components/hint-icon-button'
 import { type BlossomTiming, LyricBlossom, useActiveBlossom } from '@/components/lyric-blossom'
@@ -49,7 +49,7 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { ScreenReaderStatus } from '@/components/ui/screen-reader-status'
 import { TextSkeletonLine } from '@/components/ui/text-skeleton'
 import { reportError } from '@/lib/errors'
-import { credit } from '@/lib/format'
+import { credit, webCoverSource } from '@/lib/format'
 import {
   FULLSCREEN_LYRICS_KEYS,
   LYRICS_COVER_KEYS,
@@ -169,11 +169,11 @@ export function LyricsPanel() {
 
   return (
     <aside data-lyrics-view className="relative isolate flex w-105 shrink-0 flex-col overflow-hidden rounded-lg">
-      {visible && <CoverGradient cover={track?.cover ?? null} />}
+      {visible && <CoverGradient cover={track?.online ? null : track?.cover ?? null} />}
       <header className="flex items-center justify-between gap-2 px-4 py-3">
         <div className="flex min-w-0 items-center gap-2">
           <h2 className="font-bold">Lyrics</h2>
-          {track !== undefined && <LyricsActions track={track} />}
+          {track !== undefined && !track.online && <LyricsActions track={track} />}
         </div>
         <ViewButtons view="panel" />
       </header>
@@ -279,14 +279,14 @@ function Stage({
 
   return (
     <div data-lyrics-view onMouseMove={onMouseMove} className={cn('isolate flex overflow-hidden', className)}>
-      <CoverGradient cover={track?.cover ?? null} />
+      <CoverGradient cover={track?.online ? null : track?.cover ?? null} />
       <div
         className={cn(
           'absolute top-3 right-3 z-10 flex items-center gap-2 transition-opacity duration-300',
           !awake && idleControlsClass,
         )}
       >
-        {track !== undefined && <LyricsActions track={track} />}
+        {track !== undefined && !track.online && <LyricsActions track={track} />}
         <ViewButtons view={view} />
       </div>
       <PlayingLyrics track={track} size={size} />
@@ -295,7 +295,9 @@ function Stage({
         <div className="pointer-events-none absolute inset-0 flex items-center">
           <div className={STAGE_BAND}>
             <div className="pointer-events-auto flex w-2/5 max-w-[55vh] flex-col gap-6" data-lyrics-cover>
-              <Cover src={track.cover} kind="track" className="aspect-square size-auto w-full shadow-2xl" />
+              {track.online
+                ? <SourceCover source={webCoverSource(track.cover)} className="aspect-square size-auto w-full shadow-2xl" />
+                : <Cover src={track.cover} kind="track" className="aspect-square size-auto w-full shadow-2xl" />}
               <div className="flex min-w-0 flex-col gap-1">
                 <Marquee play="always" className="text-3xl font-bold">
                   {track.title}
@@ -350,7 +352,16 @@ function LyricsArea({
   )
 }
 
+function MissingLyrics({ size }: { size: Size }) {
+  return (
+    <LyricsArea size={size}>
+      <TumbleweedMessage wide={size !== 'panel'}>No lyrics found</TumbleweedMessage>
+    </LyricsArea>
+  )
+}
+
 function PlayingLyrics({ track, size }: { track: Track | undefined; size: Size }) {
+  if (track?.online) return <MissingLyrics size={size} />
   return track === undefined ? (
     <LyricsArea size={size}>
       <Message>Nothing is playing</Message>
@@ -382,11 +393,7 @@ function TrackLyrics({ track, size }: { track: Track; size: Size }) {
   }
   switch (data.kind) {
     case 'missing':
-      return (
-        <LyricsArea size={size}>
-          <TumbleweedMessage wide={size !== 'panel'}>No lyrics found</TumbleweedMessage>
-        </LyricsArea>
-      )
+      return <MissingLyrics size={size} />
     case 'instrumental':
       return message(null, '♪ Instrumental ♪')
     case 'plain':

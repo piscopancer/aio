@@ -1,7 +1,8 @@
 //! Search and audio adapters for Download more.
 
+use std::collections::VecDeque;
 use std::io::{Cursor, Read, Write};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
@@ -12,6 +13,7 @@ use lofty::tag::Accessor;
 use ureq::ResponseExt;
 use url::Url;
 
+use super::preview_audio::PreviewAudioCache;
 use super::files::set_catalog_tags;
 use super::media::{BROWSER_AGENT, embed_cover};
 use super::tools::fetch_error;
@@ -39,7 +41,7 @@ const CATALOGS: [(Service, &str, &str); 6] = [
   (Service::MuzSky, "https://muzsky.net/search/", ".nl-row"),
 ];
 
-pub fn sources(media: Arc<dyn MediaSource>, finder: Arc<dyn SongFinder>) -> Vec<Arc<dyn SongSource>> {
+pub fn sources(media: Arc<dyn MediaSource>, finder: Arc<dyn SongFinder>, previews: Arc<PreviewAudioCache>) -> Vec<Arc<dyn SongSource>> {
   let http: ureq::Agent = ureq::Agent::config_builder().user_agent(BROWSER_AGENT).build().into();
   let mut sources: Vec<Arc<dyn SongSource>> = vec![Arc::new(Youtube { media, finder })];
   for (service, base, selector) in CATALOGS {
@@ -47,6 +49,8 @@ pub fn sources(media: Arc<dyn MediaSource>, finder: Arc<dyn SongFinder>) -> Vec<
       service,
       base,
       selector,
+      previews: previews.clone(),
+      recent: Mutex::default(),
       http: http.clone(),
     }));
   }
@@ -81,6 +85,8 @@ impl SongSource for Youtube {
 }
 
 struct Catalog {
+  recent: Mutex<VecDeque<FoundSong>>,
+  previews: Arc<PreviewAudioCache>,
   service: Service,
   base: &'static str,
   selector: &'static str,
@@ -478,14 +484,31 @@ impl Catalog {
     }
   }
 
-  fn audio(&self, url: &str, partial: bool) -> AppResult<Response> {
+  fn audio(&self, url: &str, partial: bool, offset: u64) -> AppResult<Response> {
+    self.request_audio(url, partial, offset).or_else(|error| {
+      if self.service != Service::MuzSky || partial || offset != 0 { return Err(error); }
+      let original = self.recent.lock().unwrap().iter().find(|song| song.video_url == url).cloned();
+      let Some(original) = original else { return self.request_audio(url, false, 0) };
+      let results = self.search(&format!("{} {}", original.artists.join(" "), original.title), None)?;
+      let mut matches = results.songs.iter().filter(|song| {
+        song.title == original.title && song.artists == original.artists && song.duration_ms == original.duration_ms
+      });
+      let fresh = matches.next().ok_or_else(unavailable)?;
+      if matches.next().is_some() { return Err(error); }
+      self.request_audio(&fresh.video_url, false, 0)
+    })
+  }
+
+  fn request_audio(&self, url: &str, partial: bool, offset: u64) -> AppResult<Response> {
     self.validate_audio(url)?;
     let mut request = self
       .http
       .get(url)
       .header("Referer", self.base)
       .header("Accept-Encoding", "identity");
-    if partial {
+    if offset > 0 {
+      request = request.header("Range", format!("bytes={offset}-"));
+    } else if partial {
       request = request.header("Range", format!("bytes=0-{}", MAX_PROBE_BYTES - 1));
     }
     let response = request
@@ -555,11 +578,19 @@ impl SongSource for Catalog {
       .page_address(&url, &response.get_uri().to_string())
       .ok_or_else(unavailable)?;
     let html = response.body_mut().read_to_string().map_err(|_| unavailable())?;
-    self.page(&base, &html)
+    let page = self.page(&base, &html)?;
+    if self.service == Service::MuzSky {
+      let mut recent = self.recent.lock().unwrap();
+      for song in &page.songs {
+        recent.push_front(song.clone());
+      }
+      recent.truncate(512);
+    }
+    Ok(page)
   }
 
   fn details(&self, url: &str) -> AppResult<SongAudio> {
-    let mut response = self.audio(url, true)?;
+    let mut response = self.audio(url, true, 0)?;
     let size_bytes = size(&response);
     let bytes = read_prefix(response.body_mut().as_reader())?;
     let (bitrate, album) = probe_audio(&bytes)?;
@@ -574,13 +605,15 @@ impl SongSource for Catalog {
 
   fn stream(&self, _: &SongLink, url: &str) -> AppResult<AudioPreview> {
     self.validate_audio(url)?;
-    Ok(AudioPreview::Remote(url.to_owned()))
+    self.previews.open(url, |offset| {
+      let response = self.audio(url, false, offset).map_err(std::io::Error::other)?;
+      if offset > 0 && response.status() != 206 { return Err(std::io::ErrorKind::Unsupported.into()); }
+      let len = size(&response).map(u64::from).unwrap_or_default();
+      Ok((len, response.into_body().into_reader()))
+    }).map(AudioPreview::Cached).ok_or_else(unavailable)
   }
 
   fn download(&self, job: &FetchJob<'_>, progress: &mut dyn FnMut(FetchProgress)) -> AppResult<()> {
-    let mut response = self.audio(&(job.resolve_url)()?, false)?;
-    let total = size(&response).filter(|n| *n > 0);
-    let mut input = response.body_mut().as_reader();
     let mut output = tempfile::NamedTempFile::new_in(
       job
         .target
@@ -588,29 +621,36 @@ impl SongSource for Catalog {
         .ok_or_else(|| fetch_error("Missing download folder"))?,
     )
     .map_err(fetch_error)?;
-    let mut buffer = [0; 65536];
-    let mut received = 0u64;
-    loop {
-      if job.cancelled.load(Ordering::Relaxed) {
-        return Err(fetch_error("the download was cancelled"));
-      }
-      let n = input.read(&mut buffer).map_err(|_| unavailable())?;
-      if n == 0 {
-        break;
-      }
-      output.write_all(&buffer[..n]).map_err(fetch_error)?;
-      received += n as u64;
-      if let Some(total_bytes) = total {
-        progress(FetchProgress::Downloading {
-          fraction: received as f32 / total_bytes as f32,
-          total_bytes,
-        });
+    let mut total = None;
+    if !self.previews.copy_complete(job.source.id(), &mut output).map_err(fetch_error)? {
+      let url = (job.resolve_url)()?;
+      let mut response = self.audio(&url, false, 0)?;
+      total = size(&response).filter(|n| *n > 0);
+      let mut input = response.body_mut().as_reader();
+      let mut buffer = [0; 65536];
+      let mut received = 0u64;
+      loop {
+        if job.cancelled.load(Ordering::Relaxed) {
+          return Err(fetch_error("the download was cancelled"));
+        }
+        let n = input.read(&mut buffer).map_err(|_| unavailable())?;
+        if n == 0 {
+          break;
+        }
+        output.write_all(&buffer[..n]).map_err(fetch_error)?;
+        received += n as u64;
+        if let Some(total_bytes) = total {
+          progress(FetchProgress::Downloading {
+            fraction: received as f32 / total_bytes as f32,
+            total_bytes,
+          });
+        }
       }
     }
     let mut file = lofty::read_from(&mut output.reopen().map_err(fetch_error)?).map_err(|_| unavailable())?;
     if file.file_type() != FileType::Mpeg
       || file.properties().duration().is_zero()
-      || total.is_some_and(|expected| u64::from(expected) != received)
+      || total.is_some_and(|expected| output.as_file().metadata().map_or(true, |m| m.len() != u64::from(expected)))
     {
       return Err(unavailable());
     }
@@ -637,6 +677,8 @@ mod tests {
       service,
       base,
       selector,
+      previews: Arc::default(),
+      recent: Mutex::default(),
       http: ureq::Agent::new_with_defaults(),
     }
   }

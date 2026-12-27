@@ -12,9 +12,10 @@ function dialogEntryId(state: HistoryState, kind: string) {
   return 'id' in entry && typeof entry.id === 'string' ? entry.id : undefined
 }
 
-/** Gives a dialog one TanStack Router history entry per opening and keeps its view state with that entry. */
+/** Keeps each dialog view with its history entry and closes nested views together. */
 export function createDialogHistory<View extends object>(kind: string) {
   const useViews = create<ReadonlyMap<string, View>>()(() => new Map())
+  const parents = new Map<string, { root: string; depth: number }>()
   const lastByTrigger = new Map<string | undefined, string>()
 
   function useOpen() {
@@ -45,7 +46,11 @@ export function createDialogHistory<View extends object>(kind: string) {
     const id = useSyncExternalStore(history.subscribe, getId)
     const view = useViews((views) => (id === undefined ? undefined : views.get(id)))
     const close = useCallback(() => {
-      if (id !== undefined && getId() === id) history.back()
+      if (id !== undefined && getId() === id) {
+        const depth = parents.get(id)?.depth ?? 0
+        if (depth) history.go(-depth - 1)
+        else history.back()
+      }
     }, [getId, history, id])
     const update = useCallback(
       (change: (view: View) => View) => {
@@ -58,7 +63,22 @@ export function createDialogHistory<View extends object>(kind: string) {
       },
       [id],
     )
-    return { id, view, close, update }
+    const push = (next: View, triggerId?: string) => {
+      if (!id || getId() !== id) return
+      const nextId = crypto.randomUUID()
+      const parent = parents.get(id)
+      parents.set(nextId, { root: parent?.root ?? id, depth: (parent?.depth ?? 0) + 1 })
+      lastByTrigger.set(triggerId, nextId)
+      useViews.setState(new Map(useViews.getState()).set(nextId, next), true)
+      const { href, state } = history.location
+      const entry: DialogHistoryState = { ...state, dialog: { kind, id: nextId } }
+      history.push(href, entry)
+    }
+    const parent = id ? parents.get(id) : undefined
+    const back = () => {
+      if (id && getId() === id) history.back()
+    }
+    return { id, view, close, update, push, back, nested: !!parent, root: parent?.root ?? id }
   }
 
   return { useOpen, useView }

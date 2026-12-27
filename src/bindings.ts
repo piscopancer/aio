@@ -88,6 +88,7 @@ export const commands = {
   takeSongLinks: () => __TAURI_INVOKE<SongLink[]>("take_song_links"),
   revealForSongSearch: () => __TAURI_INVOKE<void>("reveal_for_song_search"),
   enqueueTracks: (trackIds: TrackId[]) => typedError<null, AppError>(__TAURI_INVOKE("enqueue_tracks", { trackIds })),
+  queueOnline: (songs: OnlineSong[], play: boolean) => __TAURI_INVOKE<void>("queue_online", { songs, play }),
   playQueueEntry: (key: QueueKey) => __TAURI_INVOKE<void>("play_queue_entry", { key }),
   removeFromQueue: (key: QueueKey) => __TAURI_INVOKE<void>("remove_from_queue", { key }),
   togglePlayback: () => __TAURI_INVOKE<void>("toggle_playback"),
@@ -501,6 +502,15 @@ export type Missing = { kind: "track"; key: TrackId } | { kind: "trackFile"; key
 /**  A storage lookup with no better description, which should not happen. */
 { kind: "record" };
 
+export type OnlineSong = {
+  song: FoundSong,
+  query: string,
+  source: Service,
+  playlist: FoundPlaylist | null,
+  target: string | null,
+  tab: string,
+};
+
 export type PinError = { type: "notPinned" };
 
 /**  Something that can be pinned to the top of its list. */
@@ -530,6 +540,7 @@ export type PlayerState = {
   isPlaying: boolean,
   /**  Whether the main output is held silent for online preview playback. */
   previewActive: boolean,
+  streamLoading: boolean,
   positionMs: number,
   /**  Percent from 0 to 100; it keeps the level while muted. */
   volume: number,
@@ -776,6 +787,7 @@ export type ToolsView = {
 };
 
 export type Track = {
+  online?: OnlineSong | null,
   id: TrackId,
   path: string,
   title: string,

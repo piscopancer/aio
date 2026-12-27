@@ -27,18 +27,37 @@ export function PlayButton({
 }) {
   const playingHere = useIsPlayingFrom(context, trackId)
   const isPlaying = usePlayer((state) => playingHere && state.isPlaying)
+  return (
+    <PlayControl
+      look={look}
+      disabled={disabled}
+      className={className}
+      isPlaying={isPlaying}
+      onClick={(event) => {
+        event.stopPropagation()
+        player.playOrToggle(context, trackId)
+      }}
+    />
+  )
+}
+
+export function PlayControl({
+  look = 'accent',
+  isPlaying = false,
+  className,
+  ...props
+}: Pick<ComponentProps<'button'>, 'type' | 'disabled' | 'className' | 'onClick'> & {
+  look?: keyof typeof looks
+  isPlaying?: boolean
+}) {
   const Icon = isPlaying ? PauseIcon : PlayIcon
   return (
     <Button
       variant={looks[look].variant}
       size={looks[look].size}
-      disabled={disabled}
+      {...props}
       aria-label={isPlaying ? 'Pause' : 'Play'}
       className={cn(looks[look].className, className)}
-      onClick={(event) => {
-        event.stopPropagation()
-        player.playOrToggle(context, trackId)
-      }}
     >
       <Icon className="fill-current" />
     </Button>

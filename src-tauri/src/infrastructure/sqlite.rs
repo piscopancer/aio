@@ -193,6 +193,7 @@ fn present() -> _ {
 impl TrackRow {
   fn track(self, artists: Vec<ArtistName>) -> AppResult<Track> {
     Ok(Track {
+      online: None,
       id: TrackId(stored(self.id)?),
       path: self.path,
       title: self.title,
@@ -1729,7 +1730,7 @@ impl SettingsStore for SqliteStore {
       .first(&mut *self.conn())
       .ok()?;
     // a queue saved by another version that this one cannot read is left behind like none
-    let queue: QueueSnapshot<TrackId> = serde_json::from_str(&queue).ok()?;
+    let queue: QueueSnapshot<SavedSong> = serde_json::from_str(&queue).ok()?;
     Some(PlayerSession {
       queue,
       position_ms: stored(position_ms).ok()?,
@@ -2412,7 +2413,7 @@ mod tests {
     let session = PlayerSession {
       queue: QueueSnapshot {
         context: Some(PlaybackContext::Songs),
-        items: vec![TrackId(3), TrackId(1), TrackId(2)],
+        items: [3, 1, 2].map(|id| SavedSong::Library(TrackId(id))).to_vec(),
         unshuffled: Some(vec![1, 2, 0]),
         current: Some(1),
       },

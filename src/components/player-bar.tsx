@@ -22,7 +22,8 @@ import { type ComponentProps, type ReactNode, useEffect, useRef, useState } from
 import { type Track, type TrackChapter, VOLUME_MAX } from '@/bindings'
 import { ArtistLinks } from '@/components/artist-menu'
 import { ChapterList, chapterPopoverProps } from '@/components/chapter-list'
-import { Cover } from '@/components/cover'
+import { credit, webCoverSource } from '@/lib/format'
+import { Cover, SourceCover } from '@/components/cover'
 import { HintIconButton } from '@/components/hint-icon-button'
 import { JumpToTrackButton } from '@/components/jump-to-track-button'
 import { Marquee } from '@/components/marquee'
@@ -30,6 +31,7 @@ import { PlayerTrackText } from '@/components/player-track-text'
 import { PlayerSlider, useSliderDraft } from '@/components/player-slider'
 import { SeekBar } from '@/components/seek-bar'
 import { TrackChaptersDialog } from '@/components/track-chapters-dialog'
+import { PlayingOnlineMenu } from '@/components/online-playback'
 import { EditChaptersMenuItem, TrackMenu } from '@/components/track-menu'
 import { Button } from '@/components/ui/button'
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from '@/components/ui/context-menu'
@@ -82,26 +84,28 @@ function NowPlaying() {
   // songs added to the queue while nothing played have no view of their own; the library is theirs
   const context = usePlayer((state) => state.context) ?? songsContext
   if (track === undefined) return <div />
-  return (
-    <TrackMenu track={track} context={context}>
-      <div className="flex max-w-full min-w-0 items-center gap-3 justify-self-start pr-6">
-        <Cover src={track.cover} kind="track" className="size-14" />
-        <PlayerTrackText
-          title={
-            track.albumId === null ? (
-              track.title
-            ) : (
-              <Link to="/albums/$albumId" params={{ albumId: track.albumId }} className="hover:underline">
-                {track.title}
-              </Link>
-            )
-          }
-          artists={<ArtistLinks artists={track.artists} play="always" className="text-xs text-muted-foreground" />}
-        />
-        <JumpToTrackButton keys={LOCATE_KEYS} onClick={locatePlaying} />
-      </div>
-    </TrackMenu>
+  const content = (
+    <div className="flex max-w-full min-w-0 items-center gap-3 justify-self-start pr-6">
+      {track.online
+        ? <SourceCover source={webCoverSource(track.cover)} className="size-14" />
+        : <Cover src={track.cover} kind="track" className="size-14" />}
+      <PlayerTrackText
+        title={
+          track.albumId === null ? (
+            track.title
+          ) : (
+            <Link to="/albums/$albumId" params={{ albumId: track.albumId }} className="hover:underline">
+              {track.title}
+            </Link>
+          )
+        }
+        artists={track.online ? credit(track.artists) : <ArtistLinks artists={track.artists} play="always" className="text-xs text-muted-foreground" />}
+      />
+      <JumpToTrackButton keys={LOCATE_KEYS} onClick={locatePlaying} />
+    </div>
   )
+  if (track.online) return <PlayingOnlineMenu online={track.online}>{content}</PlayingOnlineMenu>
+  return <TrackMenu track={track} context={context}>{content}</TrackMenu>
 }
 
 /** Accent colour plus a dot under the icon, the way toggled player options are shown. */
@@ -119,7 +123,7 @@ export function Transport({
   const repeat = usePlayer((state) => state.repeat)
   const track = usePlayer((state) => currentItem(state)?.track)
   const queueKey = usePlayer((state) => currentItem(state)?.key)
-  const chapterId = track !== undefined && supportsChapters(track.path) ? track.id : undefined
+  const chapterId = track !== undefined && !track.online && supportsChapters(track.path) ? track.id : undefined
   const { data: chapters } = useQuery(queries.trackChapters(chapterId))
   const editableTrack = chapterId !== undefined && track?.presence === 'present' ? track : undefined
   const [chapterTrack, setChapterTrack] = useState<Track | null>(null)
@@ -282,8 +286,10 @@ function PlaybackSeekBar({
 }) {
   const positionMs = usePlayer((state) => state.positionMs)
 
+  const streamLoading = usePlayer((state) => state.streamLoading)
   const seekBar = (
     <SeekBar
+      loading={streamLoading}
       aria-label="Seek"
       durationMs={track?.durationMs}
       chapters={chapters}

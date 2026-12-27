@@ -1,5 +1,5 @@
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::Duration;
 
@@ -7,11 +7,86 @@ use rodio::source::SineWave;
 use rodio::{DeviceSinkBuilder, MixerDeviceSink, Player, Source};
 
 use crate::application::error::{AppError, AppResult};
-use crate::application::ports::AudioOutput;
+use crate::application::ports::{AudioOutput, AudioPreview};
 use crate::application::views::Track;
 use crate::domain::playback::Volume;
 use crate::infrastructure::fader::{self, Course, FadeControl};
 use crate::infrastructure::opus;
+use super::preview_audio::PreviewAudioCache;
+use crate::application::downloads::DownloadService;
+
+type Sound = Box<dyn Source + Send>;
+
+struct BufferedSong {
+  cache: Arc<PreviewAudioCache>,
+  token: String,
+}
+
+impl Drop for BufferedSong {
+  fn drop(&mut self) { self.cache.pause(&self.token); }
+}
+
+struct Pending {
+  url: String,
+  ready: mpsc::Receiver<AppResult<(BufferedSong, Sound)>>,
+  _active: Arc<()>,
+}
+
+struct Loading {
+  pending: Pending,
+  volume: Volume,
+  fade: Duration,
+  position: Duration,
+  duration: Duration,
+}
+
+struct Streams {
+  downloads: Arc<DownloadService>,
+  cache: Arc<PreviewAudioCache>,
+  current: Option<BufferedSong>,
+  next: Option<Pending>,
+  loading: Option<Loading>,
+}
+
+impl Streams {
+  fn start(&self, url: String) -> Pending {
+    let (send, ready) = mpsc::channel();
+    let downloads = self.downloads.clone();
+    let cache = self.cache.clone();
+    let link = url.clone();
+    let active = Arc::new(());
+    let request = Arc::downgrade(&active);
+    thread::spawn(move || {
+      let open = || -> AppResult<(BufferedSong, Sound)> {
+        let AudioPreview::Cached(token) = downloads.stream(&link)? else {
+          return Err(AppError::Audio("Audio stream unavailable".into()));
+        };
+        let reader = cache.listen(&token).ok_or_else(|| AppError::Audio("Audio stream unavailable".into()))?;
+        let song = BufferedSong { cache: cache.clone(), token };
+        if request.upgrade().is_none() { return Err(AppError::Audio("Audio stream cancelled".into())); }
+        let builder = rodio::Decoder::builder();
+        let builder = if reader.len() == 0 {
+          builder.with_seekable(false)
+        } else {
+          builder.with_byte_len(reader.len())
+        };
+        let sound = match builder.with_data(reader).build() {
+          Ok(sound) => sound,
+          Err(error) => {
+            let token = song.token.clone();
+            drop(song);
+            cache.discard(&token);
+            return Err(AppError::Audio(error.to_string()));
+          }
+        };
+        Ok((song, Box::new(sound)))
+      };
+      let result = open().or_else(|error| if request.upgrade().is_some() { open() } else { Err(error) });
+      let _ = send.send(result);
+    });
+    Pending { url, ready, _active: active }
+  }
+}
 
 /// Path prefix of scenario tracks, which play a generated tone instead of a file.
 pub const FIXTURE_PREFIX: &str = "fixture:";
@@ -32,6 +107,7 @@ struct Deck {
 
 /// Default sound device through rodio; the loaded track plays on one deck while those it replaced fade out on theirs.
 pub struct RodioOutput {
+  streams: Option<Streams>,
   device: Option<MixerDeviceSink>,
   current: Option<Deck>,
   /// Tracks replaced or stopped that are still fading out; each ends on its own once silent.
@@ -39,6 +115,10 @@ pub struct RodioOutput {
 }
 
 impl RodioOutput {
+  pub fn connect_streams(&mut self, downloads: Arc<DownloadService>, cache: Arc<PreviewAudioCache>) {
+    self.streams = Some(Streams { downloads, cache, current: None, next: None, loading: None });
+  }
+
   fn open() -> Self {
     let device = DeviceSinkBuilder::open_default_sink()
       .inspect_err(|error| eprintln!("no audio output: {error}"))
@@ -48,6 +128,7 @@ impl RodioOutput {
         device
       });
     Self {
+      streams: None,
       device,
       current: None,
       leaving: Vec::new(),
@@ -56,6 +137,10 @@ impl RodioOutput {
 
   /// Sends the loaded track off to fade out over `fade`, and lets go of those that have ended meanwhile.
   fn retire(&mut self, fade: Duration) {
+    if let Some(streams) = &mut self.streams {
+      streams.current = None;
+      streams.loading = None;
+    }
     self.leaving.retain(|deck| !deck.player.empty());
     if let Some(deck) = self.current.take()
       && !fade.is_zero()
@@ -70,24 +155,69 @@ impl RodioOutput {
   }
 }
 
-impl AudioOutput for RodioOutput {
-  fn load(&mut self, track: &Track, volume: Volume, play: bool, fade: Duration) -> AppResult<()> {
-    self.retire(fade);
+impl RodioOutput {
+  fn attach(&mut self, sound: Sound, duration: Duration, volume: Volume, play: bool, fade: Duration) -> AppResult<()> {
     let device = self
       .device
       .as_ref()
       .ok_or_else(|| AppError::Audio("no audio output device".into()))?;
     let course = if play { Course::Rise } else { Course::Hold };
-    let duration = Duration::from_millis(track.duration_ms.into());
-    let (source, control) = fader::fade(source(track)?, duration, course, fade);
+    let (source, control) = fader::fade(sound, duration, course, fade);
     let player = Player::connect_new(device.mixer());
     player.set_volume(volume.gain());
     player.append(source);
     self.current = Some(Deck { player, control });
     Ok(())
   }
+}
+
+impl AudioOutput for RodioOutput {
+  fn load(&mut self, track: &Track, volume: Volume, play: bool, fade: Duration) -> AppResult<()> {
+    self.retire(fade);
+    let duration = Duration::from_millis(track.duration_ms.into());
+    if let Some(online) = &track.online {
+      let streams = self.streams.as_mut().ok_or_else(|| AppError::Audio("Audio stream unavailable".into()))?;
+      let url = &online.song.video_url;
+      let pending = streams.next.take().filter(|next| &next.url == url).unwrap_or_else(|| streams.start(url.clone()));
+      streams.loading = Some(Loading { pending, volume, fade, duration, position: Duration::ZERO });
+      return Ok(());
+    }
+    self.attach(source(track)?, duration, volume, play, fade)
+  }
+
+  fn prepare_next(&mut self, url: Option<&str>) {
+    let Some(streams) = &mut self.streams else { return };
+    if streams.next.as_ref().map(|next| next.url.as_str()) != url {
+      streams.next = url.map(|url| streams.start(url.to_owned()));
+    }
+  }
+
+  fn stream_loading(&self) -> bool {
+    self.streams.as_ref().is_some_and(|streams| streams.loading.is_some())
+  }
+
+  fn poll_stream(&mut self) -> AppResult<()> {
+    let Some(streams) = &mut self.streams else { return Ok(()) };
+    if streams.current.as_ref().is_some_and(|song| song.cache.failed(&song.token)) {
+      return Err(AppError::Audio("Audio stream interrupted".into()));
+    }
+    let Some(loading) = &streams.loading else { return Ok(()) };
+    let (song, sound) = match loading.pending.ready.try_recv() {
+      Ok(result) => result?,
+      Err(mpsc::TryRecvError::Empty) => return Ok(()),
+      Err(error) => return Err(AppError::Audio(error.to_string())),
+    };
+    let loading = streams.loading.take().unwrap();
+    streams.current = Some(song);
+    let duration = sound.total_duration().unwrap_or(loading.duration);
+    let duration = if duration.is_zero() { Duration::MAX } else { duration };
+    self.attach(sound, duration, loading.volume, true, loading.fade)?;
+    if !loading.position.is_zero() { self.seek(loading.position)?; }
+    Ok(())
+  }
 
   fn unload(&mut self, fade: Duration) {
+    self.prepare_next(None);
     self.retire(fade);
   }
 
@@ -114,6 +244,10 @@ impl AudioOutput for RodioOutput {
   }
 
   fn seek(&mut self, position: Duration) -> AppResult<()> {
+    if let Some(loading) = self.streams.as_mut().and_then(|streams| streams.loading.as_mut()) {
+      loading.position = position;
+      return Ok(());
+    }
     let Some(deck) = &self.current else { return Ok(()) };
     deck
       .player
@@ -122,6 +256,9 @@ impl AudioOutput for RodioOutput {
   }
 
   fn position(&self) -> Duration {
+    if let Some(loading) = self.streams.as_ref().and_then(|streams| streams.loading.as_ref()) {
+      return loading.position;
+    }
     self
       .current
       .as_ref()
@@ -134,6 +271,9 @@ impl AudioOutput for RodioOutput {
   }
 
   fn set_volume(&mut self, volume: Volume) {
+    if let Some(loading) = self.streams.as_mut().and_then(|streams| streams.loading.as_mut()) {
+      loading.volume = volume;
+    }
     for deck in self.decks() {
       deck.player.set_volume(volume.gain());
     }

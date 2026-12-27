@@ -61,11 +61,11 @@ impl YtDlpMedia {
       .ok_or_else(|| fetch_error("yt-dlp gave no audio address"))
   }
 
-  fn open_preview_body(&self, url: &str) -> io::Result<(u64, impl Read + Send + 'static)> {
+  fn open_preview_body(&self, url: &str, offset: u64) -> io::Result<(u64, impl Read + Send + 'static)> {
     let address = self.audio_address(url, ORIGINAL_AUDIO_FORMAT).map_err(io::Error::other)?;
-    let response = self
-      .http
-      .get(&address)
+    let mut request = self.http.get(&address);
+    if offset > 0 { request = request.header("Range", format!("bytes={offset}-")); }
+    let response = request
       .header("accept-encoding", "identity")
       .config()
       .timeout_global(Some(Duration::from_secs(120)))
@@ -77,15 +77,15 @@ impl YtDlpMedia {
       .get("content-type")
       .and_then(|value| value.to_str().ok())
       .and_then(|value| value.split(';').next());
-    if response.status() != 200 || !matches!(content_type, Some("audio/mp4" | "audio/x-m4a")) {
+    if response.status() != (if offset > 0 { 206 } else { 200 }) || !matches!(content_type, Some("audio/mp4" | "audio/x-m4a")) {
       return Err(io::Error::other("the audio source is not an MP4 file"));
     }
-    let len = response
+    let len: u64 = response
       .headers()
       .get("content-length")
       .and_then(|value| value.to_str().ok()?.parse().ok())
       .ok_or_else(|| io::Error::other("missing audio size"))?;
-    Ok((len, response.into_body().into_reader()))
+    Ok((len + offset, response.into_body().into_reader()))
   }
 
   /// yt-dlp pointed at the fetched ffmpeg and deno, quiet apart from what is asked for.
@@ -335,11 +335,15 @@ impl MediaSource for YtDlpMedia {
     )
   }
 
+  fn cached_m4a(&self, source: &SongLink) -> bool {
+    self.previews.complete(source.id())
+  }
+
   fn audio_stream(&self, source: &SongLink, url: &str) -> AppResult<AudioPreview> {
-    if let Some(token) = self.previews.open(source.id(), || self.open_preview_body(url)) {
+    if let Some(token) = self.previews.open(source.id(), |offset| self.open_preview_body(url, offset)) {
       return Ok(AudioPreview::Cached(token));
     }
-    self.audio_address(url, "bestaudio[ext=m4a]/bestaudio").map(AudioPreview::Remote)
+    Err(fetch_error("Audio stream unavailable"))
   }
 
   /// Reads the track from Spotify's embed page, which carries its data as JSON and needs no account.
@@ -389,7 +393,7 @@ impl MediaSource for YtDlpMedia {
   fn fetch(&self, job: &FetchJob<'_>, progress: &mut dyn FnMut(FetchProgress)) -> AppResult<()> {
     if matches!(job.quality, AudioQuality::Original)
       && job.target.extension().is_some_and(|ext| ext == "m4a")
-      && self.previews.save(job.source.id(), job, progress).map_err(fetch_error)?
+      && self.previews.save(job.source.id(), job).map_err(fetch_error)?
     {
       return Ok(());
     }

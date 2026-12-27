@@ -20,7 +20,7 @@ export function TrackSearchActions({
   children?: ReactNode
 }) {
   return (
-    <div className="ml-auto flex max-w-full items-center gap-3">
+    <div className="ml-auto flex max-w-full items-center gap-3 [&>button]:text-base [&>button]:font-normal">
       {children}
       <LibrarySearchField label="Search songs" query={query} onQueryChange={onQueryChange} />
     </div>

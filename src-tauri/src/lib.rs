@@ -114,6 +114,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
       song_link::take_song_links,
       song_link::reveal_for_song_search,
       commands::enqueue_tracks,
+      commands::queue_online,
       commands::play_queue_entry,
       commands::remove_from_queue,
       commands::toggle_playback,
@@ -320,7 +321,7 @@ pub fn run() {
       let music_dir = app.path().audio_dir().unwrap_or_else(|_| data_dir.join("downloads"));
       let media = Arc::new(YtDlpMedia::new(tools.clone(), preview_cache.clone()));
       let finder = Arc::new(YoutubeMusic::new());
-      let sources = crate::infrastructure::song_sources::sources(media.clone(), finder.clone());
+      let sources = crate::infrastructure::song_sources::sources(media.clone(), finder.clone(), preview_cache.clone());
       let downloads = Arc::new(DownloadService::new(
         media,
         finder,
@@ -356,7 +357,10 @@ pub fn run() {
       }
       let (settings, player_queries, history, player_notifier) =
         (store.clone(), store.clone(), store.clone(), notifier.clone());
-      audio::spawn(move |output| {
+      let streams = downloads.clone();
+      let cache = preview_cache.clone();
+      audio::spawn(move |mut output| {
+        output.connect_streams(streams, cache);
         PlaybackService::new(output, inbox, settings, player_queries, history, player_notifier).run()
       });
       let lyrics = Arc::new(LyricsService::new(

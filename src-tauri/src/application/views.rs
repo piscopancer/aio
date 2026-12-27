@@ -26,6 +26,8 @@ pub struct Folder {
 #[derive(Debug, Clone, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Track {
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub online: Option<Box<OnlineSong>>,
   pub id: TrackId,
   pub path: String,
   pub title: String,
@@ -43,6 +45,31 @@ pub struct Track {
   #[specta(type = Option<f64>)]
   pub file_created_at: Option<i64>,
   pub presence: Presence,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize, Type)]
+pub struct OnlineSong {
+  pub song: FoundSong,
+  pub query: String,
+  pub source: Service,
+  pub playlist: Option<FoundPlaylist>,
+  pub target: Option<String>,
+  pub tab: String,
+}
+
+impl OnlineSong {
+  pub fn track(self) -> Track {
+    let song = &self.song;
+    Track {
+      id: TrackId(0),
+      path: song.video_url.clone(),
+      title: song.title.clone(),
+      artists: song.artists.iter().map(|name| ArtistName { id: ArtistId(0), name: name.clone() }).collect(),
+      album_id: None, album: song.album.clone(), cover: song.cover.as_ref().map(|cover| cover.thumb.clone()),
+      track_no: None, disc_no: None, duration_ms: song.duration_ms.unwrap_or_default(),
+      file_created_at: None, presence: Presence::Present, online: Some(Box::new(self)),
+    }
+  }
 }
 
 impl Track {
@@ -291,6 +318,7 @@ pub struct PlayerState {
   pub is_playing: bool,
   /// Whether the main output is held silent for online preview playback.
   pub preview_active: bool,
+  pub stream_loading: bool,
   pub position_ms: u32,
   /// Percent from 0 to 100; it keeps the level while muted.
   pub volume: u8,
@@ -380,7 +408,7 @@ pub struct PlaylistSong {
   pub cover_url: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct FoundPlaylist {
   pub url: String,
@@ -400,7 +428,7 @@ pub struct SpotifyProfile {
 }
 
 /// A song found by its name to download, either a release on YouTube Music or an uploaded video.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct FoundSong {
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -722,7 +750,7 @@ pub enum TagSource {
 }
 
 /// A cover a database has for a found song, as a small picture to show and a large one to keep.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct FoundCover {
   pub thumb: String,

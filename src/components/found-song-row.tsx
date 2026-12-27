@@ -1,3 +1,4 @@
+import { OnlineQueueMenu, useOnlinePlayback } from '@/components/online-playback'
 import { LoaderCircleIcon, PauseIcon, PlayIcon } from 'lucide-react'
 import type { ComponentProps, MouseEvent, ReactNode } from 'react'
 import type { FoundSong, Track } from '@/bindings'
@@ -13,7 +14,7 @@ import {
 } from '@/components/track-row-layout'
 import { AddedTime, TrackDuration } from '@/components/track-table-cells'
 import { credit, webCoverSource } from '@/lib/format'
-import { type PreviewStatus, pausePreview, playPlaylistSongPreview, playPreview, usePreview } from '@/lib/preview'
+import { type PreviewStatus, pausePreview, playPlaylistSongPreview, usePreview } from '@/lib/preview'
 import { cn } from '@/lib/utils'
 
 /** A found song with separate controls for listening, opening the download form, and downloading directly. */
@@ -42,10 +43,7 @@ export function FoundSongRow({
   showLibraryPreview?: boolean
   onLocateMatch?: () => void
 }) {
-  const source = compact ? 'search' : 'dialog'
-  const status = usePreview(({ selection, status }) =>
-    selection?.source === source && selection.song.videoUrl === song.videoUrl ? status : null,
-  )
+  const { status, listen } = useOnlinePlayback(song)
   const hoverMatches = showLibraryPreview && libraryMatches?.length ? libraryMatches : undefined
   const action = downloadAction ?? (
     <SongDownloadButton
@@ -69,7 +67,7 @@ export function FoundSongRow({
         />
       }
       status={status}
-      onListen={() => (status === 'playing' ? pausePreview() : void playPreview(song, source))}
+      onListen={listen}
       onPick={onPick}
       compact={compact}
       matchLibraryRowSize={matchLibraryRowSize}
@@ -77,11 +75,13 @@ export function FoundSongRow({
       onHover={onHover}
       className={hoverMatches === undefined ? undefined : likelyLibraryRowClass}
       action={
-        hoverMatches !== undefined ? (
-          <LibrarySongPreview anchorToDownload tracks={hoverMatches} onLocate={onLocateMatch}>
-            {badgedAction}
-          </LibrarySongPreview>
-        ) : libraryMatches?.length ? badgedAction : action
+        <>
+          {hoverMatches !== undefined ? (
+            <LibrarySongPreview anchorToDownload tracks={hoverMatches} onLocate={onLocateMatch}>
+              {badgedAction}
+            </LibrarySongPreview>
+          ) : libraryMatches?.length ? badgedAction : action}
+        </>
       }
     />
   )
@@ -142,7 +142,7 @@ function SongResultRow({
   table,
   action,
 }: {
-  song: Pick<FoundSong, 'title' | 'album' | 'durationMs'>
+  song: FoundSong | Track
   artist: string
   cover: ReactNode
   status: PreviewStatus | null
@@ -217,7 +217,7 @@ function SongResultRow({
     </>
   )
   const rowClass = matchLibraryRowSize ? songResultLayout.libraryRow : songResultLayout.dialogRow
-  return (
+  const row = (
     <div
       role={table !== undefined ? 'row' : compact ? 'option' : undefined}
       aria-rowindex={table === undefined ? undefined : table.position + 1}
@@ -268,6 +268,7 @@ function SongResultRow({
       )}
     </div>
   )
+  return 'videoUrl' in song ? <OnlineQueueMenu songs={[song]} locateRow>{row}</OnlineQueueMenu> : row
 }
 
 export function FoundSongColumns({

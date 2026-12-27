@@ -31,6 +31,22 @@ function songDownloadIndex(downloads: readonly DownloadView[]) {
   return index
 }
 
+export function useSongDownload(song: FoundSong, activeDownloadsOnly: boolean) {
+  const { start, starting } = useDownloadStart(
+    mutations.startDownload(song.videoUrl, { resolveMissingArtists: linkService(song.videoUrl) !== null }),
+  )
+  const { data: download } = useQuery({
+    ...queries.downloads(),
+    select: (downloads) => {
+      const { latest, active } = songDownloadIndex(downloads)
+      const match = (activeDownloadsOnly ? active : latest).get(song.videoUrl)
+      if (match !== undefined && isActiveDownload(match.stage)) return { id: match.id, stage: match.stage }
+      return undefined
+    },
+  })
+  return { start, starting, download }
+}
+
 /** Starts a search result's download with its found tags and shows its progress in place. */
 export function SongDownloadButton({
   song,
@@ -49,19 +65,8 @@ export function SongDownloadButton({
   onQueued?: () => void
   className?: string
 }) {
-  const { start, starting } = useDownloadStart(
-    mutations.startDownload(song.videoUrl, { resolveMissingArtists: linkService(song.videoUrl) !== null }),
-  )
+  const { start, starting, download } = useSongDownload(song, activeDownloadsOnly)
   const cancel = useMutation(mutations.cancelDownload())
-  const { data: download } = useQuery({
-    ...queries.downloads(),
-    select: (downloads) => {
-      const { latest, active } = songDownloadIndex(downloads)
-      const match = (activeDownloadsOnly ? active : latest).get(song.videoUrl)
-      if (match !== undefined && isActiveDownload(match.stage)) return { id: match.id, stage: match.stage }
-      return undefined
-    },
-  })
   if (download !== undefined) {
     const { id, stage } = download
     return (

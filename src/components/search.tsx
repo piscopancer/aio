@@ -20,11 +20,11 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { SearchInput } from '@/components/ui/search-input'
 import { Shortcut } from '@/components/ui/shortcut'
 import { useActiveOptionList } from '@/lib/active-option'
-// import { useDebounced } from '@/lib/debounce'
+import { useDebounced } from '@/lib/debounce'
 import { albumCreditAndYear, credit, plural } from '@/lib/format'
-// import { useLibrarySongMatches } from '@/lib/library-song-matches'
+import { useLibrarySongMatches } from '@/lib/library-song-matches'
 import { player, songsContext } from '@/lib/player'
-import { useStopPreviewOnClose } from '@/lib/preview'
+import { OnlineLocation } from '@/components/online-playback'
 import { queries } from '@/lib/query'
 import { type RecentEntry, clearSearches, forgetSearch, rememberSearch, useRecentSearches } from '@/lib/recent-searches'
 import { type SearchResults, indexSearchLyrics, searchLibrary } from '@/lib/search'
@@ -132,7 +132,7 @@ export function Search({
     event.preventDefault()
     downloadSearch(query)
   }
-  // const onlineQuery = useDebounced(searchText, 400)
+  const onlineQuery = useDebounced(searchText, 400)
   const local = useRows(deferredQuery, finish, open)
   const localSections = new Map<LibrarySection, { start: number; rows: LibraryRow[] }>()
   for (const [index, row] of local.entries()) {
@@ -140,8 +140,9 @@ export function Search({
     if (section) section.rows.push(row)
     else localSections.set(row.section, { start: index, rows: [row] })
   }
-  /*
-  const searchOnline = open && searching && onlineQuery === searchText
+  const { data: disabledSources } = useQuery({ ...queries.disabledSources(), enabled: open && searching })
+  const searchOnline = open && searching && linkService(searchText) === null
+    && onlineQuery === searchText && disabledSources?.includes('youtubeMusic') === false
   const online = useQuery({ ...queries.downloadSearch(onlineQuery), enabled: searchOnline })
   const libraryMatchesFor = useLibrarySongMatches(searchOnline && online.data !== undefined)
   const songResults = useMemo(() => {
@@ -156,8 +157,7 @@ export function Search({
     }))
   }, [downloadSearch, libraryMatchesFor, online.data, onlineQuery, searchOnline])
   const rows: Row[] = [...local, ...songResults]
-  */
-  const rows = local
+
   const shown = open && (!searching || rows.length > 0)
   const renderRow = (row: Row, index: number) => (
     <SearchRow
@@ -170,7 +170,6 @@ export function Search({
     />
   )
 
-  useStopPreviewOnClose('search', open)
 
   const listRef = useActiveOptionList(active)
 
@@ -319,34 +318,14 @@ export function Search({
                 )}
               </div>
             )}
-            {/*
-            {searching && (
-              <div>
-                <SearchSectionHeading section="online" className="pr-2">
-                  <Hint keys={DOWNLOAD_MORE_KEYS}>
-                    <CompactDownloadMoreButton
-                      ref={downloadButtonRef}
-                      aria-keyshortcuts={`Control+${DOWNLOAD_MORE_KEYS[1]}`}
-                      onClick={() => downloadSearch(query)}
-                    />
-                  </Hint>
-                </SearchSectionHeading>
-                {songResults.length > 0 ? (
-                  <div role="listbox" aria-label={sectionTitles.online} className="px-2">
-                    {rows.slice(local.length).map((row, index) => renderRow(row, local.length + index))}
-                  </div>
-                ) : !searchOnline || online.isPending ? (
-                  <div className="px-2">
-                    <SongResultSkeletons compact />
-                  </div>
-                ) : (
-                  <p role="status" className="px-5 py-4 text-center text-sm text-muted-foreground">
-                    {online.isError ? `YouTube Music: ${online.error.message}` : 'No results on YouTube Music'}
-                  </p>
-                )}
-              </div>
+            {songResults.length > 0 && (
+              <OnlineLocation.Provider value={{ query: onlineQuery, source: 'youtubeMusic', tab: 'songs', playlist: null, target: null }}>
+                <SearchSectionHeading section="online" />
+                <div role="listbox" aria-label={sectionTitles.online} className="px-2">
+                  {songResults.map((row, index) => renderRow(row, local.length + index))}
+                </div>
+              </OnlineLocation.Provider>
             )}
-            */}
           </div>
         </ScrollArea>
       </PopoverContent>

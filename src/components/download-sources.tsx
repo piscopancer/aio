@@ -1,14 +1,15 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { openUrl } from '@tauri-apps/plugin-opener'
 import { CircleAlertIcon, ExternalLinkIcon, ClockIcon, PencilIcon, PanelLeftCloseIcon, PanelLeftOpenIcon } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { cycleOnlinePlaylistSort, type OnlinePlaylistSort } from '@/lib/track-sort'
+import { useContext, useEffect, useMemo, useState } from 'react'
 import type { FoundSong, Service } from '@/bindings'
 import { FoundSongCover, PreviewIcon } from '@/components/found-song-row'
 import { Hint } from '@/components/hint'
 import { LibrarySongBadge, LibrarySongPreview, likelyLibraryRowClass } from '@/components/library-song-preview'
 import { serviceIconSize, serviceNames } from '@/components/service-icon'
 import { SongDownloadButton } from '@/components/song-download-button'
-import { TrackDuration } from '@/components/track-table-cells'
+import { TrackDuration, TrackSortHeader } from '@/components/track-table-cells'
 import {
   selectedTrackRowClass,
   trackRowCoverClass,
@@ -28,7 +29,8 @@ import type { SearchSource } from '@/lib/downloads'
 import { reportError } from '@/lib/errors'
 import { useLayout } from '@/lib/layout'
 import { useLibrarySongMatches } from '@/lib/library-song-matches'
-import { pausePreview, playPreview, usePreview } from '@/lib/preview'
+import { OnlineLocation, OnlineQueueMenu, useOnlinePlayback } from '@/components/online-playback'
+import { create } from 'zustand'
 import { queries, queryClient } from '@/lib/query'
 import { cn } from '@/lib/utils'
 import { ROW_GAP, useListVirtualizer } from '@/lib/virtual'
@@ -243,8 +245,10 @@ export const bitrateText = (value: FoundSong['bitrate']) => (value == null ? 'â€
 
 type ResultsProps = {
   origin: DownloadOrigin
-  onPick: (song: FoundSong) => void
-  onQueued: (song: FoundSong) => void
+  onPick: ((song: FoundSong) => void) | undefined
+  onQueued?: (song: FoundSong) => void
+  playlist?: boolean
+  sort?: OnlinePlaylistSort | undefined
 }
 
 const audioConcurrency = 3
@@ -288,8 +292,11 @@ export function BitrateFilter({ checked, onChange }: { checked: boolean; onChang
   )
 }
 
+const useHq = create<boolean>(() => false)
+
 export function useBitrateFilter(songs: FoundSong[]) {
-  const [hq, setHq] = useState(false)
+  const hq = useHq()
+  const setHq = useHq.setState
   const [checked, setChecked] = useState(() => new Map<FoundSong['videoUrl'], FoundSong['bitrate']>())
   const { matches, batch } = useMemo(() => {
     const batch: FoundSong['videoUrl'][] = []
@@ -351,39 +358,82 @@ function BitratePill({ value, loading }: { value: FoundSong['bitrate']; loading:
   )
 }
 
+function useSongAudio(song: FoundSong, includeAlbum = false) {
+  const { data, isPending, isFetching } = useQuery({ ...queries.downloadSongAudio(song.videoUrl), enabled: false })
+  const needed = song.bitrate == null || (includeAlbum && !song.album)
+  useEffect(() => {
+    if (needed) return queueAudio(song.videoUrl)
+  }, [needed, song.videoUrl])
+  return { data, loading: isPending || isFetching }
+}
+
+const playlistColumns = 'grid-cols-[minmax(0,1fr)_4.5rem_4.5rem_3.5rem]'
+const linkedColumns = 'grid-cols-[minmax(0,1fr)_4.5rem_4.5rem]'
+
+function PlaylistColumn({ column, sort }: { column: OnlinePlaylistSort['key']; sort: OnlinePlaylistSort | undefined }) {
+  const direction = sort?.key === column ? sort.direction : undefined
+  return (
+    <th
+      scope="col"
+      aria-sort={direction && (direction === 'asc' ? 'ascending' : 'descending')}
+      className={cn('flex min-w-0 self-stretch', column === 'duration' && 'justify-end pr-4')}
+    >
+      <TrackSortHeader column={column} sort={sort} onSort={() => cycleOnlinePlaylistSort(column)} />
+    </th>
+  )
+}
+
 const resultColumns =
-  'grid-cols-[minmax(0,1fr)_4.5rem_4.5rem_3.5rem] @min-[560px]/results:grid-cols-[minmax(0,6fr)_minmax(0,4fr)_4.5rem_4.5rem_3.5rem]'
+  cn(playlistColumns, '@min-[560px]/results:grid-cols-[minmax(0,6fr)_minmax(0,4fr)_4.5rem_4.5rem_3.5rem]')
 
 export function SongResultsTable({
   songs,
   viewport,
   selectedUrl,
+  dimFrom = songs.length,
   ...props
 }: ResultsProps & {
   songs: FoundSong[]
   viewport: HTMLDivElement | null
-  selectedUrl: FoundSong['videoUrl'] | undefined
+  dimFrom?: number
+  selectedUrl?: FoundSong['videoUrl'] | undefined
 }) {
+  const { playlist, sort, onPick } = props
+  const columns = playlist ? (onPick ? playlistColumns : linkedColumns) : resultColumns
   const { listRef, items } = useListVirtualizer<HTMLTableSectionElement>(viewport, songs.length, trackRowHeight, 3)
   const before = items[0]?.index ?? 0
   const after = songs.length - before - items.length
   const stride = trackRowHeight + ROW_GAP
+  const { locate } = useContext(OnlineLocation)
+  const locatedIndex = locate ? songs.findIndex(song => song.videoUrl === locate) : -1
+  useEffect(() => {
+    if (!viewport || locatedIndex < 0) return
+    const top = playlist && listRef.current
+      ? listRef.current.getBoundingClientRect().top - viewport.getBoundingClientRect().top + viewport.scrollTop
+      : stride / 2
+    viewport.scrollTop = top + locatedIndex * stride - viewport.clientHeight / 2 + stride / 2
+  }, [locatedIndex, viewport, stride, playlist, listRef])
   const matches = useLibrarySongMatches()
   return (
-    <table aria-rowcount={songs.length + 1} className="block text-left text-sm">
+    <table aria-label={playlist ? 'Playlist songs' : undefined} aria-rowcount={songs.length + 1} className="block text-left text-sm">
       <thead className="contents">
-        <tr className={cn(trackTableHeaderClass, resultColumns, '-mx-4 px-6 *:font-normal')}>
-          <th scope="col" className="text-left">Title</th>
-          <th scope="col" className="hidden text-left @min-[560px]/results:block">
-            Album
-          </th>
-          <th scope="col" className="pr-4">
-            <ClockIcon aria-label="Duration" className="ml-auto size-4" />
-          </th>
+        <tr className={cn(trackTableHeaderClass, columns, '-mx-4 px-6 *:font-normal')}>
+          {playlist ? (
+            <>
+              <PlaylistColumn column="title" sort={sort} />
+              <PlaylistColumn column="duration" sort={sort} />
+            </>
+          ) : (
+            <>
+              <th scope="col" className="text-left">Title</th>
+              <th scope="col" className="hidden text-left @min-[560px]/results:block">Album</th>
+              <th scope="col" className="pr-4">
+                <ClockIcon aria-label="Duration" className="ml-auto size-4" />
+              </th>
+            </>
+          )}
           <th scope="col" className="text-right">Bitrate</th>
-          <th scope="col">
-            <span className="sr-only">Download</span>
-          </th>
+          {onPick && <th scope="col"><span className="sr-only">Download</span></th>}
         </tr>
       </thead>
       <tbody
@@ -397,6 +447,8 @@ export function SongResultsTable({
           return (
             <ResultRow
               key={song.videoUrl}
+              dimmed={index >= dimFrom}
+              columns={columns}
               index={index}
               selected={song.videoUrl === selectedUrl}
               song={song}
@@ -411,6 +463,9 @@ export function SongResultsTable({
 }
 
 function ResultRow({
+  dimmed,
+  columns,
+  playlist,
   index,
   selected,
   song,
@@ -419,21 +474,16 @@ function ResultRow({
   origin,
   onPick,
 }: ResultsProps & {
+  dimmed: boolean
+  columns: string
   index: number
   selected: boolean
   song: FoundSong
   tracks: ReturnType<ReturnType<typeof useLibrarySongMatches>>
 }) {
-  const status = usePreview(({ selection, status }) =>
-    selection?.source === 'dialog' && selection.song.videoUrl === song.videoUrl ? status : null,
-  )
-  const { data, isPending, isFetching } = useQuery({ ...queries.downloadSongAudio(song.videoUrl), enabled: false })
+  const { status, listen } = useOnlinePlayback(song)
+  const { data, loading } = useSongAudio(song, !playlist)
   const album = song.album || data?.album
-  const loading = isPending || isFetching
-  useEffect(() => {
-    if (song.bitrate != null && song.album) return
-    return queueAudio(song.videoUrl)
-  }, [song.videoUrl, song.bitrate, song.album])
   const action = (
     <SongDownloadButton
       song={song}
@@ -441,73 +491,93 @@ function ResultRow({
       showDownloadHint={!tracks.length}
       folder={originFolder(origin)}
       playlistIds={originPlaylists(origin)}
-      onQueued={() => onQueued(song)}
+      onQueued={() => onQueued?.(song)}
     />
   )
-  return (
+  const row = (
     <tr
       style={trackRowStyle}
       aria-rowindex={index + 2}
       aria-selected={selected}
-      onClick={() => onPick(song)}
+      onClick={onPick && (() => onPick(song))}
       className={cn(
         trackTableRowClass,
-        resultColumns,
-        'cursor-pointer px-2',
+        columns,
+        'px-2',
+        onPick ? 'cursor-pointer' : !tracks.length && 'odd:bg-secondary/50',
         tracks.length > 0 && likelyLibraryRowClass,
         selected && selectedTrackRowClass,
+        dimmed && 'opacity-35',
       )}
     >
       <td className="min-w-0">
         <div className="flex items-center gap-3">
-          <button
-            type="button"
-            className="relative shrink-0 cursor-pointer"
-            aria-label={status === 'playing' ? 'Pause' : 'Listen'}
-            onClick={(event) => {
-              event.stopPropagation()
-              if (status === 'playing') pausePreview()
-              else void playPreview(song, 'dialog')
-            }}
-          >
-            <FoundSongCover song={song} className={trackRowCoverClass} />
-            <span
-              className={cn(
-                'absolute inset-0 grid place-items-center rounded-sm bg-black/50 text-white transition-opacity [&_svg]:size-5',
-                !status && 'opacity-0 group-focus-within:opacity-100 group-hover:opacity-100',
-              )}
-            >
-              <PreviewIcon status={status ?? 'paused'} />
-            </span>
-          </button>
-          <button type="button" className="min-w-0 cursor-pointer text-left">
-            <span className={cn('block truncate text-base', status ? trackTitleColor.playing : trackTitleColor.idle)}>
-              {song.title}
-            </span>
-            <span className={cn('block truncate', trackArtistText)}>{song.artists.join(', ')}</span>
-          </button>
+          {!onPick ? (
+            <>
+              <Button type="button" size="icon" variant="ghost" aria-label={status === 'playing' ? 'Pause' : 'Play'} onClick={listen}>
+                <PreviewIcon status={status ?? 'paused'} />
+              </Button>
+              <div className="flex min-w-0 flex-col">
+                <span className="truncate text-sm">{song.title}</span>
+                <span className="truncate text-xs text-muted-foreground">{song.artists.join(', ')}</span>
+              </div>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="relative shrink-0 cursor-pointer"
+                aria-label={status === 'playing' ? 'Pause' : 'Listen'}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  listen()
+                }}
+              >
+                <FoundSongCover song={song} className={trackRowCoverClass} />
+                <span
+                  className={cn(
+                    'absolute inset-0 grid place-items-center rounded-sm bg-black/50 text-white transition-opacity [&_svg]:size-5',
+                    !status && 'opacity-0 group-focus-within:opacity-100 group-hover:opacity-100',
+                  )}
+                >
+                  <PreviewIcon status={status ?? 'paused'} />
+                </span>
+              </button>
+              <button type="button" className="min-w-0 cursor-pointer text-left">
+                <span className={cn('block truncate text-base', status ? trackTitleColor.playing : trackTitleColor.idle)}>
+                  {song.title}
+                </span>
+                <span className={cn('block truncate', trackArtistText)}>{song.artists.join(', ')}</span>
+              </button>
+            </>
+          )}
         </div>
       </td>
-      <td className="hidden truncate text-muted-foreground group-hover:text-foreground @min-[560px]/results:block">
-        {album || (loading && <span className="skeleton-pulse block h-3 w-3/4 rounded-full" />)}
-      </td>
+      {!playlist && (
+        <td className="hidden truncate text-muted-foreground group-hover:text-foreground @min-[560px]/results:block">
+          {album || (loading && <span className="skeleton-pulse block h-3 w-3/4 rounded-full" />)}
+        </td>
+      )}
       <td className="pr-4 text-right text-muted-foreground">
         {song.durationMs === null ? 'â€”' : <TrackDuration durationMs={song.durationMs} className="tabular-nums" />}
       </td>
       <td className="text-right whitespace-nowrap text-muted-foreground tabular-nums">
         <BitratePill value={data?.bitrate ?? song.bitrate} loading={loading} />
       </td>
-      <td onClick={(event) => event.stopPropagation()}>
-        <div className="flex items-center justify-center">
-          {tracks.length ? (
-            <LibrarySongPreview anchorToDownload tracks={tracks}>
-              <LibrarySongBadge>{action}</LibrarySongBadge>
-            </LibrarySongPreview>
-          ) : (
-            action
-          )}
-        </div>
-      </td>
+      {onPick && (
+        <td onClick={(event) => event.stopPropagation()}>
+          <div className="flex items-center justify-center">
+            {tracks.length ? (
+              <LibrarySongPreview anchorToDownload tracks={tracks}>
+                <LibrarySongBadge>{action}</LibrarySongBadge>
+              </LibrarySongPreview>
+            ) : (
+              action
+            )}
+          </div>
+        </td>
+      )}
     </tr>
   )
+  return <OnlineQueueMenu songs={[song]} matches={onPick ? [] : tracks}>{row}</OnlineQueueMenu>
 }

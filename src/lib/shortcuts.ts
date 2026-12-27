@@ -209,7 +209,7 @@ export function useAppShortcuts(openDownloadMore: () => void, openSongLink: (lin
       if (ctrlOnly && event.code === 'KeyE') {
         event.preventDefault()
         const playing = currentItem(usePlayer.getState())?.track
-        if (playing !== undefined) editTrack(playing)
+        if (playing !== undefined && !playing.online) editTrack(playing)
         return
       }
       if (ctrlOnly && event.code === 'KeyS') {

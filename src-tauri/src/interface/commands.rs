@@ -766,6 +766,12 @@ pub async fn enqueue_tracks(state: Ctx<'_>, track_ids: Vec<TrackId>) -> AppResul
 
 #[tauri::command]
 #[specta::specta]
+pub fn queue_online(state: Ctx<'_>, songs: Vec<crate::application::views::OnlineSong>, play: bool) {
+  if !songs.is_empty() { state.player.send(PlayerCommand::Online(songs, play)); }
+}
+
+#[tauri::command]
+#[specta::specta]
 pub fn play_queue_entry(state: Ctx<'_>, key: QueueKey) {
   state.player.send(PlayerCommand::Jump(key));
 }

@@ -92,7 +92,7 @@
 
 @keyframes skeleton-pulse {
   50% {
-    opacity: 0.45;
+    opacity: var(--pulse-min-opacity, 0.45);
   }
 }
 

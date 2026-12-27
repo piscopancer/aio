@@ -1,5 +1,6 @@
 import { useCallback } from 'react'
-import type { DownloadRequest, FoundPlaylist, FoundSong, PlaylistId } from '@/bindings'
+import type { DownloadRequest, FoundPlaylist, FoundSong, OnlineSong, PlaylistId } from '@/bindings'
+import type { SearchSource } from '@/lib/downloads'
 import { createDialogHistory } from '@/lib/dialog-history'
 
 /** Where the dialog was opened from: the playlist it pre-checks, or the folder it saves into. */
@@ -12,6 +13,9 @@ export const originFolder = (origin: DownloadOrigin) => ('folder' in origin ? or
 export const originPlaylists = (origin: DownloadOrigin) => ('playlistId' in origin ? [origin.playlistId] : [])
 
 export type DownloadInput = {
+  source: SearchSource
+  selected: FoundSong | null
+  locate: string | null
   text: string
   target: string | null
   picked: FoundSong | null
@@ -21,7 +25,7 @@ export type DownloadInput = {
   draft: DownloadRequest | null
 }
 
-export type DownloadOpening = { query: string; song?: FoundSong } | { link: string }
+export type DownloadOpening = { online: OnlineSong } | { query: string; song?: FoundSong } | { link: string }
 
 type DownloadSession = { origin: DownloadOrigin; input: DownloadInput; triggerId?: string | undefined }
 type OpenDownload = (
@@ -38,7 +42,24 @@ export const emptyDownloadSelection = { picked: null, pickedPlaylist: null, prof
 function initialInput(search: DownloadOpening | undefined): DownloadInput {
   const link = search !== undefined && 'link' in search ? search.link : null
   const query = search !== undefined && 'query' in search ? search : undefined
+  const online = search && 'online' in search ? search.online : undefined
+  if (online) {
+    const { source } = online
+    return {
+      ...emptyDownloadSelection,
+      selected: null,
+      locate: online.song.videoUrl,
+      source: source === 'youtube' || source === 'spotify' || source === 'muzofond' ? 'youtubeMusic' : source,
+      text: online.query,
+      target: online.target,
+      pickedPlaylist: online.playlist,
+      searchTab: online.tab,
+    }
+  }
   return {
+    source: 'youtubeMusic',
+    selected: null,
+    locate: null,
     ...emptyDownloadSelection,
     text: link ?? query?.query ?? '',
     target: link,

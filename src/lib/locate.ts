@@ -1,3 +1,4 @@
+import { useOpenDownloadDialog } from '@/lib/download-dialog-history'
 import { type NavigateOptions, linkOptions, useNavigate } from '@tanstack/react-router'
 import { create } from 'zustand'
 import type { Folder, PlaybackContext, Track, TrackId } from '@/bindings'
@@ -56,10 +57,12 @@ export function useLocateTrack() {
 /** Opens the page the playing song was started from, where its table selects the song and centres it in the list. */
 export function useLocatePlaying() {
   const locate = useLocateTrack()
+  const download = useOpenDownloadDialog()
   return () => {
     const state = usePlayer.getState()
     const track = currentItem(state)?.track
     if (track === undefined) return
+    if (track.online) return download({ online: track.online })
     // songs added to the queue while nothing played have no view of their own; the library is theirs
     const context = state.context ?? songsContext
     locate(context, track.id)

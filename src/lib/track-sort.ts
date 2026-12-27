@@ -7,7 +7,7 @@ import { downloadsIntoAlbum, libraryTagKey } from '@/lib/downloads'
 export const TRACK_SORT_KEYS = ['title', 'album', 'duration', 'fileCreatedAt'] as const
 export type TrackSortKey = (typeof TRACK_SORT_KEYS)[number]
 
-export type TrackSort = { key: TrackSortKey; direction: 'asc' | 'desc' }
+export type TrackSort<K extends TrackSortKey = TrackSortKey> = { key: K; direction: 'asc' | 'desc' }
 
 /** The kind of page a song table sits on, each of which remembers its own sort. */
 type PageKind = PlaybackContext['kind']
@@ -28,7 +28,7 @@ export const useTrackSorts = create<TrackSorts>()(
 )
 
 /** Cycles a column from descending to ascending, then back to the table's own order. */
-export function nextTrackSort(current: TrackSort | undefined, key: TrackSortKey): TrackSort | undefined {
+export function nextTrackSort<K extends TrackSortKey>(current: TrackSort<K> | undefined, key: K): TrackSort<K> | undefined {
   if (current?.key !== key) return { key, direction: 'desc' }
   if (current.direction === 'desc') return { key, direction: 'asc' }
   return undefined
@@ -47,13 +47,27 @@ type TrackSortFields = Pick<Track, 'title' | 'album' | 'discNo' | 'trackNo' | 'f
 
 /** Ascending order of two tracks by each column; an album keeps its songs in disc and track order. */
 const ascending = {
-  title: (a, b) => collator.compare(a.title, b.title),
+  title: (a: Pick<TrackSortFields, 'title'>, b: Pick<TrackSortFields, 'title'>) => collator.compare(a.title, b.title),
   album: (a, b) =>
     collator.compare(a.album ?? '', b.album ?? '') ||
     (a.discNo ?? 0) - (b.discNo ?? 0) ||
     (a.trackNo ?? 0) - (b.trackNo ?? 0),
-  duration: (a, b) => (a.durationMs ?? 0) - (b.durationMs ?? 0),
+  duration: (a: Pick<TrackSortFields, 'durationMs'>, b: Pick<TrackSortFields, 'durationMs'>) => (a.durationMs ?? 0) - (b.durationMs ?? 0),
 } satisfies Record<Exclude<TrackSortKey, 'fileCreatedAt'>, (a: TrackSortFields, b: TrackSortFields) => number>
+
+export type OnlinePlaylistSort = TrackSort<'title' | 'duration'>
+export const useOnlinePlaylistSort = create<{ sort: OnlinePlaylistSort | undefined }>(() => ({ sort: undefined }))
+
+export function cycleOnlinePlaylistSort(key: OnlinePlaylistSort['key']) {
+  useOnlinePlaylistSort.setState(({ sort }) => ({ sort: nextTrackSort(sort, key) }))
+}
+
+export function sortPlaylistSongs<T extends Pick<TrackSortFields, 'title' | 'durationMs'>>(songs: T[], sort?: OnlinePlaylistSort) {
+  if (!sort) return songs
+  const compare = ascending[sort.key]
+  const sign = sort.direction === 'asc' ? 1 : -1
+  return songs.toSorted((a, b) => sign * compare(a, b))
+}
 
 /** The tracks in `sort`'s order, or as given when there is no sort; ties keep the page's own order. */
 export function sortTracks<const T extends TrackSortFields>(tracks: T[], sort: TrackSort | undefined) {

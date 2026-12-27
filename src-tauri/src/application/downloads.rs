@@ -833,12 +833,14 @@ impl DownloadService {
       .map_err(|e| AppError::Fetch(format!("cannot create {}: {e}", folder.display())))?;
     let url = OnceLock::new();
     let resolve_url = || url.get_or_init(|| self.audio_source_url(&source)).clone();
-    let audio = if catalog || request.quality != AudioQuality::Original {
+    let cached = !catalog && self.media.cached_m4a(&source);
+    let audio = if catalog || cached || request.quality != AudioQuality::Original {
       None
     } else {
       Some(self.source(source.service())?.details(&resolve_url()?)?)
     };
-    let extension = audio.as_ref().map_or(AudioFormat::Mp3, |audio| audio.format).extension();
+    let fallback = if cached && request.quality == AudioQuality::Original { AudioFormat::M4a } else { AudioFormat::Mp3 };
+    let extension = audio.as_ref().map_or(fallback, |audio| audio.format).extension();
     let saved = file_name.as_deref().filter(|name| Path::new(name).extension().is_some_and(|ext| ext == extension));
     let reservation = self.reserve_target(id, &folder, &tags, extension, saved);
     let target = &reservation.path;

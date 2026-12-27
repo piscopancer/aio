@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
 use crate::application::ports::FetchJob;
@@ -54,11 +54,23 @@ pub enum PreviewBytes {
 
 #[derive(Clone)]
 pub struct StreamReader {
+  seeking: Arc<AtomicBool>,
   transfer: Arc<Transfer>,
   position: u64,
 }
 
 impl StreamReader {
+  pub fn interrupt_for_seek(&self) {
+    // Synchronize with wait_while so the decoder cannot miss the wake-up.
+    let _state = self.transfer.state.lock().unwrap();
+    self.seeking.store(true, Ordering::Release);
+    self.transfer.changed.notify_all();
+  }
+
+  pub fn seeking(&self) -> bool { self.seeking.load(Ordering::Acquire) }
+
+  pub fn resume_reading(&self) { self.seeking.store(false, Ordering::Release); }
+
   pub fn len(&self) -> u64 { self.transfer.len }
 
   pub fn complete(&self) -> bool { self.transfer.state.lock().unwrap().complete }
@@ -69,7 +81,7 @@ impl Read for StreamReader {
     if buf.is_empty() || (self.len() > 0 && self.position >= self.len()) { return Ok(0); }
     let state = self.transfer.state.lock().unwrap();
     let mut state = self.transfer.changed.wait_while(state, |s| {
-      s.received <= self.position && !s.failed && !s.paused && !s.complete
+      s.received <= self.position && !s.failed && !s.paused && !s.complete && !self.seeking()
     }).unwrap();
     if state.complete && self.position >= state.received { return Ok(0); }
     if state.received <= self.position { return Err(io::Error::other("stream interrupted")); }
@@ -96,7 +108,11 @@ impl Seek for StreamReader {
 impl PreviewAudioCache {
   fn reader(&self, token: &str) -> Option<StreamReader> {
     let entry = self.find(|_, e| e.token == token)?;
-    Some(StreamReader { transfer: entry.transfer.get()?.as_ref().ok()?.clone(), position: 0 })
+    Some(StreamReader {
+      transfer: entry.transfer.get()?.as_ref().ok()?.clone(),
+      position: 0,
+      seeking: Arc::default(),
+    })
   }
 
   pub fn listen(&self, token: &str) -> Option<StreamReader> {

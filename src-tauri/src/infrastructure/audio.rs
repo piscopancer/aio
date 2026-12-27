@@ -37,7 +37,11 @@ impl StreamingMp4 {
 impl Iterator for StreamingMp4 {
   type Item = rodio::Sample;
 
-  fn next(&mut self) -> Option<Self::Item> { self.decoder.next() }
+  fn next(&mut self) -> Option<Self::Item> {
+    // Rodio delivers seeks between samples. Keep the source alive until it processes the request.
+    if self.start.seeking() { return Some(0.0); }
+    self.decoder.next().or_else(|| self.start.seeking().then_some(0.0))
+  }
 }
 
 impl Source for StreamingMp4 {
@@ -47,6 +51,7 @@ impl Source for StreamingMp4 {
   fn total_duration(&self) -> Option<Duration> { self.decoder.total_duration() }
 
   fn try_seek(&mut self, position: Duration) -> Result<(), rodio::source::SeekError> {
+    self.start.resume_reading();
     // A forward-only decoder cannot rewind past its internal buffer. Reopen the same cached bytes.
     let mut decoder = Self::open(&self.start).map_err(|error| rodio::source::SeekError::Other(Arc::new(error)))?;
     decoder.try_seek(position)?;
@@ -55,22 +60,23 @@ impl Source for StreamingMp4 {
   }
 }
 
-fn decode_stream(reader: StreamReader) -> Result<Sound, rodio::decoder::DecoderError> {
+fn decode_stream(reader: StreamReader) -> Result<(Sound, Option<StreamReader>), rodio::decoder::DecoderError> {
   let mut header = [0; 8];
   if reader.len() > 0 && !reader.complete() && reader.clone().read_exact(&mut header).is_ok()
     && &header[4..] == b"ftyp"
     && let Ok(decoder) = StreamingMp4::open(&reader)
   {
-    return Ok(Box::new(StreamingMp4 { start: reader, decoder }));
+    return Ok((Box::new(StreamingMp4 { start: reader.clone(), decoder }), Some(reader)));
   }
 
   // MP4 files with trailing metadata need random access. The original cursor is still at zero.
   let builder = rodio::Decoder::builder();
   let builder = if reader.len() == 0 { builder.with_seekable(false) } else { builder.with_byte_len(reader.len()) };
-  Ok(Box::new(builder.with_data(reader).build()?))
+  Ok((Box::new(builder.with_data(reader).build()?), None))
 }
 
 struct BufferedSong {
+  seek_reader: Option<StreamReader>,
   cache: Arc<PreviewAudioCache>,
   token: String,
 }
@@ -115,9 +121,9 @@ impl Streams {
           return Err(AppError::Audio("Audio stream unavailable".into()));
         };
         let reader = cache.listen(&token).ok_or_else(|| AppError::Audio("Audio stream unavailable".into()))?;
-        let song = BufferedSong { cache: cache.clone(), token };
+        let mut song = BufferedSong { cache: cache.clone(), token, seek_reader: None };
         if request.upgrade().is_none() { return Err(AppError::Audio("Audio stream cancelled".into())); }
-        let sound = match decode_stream(reader) {
+        let (sound, seek_reader) = match decode_stream(reader) {
           Ok(sound) => sound,
           Err(error) => {
             let token = song.token.clone();
@@ -126,6 +132,7 @@ impl Streams {
             return Err(AppError::Audio(error.to_string()));
           }
         };
+        song.seek_reader = seek_reader;
         Ok((song, sound))
       };
       let result = open().or_else(|error| if request.upgrade().is_some() { open() } else { Err(error) });
@@ -296,6 +303,12 @@ impl AudioOutput for RodioOutput {
       return Ok(());
     }
     let Some(deck) = &self.current else { return Ok(()) };
+    if let Some(reader) = self.streams.as_ref()
+      .and_then(|streams| streams.current.as_ref())
+      .and_then(|song| song.seek_reader.as_ref())
+    {
+      reader.interrupt_for_seek();
+    }
     deck
       .player
       .try_seek(position)

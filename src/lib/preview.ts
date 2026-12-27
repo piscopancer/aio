@@ -185,15 +185,10 @@ function failPreview(source: PreviewSource, error: unknown) {
   reportError(error)
 }
 
-function isSamePreview(current: PreviewSelection | null, next: PreviewSelection) {
-  return current?.source === next.source && current.trackId === next.trackId
-}
-
-async function playSelection(selection: PreviewSelection, resolveUrl: () => Promise<string>, positionMs = 0) {
-  const { source } = selection
+async function playLocalPreview(source: PreviewSource, trackId: Track['id'], positionMs = 0) {
   const sound = audio()
   const current = usePreview.getState()
-  if (isSamePreview(current.selection, selection)) {
+  if (current.selection?.source === source && current.selection.trackId === trackId) {
     if (current.status === 'paused') {
       usePreview.setState({ status: 'loading' })
       const request = previewRequest
@@ -207,13 +202,14 @@ async function playSelection(selection: PreviewSelection, resolveUrl: () => Prom
   }
   const request = ++previewRequest
   const stopped = silence(sound, true)
-  usePreview.setState({ ...idle, selection, positionMs, status: 'loading' })
+  usePreview.setState({ ...idle, selection: { source, trackId }, positionMs, status: 'loading' })
   const paused = pauseMain()
   try {
-    const [url] = await Promise.all([resolveUrl(), paused, stopped])
+    const url = unwrap(commands.chapterPreviewFile(trackId)).then(path => convertFileSrc(path))
+    const [src] = await Promise.all([url, paused, stopped])
     // another preview started or the preview closed while the address was resolved
     if (request !== previewRequest) return
-    sound.src = url
+    sound.src = src
     if (source === 'chapters' || source === 'lyrics') {
       sound.playbackRate = chapterSession?.rate ?? 1
       sound.currentTime = usePreview.getState().positionMs / 1000
@@ -225,14 +221,6 @@ async function playSelection(selection: PreviewSelection, resolveUrl: () => Prom
   } catch (error) {
     if (request === previewRequest) failPreview(source, error)
   }
-}
-
-function playLocalPreview(source: PreviewSource, trackId: Track['id'], positionMs?: Track['durationMs']) {
-  return playSelection(
-    { source, trackId },
-    async () => convertFileSrc(await unwrap(commands.chapterPreviewFile(trackId))),
-    positionMs,
-  )
 }
 
 /** Reads the audio clock between timeupdate events for precise lyric marks and animation. */

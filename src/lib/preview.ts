@@ -256,10 +256,7 @@ export function beginChapterPreview(trackId: Track['id'], source: EditorSource =
     if (chapterSession !== session) return
     const stopped = stopChapterPreview(trackId, source)
     chapterSession = undefined
-    const request = previewRequest
-    void stopped.then(() => {
-      if (request === previewRequest) releaseMain(true)
-    })
+    resumeAfterPreview(stopped)
   }
 }
 
@@ -312,7 +309,10 @@ function resetPreview() {
 /** Ends the preview and lets the main player carry on. */
 export function stopPreview(source: PreviewSource) {
   if (usePreview.getState().selection?.source !== source) return
-  const stopped = resetPreview()
+  resumeAfterPreview(resetPreview())
+}
+
+function resumeAfterPreview(stopped: Promise<unknown>) {
   const request = previewRequest
   void stopped.then(() => {
     if (request === previewRequest) releaseMain(true)

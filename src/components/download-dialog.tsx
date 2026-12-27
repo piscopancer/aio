@@ -817,19 +817,14 @@ type SearchScroll = {
 /** Online playlists and songs for the typed name. */
 function SearchResults({
   filter,
-  scroll,
-  onQueued,
   query,
   setupFeedback,
-  search,
-  songs,
-  origin,
   tab,
   onTabChange,
   onBack,
-  onPick,
   onPickPlaylist,
   detail,
+  ...songResults
 }: ComponentProps<typeof SongSearchResults> & {
   filter: ReactNode
   setupFeedback: ReactNode
@@ -874,7 +869,7 @@ function SearchResults({
           ) : detail?.tab === value ? (
             detail.content
           ) : value === searchTabs[0].value ? (
-            <SongSearchResults onQueued={onQueued} scroll={scroll} query={query} search={search} songs={songs} origin={origin} onPick={onPick} />
+            <SongSearchResults query={query} {...songResults} />
           ) : playlistSearch.isSuccess && !playlistSearch.isPlaceholderData && playlists.length === 0 ? (
             <EmptySearchResults />
           ) : (

@@ -362,7 +362,7 @@ function useSongAudio(song: FoundSong, includeAlbum = false) {
   const { data, isPending, isFetching } = useQuery({ ...queries.downloadSongAudio(song.videoUrl), enabled: false })
   const needed = song.bitrate == null || (includeAlbum && !song.album)
   useEffect(() => {
-    if (needed) return queueAudio(song.videoUrl)
+    return needed ? queueAudio(song.videoUrl) : undefined
   }, [needed, song.videoUrl])
   return { data, loading: isPending || isFetching }
 }

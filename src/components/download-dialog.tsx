@@ -1011,6 +1011,7 @@ function SongSearchResults({
     if (!locate || !query || songs.some(song => song.videoUrl === locate)) return
     if (checkBatch) return checkBatch()
     if (canLoadMore) void fetchNextPage({ cancelRefetch: false })
+    return undefined
   }, [locate, query, songs, checkBatch, canLoadMore, fetchNextPage])
   useLayoutEffect(() => {
     const viewport = viewportRef.current

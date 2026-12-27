@@ -52,6 +52,7 @@ pub enum PreviewBytes {
   },
 }
 
+#[derive(Clone)]
 pub struct StreamReader {
   transfer: Arc<Transfer>,
   position: u64,
@@ -59,6 +60,8 @@ pub struct StreamReader {
 
 impl StreamReader {
   pub fn len(&self) -> u64 { self.transfer.len }
+
+  pub fn complete(&self) -> bool { self.transfer.state.lock().unwrap().complete }
 }
 
 impl Read for StreamReader {

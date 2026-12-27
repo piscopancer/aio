@@ -1,3 +1,4 @@
+use std::io::Read;
 use std::path::Path;
 use std::sync::{Arc, mpsc};
 use std::thread;
@@ -12,10 +13,62 @@ use crate::application::views::Track;
 use crate::domain::playback::Volume;
 use crate::infrastructure::fader::{self, Course, FadeControl};
 use crate::infrastructure::opus;
-use super::preview_audio::PreviewAudioCache;
+use super::preview_audio::{PreviewAudioCache, StreamReader};
 use crate::application::downloads::DownloadService;
 
 type Sound = Box<dyn Source + Send>;
+
+// A seekable MP4 decoder scans through the last fragment before returning the first sample.
+struct StreamingMp4 {
+  start: StreamReader,
+  decoder: rodio::Decoder<StreamReader>,
+}
+
+impl StreamingMp4 {
+  fn open(start: &StreamReader) -> Result<rodio::Decoder<StreamReader>, rodio::decoder::DecoderError> {
+    rodio::Decoder::builder()
+      .with_byte_len(start.len())
+      .with_seekable(false)
+      .with_data(start.clone())
+      .build()
+  }
+}
+
+impl Iterator for StreamingMp4 {
+  type Item = rodio::Sample;
+
+  fn next(&mut self) -> Option<Self::Item> { self.decoder.next() }
+}
+
+impl Source for StreamingMp4 {
+  fn current_span_len(&self) -> Option<usize> { self.decoder.current_span_len() }
+  fn channels(&self) -> rodio::ChannelCount { self.decoder.channels() }
+  fn sample_rate(&self) -> rodio::SampleRate { self.decoder.sample_rate() }
+  fn total_duration(&self) -> Option<Duration> { self.decoder.total_duration() }
+
+  fn try_seek(&mut self, position: Duration) -> Result<(), rodio::source::SeekError> {
+    // A forward-only decoder cannot rewind past its internal buffer. Reopen the same cached bytes.
+    let mut decoder = Self::open(&self.start).map_err(|error| rodio::source::SeekError::Other(Arc::new(error)))?;
+    decoder.try_seek(position)?;
+    self.decoder = decoder;
+    Ok(())
+  }
+}
+
+fn decode_stream(reader: StreamReader) -> Result<Sound, rodio::decoder::DecoderError> {
+  let mut header = [0; 8];
+  if reader.len() > 0 && !reader.complete() && reader.clone().read_exact(&mut header).is_ok()
+    && &header[4..] == b"ftyp"
+    && let Ok(decoder) = StreamingMp4::open(&reader)
+  {
+    return Ok(Box::new(StreamingMp4 { start: reader, decoder }));
+  }
+
+  // MP4 files with trailing metadata need random access. The original cursor is still at zero.
+  let builder = rodio::Decoder::builder();
+  let builder = if reader.len() == 0 { builder.with_seekable(false) } else { builder.with_byte_len(reader.len()) };
+  Ok(Box::new(builder.with_data(reader).build()?))
+}
 
 struct BufferedSong {
   cache: Arc<PreviewAudioCache>,
@@ -64,13 +117,7 @@ impl Streams {
         let reader = cache.listen(&token).ok_or_else(|| AppError::Audio("Audio stream unavailable".into()))?;
         let song = BufferedSong { cache: cache.clone(), token };
         if request.upgrade().is_none() { return Err(AppError::Audio("Audio stream cancelled".into())); }
-        let builder = rodio::Decoder::builder();
-        let builder = if reader.len() == 0 {
-          builder.with_seekable(false)
-        } else {
-          builder.with_byte_len(reader.len())
-        };
-        let sound = match builder.with_data(reader).build() {
+        let sound = match decode_stream(reader) {
           Ok(sound) => sound,
           Err(error) => {
             let token = song.token.clone();
@@ -79,7 +126,7 @@ impl Streams {
             return Err(AppError::Audio(error.to_string()));
           }
         };
-        Ok((song, Box::new(sound)))
+        Ok((song, sound))
       };
       let result = open().or_else(|error| if request.upgrade().is_some() { open() } else { Err(error) });
       let _ = send.send(result);

@@ -15,16 +15,15 @@ import {
   DownloadIcon,
   FolderPlusIcon,
   ListPlusIcon,
-  SkipBackIcon,
-  SkipForwardIcon,
 } from 'lucide-react'
-import { type ComponentProps, type ReactNode, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { type ComponentProps, type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type {
   DownloadPreview,
   DownloadRequest,
   FolderCheck,
   FoundPlaylist,
   FoundSong,
+  OnlineSong,
   PlaylistId,
   PlaylistPreview,
   SongSearchPage,
@@ -35,7 +34,7 @@ import { Count } from '@/components/count'
 import { Cover, PlaylistArtwork, SourceCover, coverIcons } from '@/components/cover'
 import { DownloadFolderPicker } from '@/components/download-folder-picker'
 import { DownloadButton } from '@/components/download-progress-button'
-import { FoundSongRow, PreviewIcon } from '@/components/found-song-row'
+import { FoundSongRow } from '@/components/found-song-row'
 import { TrackSearchActions } from '@/components/track-search-field'
 import { LibrarySearchField } from '@/components/library-search-field'
 import { sortPlaylistSongs, useOnlinePlaylistSort } from '@/lib/track-sort'
@@ -44,7 +43,6 @@ import { MediaGrid } from '@/components/media-card'
 import { OverlayBadge } from '@/components/overlay-badge'
 import { PageHeader, TrackMetaStats } from '@/components/page-header'
 import { PasteDownloadLinkButton, pasteDownloadLink, useClipboardDownloadLink } from '@/components/paste-download-link-button'
-import { PlayerTrackText } from '@/components/player-track-text'
 import {
   ServiceIcon,
   ServiceStack,
@@ -56,8 +54,7 @@ import {
 } from '@/components/service-icon'
 import { PinMarker } from '@/components/pin-controls'
 import { SongResultSkeletons } from '@/components/song-result-skeletons'
-import { VolumeControl } from '@/components/player-bar'
-import { SeekBar } from '@/components/seek-bar'
+import { PlayerBar } from '@/components/player-bar'
 import { Button } from '@/components/ui/button'
 import { ClearButton } from '@/components/ui/clear-button'
 import {
@@ -95,18 +92,18 @@ import {
   type DownloadOrigin as Origin,
   downloadHistory,
   emptyDownloadSelection,
+  initialDownloadInput,
   originFolder,
   originPlaylists,
   useOpenDownloadDialog,
 } from '@/lib/download-dialog-history'
 import { type SearchSource, foundDownloadRequest, isActiveDownload, useDownloadStart } from '@/lib/downloads'
 import { reportError } from '@/lib/errors'
-import { credit, formatBytes, formatClock, plural, trackListDuration, webCoverSource } from '@/lib/format'
+import { formatBytes, formatClock, plural, trackListDuration, webCoverSource } from '@/lib/format'
 import { useLibrarySongMatches } from '@/lib/library-song-matches'
 import { splitPinned } from '@/lib/pins'
 import { useOrderedPlaylists } from '@/lib/playlists'
-import { currentItem, player, usePlayer } from '@/lib/player'
-import { OnlineLocation, OnlinePlayButton, OnlineQueueMenu, PlayingOnlineMenu } from '@/components/online-playback'
+import { OnlineLocation, OnlinePlayButton, OnlineQueueMenu } from '@/components/online-playback'
 import { mutations, prioritizePlaylistPreview, queries } from '@/lib/query'
 import { matcher, matchesFirst } from '@/lib/search'
 import { DOWNLOAD_SEARCH_INPUT_ID, SEARCH_ARIA_SHORTCUT, SEARCH_KEYS } from '@/lib/shortcuts'
@@ -246,9 +243,9 @@ function DownloadForm({
   const { search, songs: results } = sources[active]
   const { matches, hq, setHq, checkBatch } = useBitrateFilter(results)
   const songs = useMemo(() => {
-    if (!locate || !hq || matches.some(song => song.videoUrl === locate)) return matches
+    if (!locate || !hq || matches.some(song => song.videoUrl === locate.videoUrl)) return matches
     const visible = new Set(matches)
-    return results.filter(song => song.videoUrl === locate || visible.has(song))
+    return results.filter(song => song.videoUrl === locate.videoUrl || visible.has(song))
   }, [locate, hq, matches, results])
   const panelHalftone = usePanelHalftone(showSearchTabs && songs.some((song) => song.cover?.full != null))
   const positions = useMemo(() => new Map<SearchSource, number>(), [searched, hq])
@@ -263,13 +260,30 @@ function DownloadForm({
   )
   const showSources = inputService === null && target === null
   const youtube = active === 'youtubeMusic'
+  const jumpToOnline = (online: OnlineSong) => {
+    const next = initialDownloadInput({ online })
+    if (!next.text && !next.target && !next.pickedPlaylist && searched) {
+      const match = Object.values(sources).find(({ songs }) => songs.some(song => song.videoUrl === online.song.videoUrl))
+      if (match) {
+        next.source = match.service
+        next.text = text
+      }
+    }
+    const sameList = picked === null && target === next.target && (
+      playlistLink !== null
+        ? playlistLink === (next.pickedPlaylist?.url ?? next.target)
+        : !next.pickedPlaylist && text === next.text && active === next.source && searchTab === next.searchTab
+    )
+    if (sameList) updateInput({ locate: next.locate })
+    else updateInput(next, true)
+  }
   const setSelected = (song: FoundSong) => updateInput({ selected: song }, true)
   const closePanel = () => (back ? back() : updateInput({ selected: null }))
   const selectSource = (next: SearchSource) => {
     if (active === next) return
     updateInput({ ...emptyDownloadSelection, selected: null, source: next, searchTab: DEFAULT_DOWNLOAD_SEARCH_TAB }, true)
   }
-  const scroll = { positions, source: active, selectedUrl: selected?.videoUrl, checkBatch }
+  const scroll = { positions, locate, source: active, selectedUrl: selected?.videoUrl, checkBatch }
   const queued = (song: FoundSong) => {
     if (selected === song) closePanel()
   }
@@ -523,7 +537,7 @@ function DownloadForm({
           )}
         </div>
       </div>
-      <PreviewBar />
+      <PlayerBar onJumpOnline={jumpToOnline} />
       </OnlineLocation.Provider>
     </DialogContent>
   )
@@ -793,6 +807,7 @@ function ArtistSuggestions({ onPick }: { onPick: (name: string) => void }) {
 type SearchDetail = { tab: (typeof searchTabs)[number]['value']; content: ReactNode }
 
 type SearchScroll = {
+  locate: DownloadInput['locate']
   checkBatch: ReturnType<typeof useBitrateFilter>['checkBatch']
   positions: Map<SearchSource, number>
   source: SearchSource
@@ -981,7 +996,7 @@ function useDownloadErrorToast(error: Error | null) {
 
 function SongSearchResults({
   onQueued,
-  scroll: { positions, source, selectedUrl, checkBatch },
+  scroll: { positions, locate, source, selectedUrl, checkBatch },
   query,
   search,
   songs,
@@ -1005,10 +1020,9 @@ function SongSearchResults({
   const endRef = useRef<HTMLDivElement>(null)
   const { fetchNextPage, hasNextPage, isFetching, isFetchNextPageError, isPlaceholderData } = search
   useDownloadErrorToast(isFetching ? null : search.error)
-  const { locate } = useContext(OnlineLocation)
   const canLoadMore = hasNextPage && !isFetching && !isFetchNextPageError && !isPlaceholderData
   useEffect(() => {
-    if (!locate || !query || songs.some(song => song.videoUrl === locate)) return
+    if (!locate || !query || songs.some(song => song.videoUrl === locate.videoUrl)) return
     if (checkBatch) return checkBatch()
     if (canLoadMore) void fetchNextPage({ cancelRefetch: false })
     return undefined
@@ -1022,7 +1036,7 @@ function SongSearchResults({
   useEffect(() => {
     const viewport = viewportRef.current
     const end = endRef.current
-    if ((locate && !songs.some(song => song.videoUrl === locate)) || (!checkBatch && !canLoadMore) || viewport === null || end === null) return
+    if ((locate && !songs.some(song => song.videoUrl === locate.videoUrl)) || (!checkBatch && !canLoadMore) || viewport === null || end === null) return
     let cancel: (() => void) | undefined
 
     const observer = new IntersectionObserver(
@@ -1054,6 +1068,7 @@ function SongSearchResults({
         {songs.length > 0 && (
           <SongResultsTable
             viewport={scrollElement}
+            location={{ query, source, tab: DEFAULT_DOWNLOAD_SEARCH_TAB, playlist: null, target: null, locate }}
             selectedUrl={selectedUrl}
             onQueued={onQueued}
             songs={songs}
@@ -1074,78 +1089,6 @@ function SongSearchResults({
         )}
       </div>
     </ScrollArea>
-  )
-}
-
-function PreviewBar() {
-  const song = usePlayer(state => currentItem(state)?.track)
-  const status = usePlayer<'playing' | 'paused'>(state => state.isPlaying ? 'playing' : 'paused')
-  if (!song) return null
-  const content = (
-    <div className="flex min-w-0 items-center gap-3 pr-3">
-      {song.online
-        ? <SourceCover source={webCoverSource(song.cover)} className="size-12" />
-        : <Cover src={song.cover} kind="track" className="size-12" />}
-      <PlayerTrackText title={song.title} artists={song.artists.length > 0 ? credit(song.artists) : null} />
-    </div>
-  )
-  return (
-    // the main player bar's layout: the song, then the controls over the seek bar, then the volume
-    <DialogFooter className="mt-2 grid rounded-lg border-t-0 bg-surface shadow-none grid-cols-[minmax(0,30%)_minmax(0,40%)_minmax(0,30%)] items-center gap-0 px-4 py-3">
-      {song.online ? <PlayingOnlineMenu online={song.online}>{content}</PlayingOnlineMenu> : content}
-      <div className="flex min-w-0 flex-col items-center gap-1">
-        <div className="flex items-center gap-4">
-          <PreviewStepButton label="Previous" />
-          <Button
-            type="button"
-            variant="light"
-            size="icon"
-            aria-label={status === 'playing' ? 'Pause' : 'Play'}
-            onClick={player.toggle}
-          >
-            <PreviewIcon status={status} />
-          </Button>
-          <PreviewStepButton label="Next" />
-        </div>
-        <PreviewSeek key={song.path} />
-      </div>
-      <div className="flex justify-end">
-        <VolumeControl />
-      </div>
-    </DialogFooter>
-  )
-}
-
-function PreviewStepButton({ label }: { label: 'Previous' | 'Next' }) {
-  const Icon = label === 'Previous' ? SkipBackIcon : SkipForwardIcon
-  return (
-    <Button
-      type="button"
-      variant="ghost"
-      size="icon"
-      aria-label={label}
-      onClick={label === 'Previous' ? player.previous : player.next}
-    >
-      <Icon className="fill-current" />
-    </Button>
-  )
-}
-
-/** Where the preview has got, which a drag moves once it is let go. */
-function PreviewSeek() {
-  const positionMs = usePlayer((state) => state.positionMs)
-  const durationMs = usePlayer((state) => currentItem(state)?.track.durationMs ?? 0)
-  const streamLoading = usePlayer((state) => state.streamLoading)
-  return (
-    <SeekBar
-      aria-label="Preview position"
-      loading={streamLoading}
-      className="min-w-0"
-      disabled={durationMs === 0}
-      durationMs={durationMs}
-      positionMs={positionMs}
-      onSeek={player.seek}
-    />
   )
 }
 

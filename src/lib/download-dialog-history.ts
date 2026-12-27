@@ -15,7 +15,7 @@ export const originPlaylists = (origin: DownloadOrigin) => ('playlistId' in orig
 export type DownloadInput = {
   source: SearchSource
   selected: FoundSong | null
-  locate: string | null
+  locate: Pick<FoundSong, 'videoUrl'> | null
   text: string
   target: string | null
   picked: FoundSong | null
@@ -39,7 +39,7 @@ export const downloadHistory = createDialogHistory<DownloadSession>('download')
 
 export const emptyDownloadSelection = { picked: null, pickedPlaylist: null, profileQuery: '', draft: null } as const
 
-function initialInput(search: DownloadOpening | undefined): DownloadInput {
+export function initialDownloadInput(search: DownloadOpening | undefined): DownloadInput {
   const link = search !== undefined && 'link' in search ? search.link : null
   const query = search !== undefined && 'query' in search ? search : undefined
   const online = search && 'online' in search ? search.online : undefined
@@ -48,7 +48,7 @@ function initialInput(search: DownloadOpening | undefined): DownloadInput {
     return {
       ...emptyDownloadSelection,
       selected: null,
-      locate: online.song.videoUrl,
+      locate: { videoUrl: online.song.videoUrl },
       source: source === 'youtube' || source === 'spotify' || source === 'muzofond' ? 'youtubeMusic' : source,
       text: online.query,
       target: online.target,
@@ -74,12 +74,12 @@ export function useOpenDownloadDialog() {
     (search, trigger, newEntry) =>
       open((previous, active) => {
         if (active && previous !== undefined) {
-          return search === undefined ? previous : { ...previous, input: initialInput(search) }
+          return search === undefined ? previous : { ...previous, input: initialDownloadInput(search) }
         }
         const reuseInput = search === undefined || trigger !== undefined
         return {
           origin: trigger?.origin ?? { defaultFolder: true },
-          input: reuseInput && previous !== undefined ? previous.input : initialInput(search),
+          input: reuseInput && previous !== undefined ? previous.input : initialDownloadInput(search),
           triggerId: trigger?.id,
         }
       }, trigger?.id, newEntry),

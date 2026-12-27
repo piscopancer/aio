@@ -244,6 +244,7 @@ export function SourceSidebar({
 export const bitrateText = (value: FoundSong['bitrate']) => (value == null ? '—' : value + ' kbps')
 
 type ResultsProps = {
+  location?: OnlineLocation | undefined
   origin: DownloadOrigin
   onPick: ((song: FoundSong) => void) | undefined
   onQueued?: (song: FoundSong) => void
@@ -404,15 +405,16 @@ export function SongResultsTable({
   const before = items[0]?.index ?? 0
   const after = songs.length - before - items.length
   const stride = trackRowHeight + ROW_GAP
-  const { locate } = useContext(OnlineLocation)
-  const locatedIndex = locate ? songs.findIndex(song => song.videoUrl === locate) : -1
+  const context = useContext(OnlineLocation)
+  const { locate } = props.location ?? context
+  const locatedIndex = locate ? songs.findIndex(song => song.videoUrl === locate.videoUrl) : -1
   useEffect(() => {
     if (!viewport || locatedIndex < 0) return
     const top = playlist && listRef.current
       ? listRef.current.getBoundingClientRect().top - viewport.getBoundingClientRect().top + viewport.scrollTop
       : stride / 2
     viewport.scrollTop = top + locatedIndex * stride - viewport.clientHeight / 2 + stride / 2
-  }, [locatedIndex, viewport, stride, playlist, listRef])
+  }, [locate, locatedIndex, viewport, stride, playlist, listRef])
   const matches = useLibrarySongMatches()
   return (
     <table aria-label={playlist ? 'Playlist songs' : undefined} aria-rowcount={songs.length + 1} className="block text-left text-sm">
@@ -463,6 +465,7 @@ export function SongResultsTable({
 }
 
 function ResultRow({
+  location,
   dimmed,
   columns,
   playlist,
@@ -481,7 +484,7 @@ function ResultRow({
   song: FoundSong
   tracks: ReturnType<ReturnType<typeof useLibrarySongMatches>>
 }) {
-  const { status, listen } = useOnlinePlayback(song)
+  const { status, listen } = useOnlinePlayback(song, location)
   const { data, loading } = useSongAudio(song, !playlist)
   const album = song.album || data?.album
   const action = (
@@ -579,5 +582,5 @@ function ResultRow({
       )}
     </tr>
   )
-  return <OnlineQueueMenu songs={[song]} matches={onPick ? [] : tracks}>{row}</OnlineQueueMenu>
+  return <OnlineQueueMenu location={location} songs={[song]} matches={onPick ? [] : tracks}>{row}</OnlineQueueMenu>
 }

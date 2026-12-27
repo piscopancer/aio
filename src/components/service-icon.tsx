@@ -174,7 +174,7 @@ export function ServiceStack({ className }: { className?: string }) {
   return (
     <div className={cn('flex -space-x-1.5', className)}>
       {services.map((service) => (
-        <Hint key={service} label={serviceNames[service]}>
+        <Hint key={service} label={`Supports links from ${serviceNames[service]}`}>
           {/* filled with the brand colour, so a mark narrower than the circle blends into it; isolated, so each enlarged mark paints with its own circle and every circle overlaps the one before it */}
           <span
             className={cn('relative isolate flex shrink-0 overflow-hidden rounded-full ring-2 ring-card', serviceIconSize)}

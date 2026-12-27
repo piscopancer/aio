@@ -448,7 +448,6 @@ const lineFilling = (direction: 'right' | 'bottom', edge = '0.15em') => ({
     'drop-shadow(0 0 calc(var(--fill, 0) * 0.3em) color-mix(in oklab, var(--foreground) calc(var(--fill, 0) * 70%), transparent))',
 }) satisfies CSSProperties
 const verticalFill = lineFilling('bottom')
-const horizontalFill = lineFilling('right')
 const wordFill = lineFilling('right', 'min(0.35em, var(--fill) * 100%, (1 - var(--fill)) * 100%)')
 const letterWaveThresholdMs = 1500
 const wordReleaseMs = 420
@@ -576,11 +575,6 @@ export function SyncedLyrics({
   // Only voices that ended during continuous playback can still be settling.
   const releaseStart = Math.max(seekStart, position - maxLetterReleaseMs)
   const releasingFrom = indexAt(lines, releaseStart)
-  const hasWordTiming = useMemo(
-    () => lines.some((line) => line.words.length) || backing.some((line) => line?.words.length),
-    [lines, backing],
-  )
-
   // Render only when a main or backing voice starts or ends.
   useEffect(() => {
     let frame = 0
@@ -709,7 +703,6 @@ export function SyncedLyrics({
             blossom={index === active ? blossom : undefined}
             animateLetters={animateLetters}
             releasing={index >= releasingFrom && index < active}
-            hasWordTiming={hasWordTiming}
             index={index}
             distance={Math.min(Math.max(index - active, -LOOK_DISTANCE), LOOK_DISTANCE)}
             size={size}
@@ -738,7 +731,6 @@ const SungLine = memo(function SungLine({
   end,
   animateLetters,
   releasing,
-  hasWordTiming,
 }: {
   line: LyricLine
   onSeek: (ms: number) => void
@@ -754,8 +746,9 @@ const SungLine = memo(function SungLine({
   end: number
   animateLetters: boolean
   releasing: boolean
-  hasWordTiming: boolean
 }) {
+  const mainWave = animateLetters && line.words.length > 0
+  const backingWave = animateLetters && !!backing?.words.length
   const current = distance === 0
   const away = Math.abs(distance)
   const prepareScale = away <= 1 && 'will-change-transform'
@@ -767,7 +760,7 @@ const SungLine = memo(function SungLine({
       data-index={index}
       data-current={current || undefined}
       aria-label={
-        animateLetters && (((current || releasing) && line.text) || ((backingActive || backingReleasing) && backing?.text))
+        (mainWave && (current || releasing)) || (backingWave && (backingActive || backingReleasing))
           ? [line.text, backing?.text].filter(Boolean).join(' ')
           : undefined
       }
@@ -793,16 +786,15 @@ const SungLine = memo(function SungLine({
               {blossom && <LyricBlossom key={line.startMs} playback={playback} timing={blossom} />}
             </AnimatePresence>
           </span>
-        ) : current || (releasing && animateLetters) ? (
+        ) : current || (releasing && mainWave) ? (
           <SungVoice
             line={line}
             end={end}
             playback={playback}
-            animateLetters={animateLetters}
-            hasWordTiming={hasWordTiming}
+            animateLetters={mainWave}
           />
         ) : (
-          restingVoice(line, animateLetters)
+          restingVoice(line, mainWave)
         )}
       </motion.span>
       {backing?.text && (
@@ -818,10 +810,10 @@ const SungLine = memo(function SungLine({
           className={cn(lineText[size], 'mt-1 block origin-left font-bold', prepareScale)}
         >
           <span data-blossom-backing={!line.text || undefined} className="block text-[0.7em]">
-            {backingActive || (backingReleasing && animateLetters) ? (
-              <SungVoice line={backing} end={backing.endMs} playback={playback} animateLetters={animateLetters} hasWordTiming={hasWordTiming} />
+            {backingActive || (backingReleasing && backingWave) ? (
+              <SungVoice line={backing} end={backing.endMs} playback={playback} animateLetters={backingWave} />
             ) : (
-              restingVoice(backing, animateLetters)
+              restingVoice(backing, backingWave)
             )}
           </span>
         </motion.span>
@@ -848,13 +840,11 @@ function SungVoice({
   end,
   playback,
   animateLetters,
-  hasWordTiming,
 }: {
   line: LyricLine
   end: number
   playback: MotionValue<number>
   animateLetters: boolean
-  hasWordTiming: boolean
 }) {
   const ref = useRef<HTMLSpanElement>(null)
   const wave = useMemo(
@@ -894,7 +884,7 @@ function SungVoice({
 
   if (wave) return <span ref={ref} data-letter-wave style={waveStyle}>{wave.content}</span>
   if (!line.words.length) {
-    return <span ref={ref} className="inline-block" style={hasWordTiming ? horizontalFill : verticalFill}>{line.text}</span>
+    return <span ref={ref} className="inline-block" style={verticalFill}>{line.text}</span>
   }
   return (
     <span ref={ref}>
@@ -927,7 +917,7 @@ function wordBox(key: number, text: string, letters?: ReactNode[]) {
 
 function letterWave(line: LyricLine, endMs: number) {
   const groups: LyricLine['words'] = []
-  for (const word of line.words.length ? line.words : [line]) {
+  for (const word of line.words) {
     const previous = groups.at(-1)
     if (previous?.startMs === word.startMs) previous.text += word.text
     else groups.push({ ...word })

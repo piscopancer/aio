@@ -1,6 +1,8 @@
-import { DownloadIcon, MonitorIcon, PlayIcon, SlidersHorizontalIcon, TagIcon } from 'lucide-react'
+import { openUrl } from '@tauri-apps/plugin-opener'
+import { DownloadIcon, ExternalLinkIcon, MonitorIcon, PlayIcon, SlidersHorizontalIcon, TagIcon } from 'lucide-react'
 import type { ReactNode } from 'react'
 import discordMark from '@/assets/discord.svg'
+import githubMark from '@/assets/github.svg'
 import { DiscordSettings } from '@/components/discord-settings'
 import { DownloadSettings } from '@/components/download-settings'
 import { PlaybackSettings } from '@/components/playback-settings'
@@ -12,7 +14,14 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { PillTabsTrigger, tabPillListClass } from '@/components/ui/tab-pills'
 import { Tabs, TabsContent, TabsList } from '@/components/ui/tabs'
 import { createDialogHistory } from '@/lib/dialog-history'
+import { reportError } from '@/lib/errors'
 import { cn } from '@/lib/utils'
+
+const repository = 'https://github.com/piscopancer/aio'
+const githubLinks = [
+  { href: repository, prefix: '', label: 'Project on GitHub' },
+  { href: `${repository}/issues/new`, prefix: 'Found a bug?', label: 'Submit an issue' },
+]
 
 function GeneralSettings() {
   return (
@@ -28,6 +37,25 @@ function GeneralSettings() {
       </SettingsGroup>
       <SettingsGroup title="Version" icon={<TagIcon aria-hidden="true" />}>
         <UpdateSection />
+        {githubLinks.map(({ href, prefix, label }) => (
+          <div key={href} className="flex items-center gap-3 text-sm">
+            <img src={githubMark} alt="" className="size-4 shrink-0 invert" />
+            <div className="flex flex-wrap items-center gap-x-1">
+              {prefix}
+              <a
+                href={href}
+                className="inline-flex items-center gap-1 text-primary hover:underline"
+                onClick={(event) => {
+                  event.preventDefault()
+                  void openUrl(href).catch(reportError)
+                }}
+              >
+                {label}
+                <ExternalLinkIcon aria-hidden="true" className="size-3.5 shrink-0" />
+              </a>
+            </div>
+          </div>
+        ))}
       </SettingsGroup>
     </div>
   )

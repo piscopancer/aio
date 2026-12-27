@@ -1,6 +1,6 @@
 [package]
 name = "aio"
-version = "0.16.2"
+version = "0.16.3"
 description = "Local music player"
 authors = ["piscopancer <piscopancer@gmail.com>"]
 edition = "2024"

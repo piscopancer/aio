@@ -7,23 +7,26 @@ import { LibrarySongPreview } from '@/components/library-song-preview'
 import { useSongDownload } from '@/components/song-download-button'
 import { foundDownloadRequest } from '@/lib/downloads'
 import { PlayControl } from '@/components/play-button'
+import type { DownloadInput } from '@/lib/download-dialog-history'
 import { reportError } from '@/lib/errors'
 import { currentItem, player, usePlayer } from '@/lib/player'
 
-export const OnlineLocation = createContext<Omit<OnlineSong, 'song'> & { locate?: string | null }>({
+export type OnlineLocation = Omit<OnlineSong, 'song'> & { locate?: DownloadInput['locate'] }
+export const OnlineLocation = createContext<OnlineLocation>({
   query: '', source: 'youtubeMusic', tab: 'songs', playlist: null, target: null,
 })
 
-function useQueueOnline() {
-  const { query, source, tab, playlist, target } = useContext(OnlineLocation)
+function useQueueOnline(location?: OnlineLocation) {
+  const context = useContext(OnlineLocation)
+  const { query, source, tab, playlist, target } = location ?? context
   return (songs: FoundSong[], play: boolean) => {
     const entries = songs.map(song => ({ song, query, source, tab, playlist, target }))
     void commands.queueOnline(entries, play).catch(reportError)
   }
 }
 
-export function useOnlinePlayback(song: FoundSong) {
-  const queue = useQueueOnline()
+export function useOnlinePlayback(song: FoundSong, location?: OnlineLocation) {
+  const queue = useQueueOnline(location)
   const status = usePlayer<'playing' | 'paused' | null>(state => currentItem(state)?.track.online?.song.videoUrl === song.videoUrl
     ? state.isPlaying ? 'playing' : 'paused'
     : null)
@@ -54,21 +57,23 @@ export function OnlineQueueMenu({
   songs,
   children,
   downloadSong,
+  location,
   locateRow = false,
   matches,
 }: {
   songs: FoundSong[]
   children: ReactElement
   downloadSong?: FoundSong
+  location?: OnlineLocation | undefined
   locateRow?: boolean
   matches?: readonly Track[]
 }) {
-  const queue = useQueueOnline()
+  const queue = useQueueOnline(location)
   const { locate } = useContext(OnlineLocation)
   const ref = useRef<HTMLSpanElement>(null)
   const url = locateRow ? songs[0]?.videoUrl : undefined
   useLayoutEffect(() => {
-    if (locate && locate === url) ref.current?.scrollIntoView({ block: 'center' })
+    if (locate && locate.videoUrl === url) ref.current?.scrollIntoView({ block: 'center' })
   }, [locate, url])
   const trigger = <ContextMenuTrigger asChild ref={ref}>{children}</ContextMenuTrigger>
   return (

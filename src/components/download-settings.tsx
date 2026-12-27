@@ -92,11 +92,11 @@ export function DownloadSettings() {
           )
         }
       >
-        <ul className="grid gap-2">
+        <ul className="grid gap-4">
           {tools
             .filter(({ key }) => transcriptionEnabled || (key !== 'qwen' && key !== 'qwenAligner'))
             .map((tool) => (
-              <ToolCard key={tool.key} tool={tool} view={toolsView} />
+              <ToolRow key={tool.key} tool={tool} view={toolsView} />
             ))}
         </ul>
       </SettingsGroup>
@@ -105,7 +105,7 @@ export function DownloadSettings() {
 }
 
 /** One tool with its role and version, or the progress of fetching or updating it. */
-function ToolCard({ tool, view }: { tool: (typeof tools)[number]; view: ToolsView | undefined }) {
+function ToolRow({ tool, view }: { tool: (typeof tools)[number]; view: ToolsView | undefined }) {
   const { key } = tool
   const update = view?.updates.find(({ tool }) => tool === key)
   const install =
@@ -117,17 +117,13 @@ function ToolCard({ tool, view }: { tool: (typeof tools)[number]; view: ToolsVie
   const percent = wholeTransferPercent(install?.phase === 'downloading' ? install : undefined)
   const version = view?.versions[tool.key] ?? null
   return (
-    <li className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-4 rounded-lg bg-card p-2 text-sm">
-      <div className="grid size-10 shrink-0 place-items-center rounded-sm bg-foreground/10">
-        <WrenchIcon aria-hidden="true" className="size-5 text-muted-foreground" />
-      </div>
-      <div className="grid gap-3">
-        <div className="flex items-center gap-4">
-          <div className="flex min-w-0 flex-1 flex-col">
-            <span className="font-semibold">{toolNames[key]}</span>
-            <span className="text-xs text-muted-foreground">{tool.role}</span>
-          </div>
-          {isQwen ? (
+    <li className="[&_:has(>[data-tool-version])]:self-center">
+      <Field
+        title={toolNames[key]}
+        icon={WrenchIcon}
+        hint={tool.role}
+        actions={
+          isQwen ? (
             <QwenDownloadControl tool={key} view={view} />
           ) : install !== null || updating ? (
             <DownloadProgressButton
@@ -136,13 +132,14 @@ function ToolCard({ tool, view }: { tool: (typeof tools)[number]; view: ToolsVie
               percent={percent}
             />
           ) : (
-            <span className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground tabular-nums">
+            <span data-tool-version="" className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground tabular-nums">
               <span className="truncate select-text">{version ?? 'Not installed'}</span>
             </span>
-          )}
-        </div>
+          )
+        }
+      >
         {install !== null && !isQwen && <ProgressBar percent={transferPercent(install)} label="Download progress" />}
-      </div>
+      </Field>
     </li>
   )
 }
@@ -180,7 +177,7 @@ function QwenDownloadControl({ tool, view }: { tool: 'qwen' | 'qwenAligner'; vie
     )
   }
   if (view === undefined || version != null) {
-    return <span className="truncate text-xs text-muted-foreground tabular-nums select-text">{version ?? '…'}</span>
+    return <span data-tool-version="" className="block truncate text-xs text-muted-foreground tabular-nums select-text">{version ?? '…'}</span>
   }
   return (
     <Hint label={`Download ${name}`}>

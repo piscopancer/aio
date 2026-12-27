@@ -19,7 +19,7 @@ import {
   XIcon,
 } from 'lucide-react'
 import { type ComponentProps, type ReactNode, useEffect, useRef, useState } from 'react'
-import { type Track, type TrackChapter, VOLUME_MAX } from '@/bindings'
+import { type OnlineSong, type Track, type TrackChapter, VOLUME_MAX } from '@/bindings'
 import { ArtistLinks } from '@/components/artist-menu'
 import { ChapterList, chapterPopoverProps } from '@/components/chapter-list'
 import { credit, webCoverSource } from '@/lib/format'
@@ -57,19 +57,33 @@ import { currentItem, nextRepeat, player, songsContext, usePlayer } from '@/lib/
 import { queries } from '@/lib/query'
 import { cn } from '@/lib/utils'
 
+type PlayerBarProps = { onJumpOnline?: ((song: OnlineSong) => void) | undefined }
+
 /** Bottom bar: the current track, transport controls with the seek bar, then queue and volume. */
-export function PlayerBar() {
+export function PlayerBar({ onJumpOnline }: PlayerBarProps) {
+  const inDownloads = onJumpOnline !== undefined
+  const hasTrack = usePlayer((state) => currentItem(state) !== undefined)
+  if (inDownloads && !hasTrack) return null
   return (
-    <footer className="grid h-22 grid-cols-[minmax(11rem,30%)_minmax(0,40%)_minmax(11rem,30%)] items-center px-2">
-      <NowPlaying />
-      <Transport className="gap-2 pt-1.5" showChapters />
+    <footer
+      className={cn(
+        'grid h-22 grid-cols-[minmax(11rem,30%)_minmax(0,40%)_minmax(11rem,30%)] items-center px-2',
+        inDownloads && '-mb-2 shrink-0',
+      )}
+    >
+      <NowPlaying onJumpOnline={onJumpOnline} />
+      <Transport className="gap-2 pt-1.5" showChapters={!inDownloads} inDownloads={inDownloads} />
       <div className="flex items-center justify-end gap-2 pr-2">
-        <PanelToggle panel="lyrics" label="Lyrics" keys={LYRICS_KEYS}>
-          <MicVocalIcon />
-        </PanelToggle>
-        <PanelToggle panel="queue" label="Queue">
-          <ListMusicIcon />
-        </PanelToggle>
+        {!inDownloads && (
+          <>
+            <PanelToggle panel="lyrics" label="Lyrics" keys={LYRICS_KEYS}>
+              <MicVocalIcon />
+            </PanelToggle>
+            <PanelToggle panel="queue" label="Queue">
+              <ListMusicIcon />
+            </PanelToggle>
+          </>
+        )}
         <VolumeControl />
       </div>
     </footer>
@@ -78,9 +92,9 @@ export function PlayerBar() {
 
 /** Current track; right-click opens the track menu, or the artist menu over the artist name, and the button beside it
  * shows the track in the list it plays from. */
-function NowPlaying() {
+function NowPlaying({ onJumpOnline }: PlayerBarProps) {
   const track = usePlayer((state) => currentItem(state)?.track)
-  const locatePlaying = useLocatePlaying()
+  const locatePlaying = useLocatePlaying(onJumpOnline)
   // songs added to the queue while nothing played have no view of their own; the library is theirs
   const context = usePlayer((state) => state.context) ?? songsContext
   if (track === undefined) return <div />
@@ -91,7 +105,7 @@ function NowPlaying() {
         : <Cover src={track.cover} kind="track" className="size-14" />}
       <PlayerTrackText
         title={
-          track.albumId === null ? (
+          onJumpOnline || track.albumId === null ? (
             track.title
           ) : (
             <Link to="/albums/$albumId" params={{ albumId: track.albumId }} className="hover:underline">
@@ -99,12 +113,17 @@ function NowPlaying() {
             </Link>
           )
         }
-        artists={track.online ? credit(track.artists) : <ArtistLinks artists={track.artists} play="always" className="text-xs text-muted-foreground" />}
+        artists={onJumpOnline || track.online ? credit(track.artists) : <ArtistLinks artists={track.artists} play="always" className="text-xs text-muted-foreground" />}
       />
-      <JumpToTrackButton keys={LOCATE_KEYS} onClick={locatePlaying} />
+      <JumpToTrackButton
+        type="button"
+        keys={LOCATE_KEYS}
+        onClick={locatePlaying}
+      />
     </div>
   )
   if (track.online) return <PlayingOnlineMenu online={track.online}>{content}</PlayingOnlineMenu>
+  if (onJumpOnline) return content
   return <TrackMenu track={track} context={context}>{content}</TrackMenu>
 }
 
@@ -116,14 +135,15 @@ const toggledClass =
 export function Transport({
   className,
   showChapters = false,
-}: Pick<ComponentProps<'div'>, 'className'> & { showChapters?: boolean }) {
+  inDownloads = false,
+}: Pick<ComponentProps<'div'>, 'className'> & { showChapters?: boolean; inDownloads?: boolean }) {
   const hasTrack = usePlayer((state) => state.index !== null)
   const isPlaying = usePlayer((state) => state.isPlaying)
   const shuffle = usePlayer((state) => state.shuffle)
   const repeat = usePlayer((state) => state.repeat)
   const track = usePlayer((state) => currentItem(state)?.track)
   const queueKey = usePlayer((state) => currentItem(state)?.key)
-  const chapterId = track !== undefined && !track.online && supportsChapters(track.path) ? track.id : undefined
+  const chapterId = !inDownloads && track !== undefined && !track.online && supportsChapters(track.path) ? track.id : undefined
   const { data: chapters } = useQuery(queries.trackChapters(chapterId))
   const editableTrack = chapterId !== undefined && track?.presence === 'present' ? track : undefined
   const [chapterTrack, setChapterTrack] = useState<Track | null>(null)
@@ -135,14 +155,16 @@ export function Transport({
     <div className={cn('flex flex-col items-center gap-1', className)}>
       <div className={showChapters ? 'grid w-full grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center' : 'contents'}>
         <div data-slot="transport-controls" className="col-start-2 flex items-center">
-          <HintIconButton
-            label={shuffle ? 'Disable shuffle' : 'Enable shuffle'}
-            keys={SHUFFLE_KEYS}
-            className={cn(shuffle && toggledClass)}
-            onClick={() => player.setShuffle(!shuffle)}
-          >
-            <ShuffleIcon />
-          </HintIconButton>
+          {!inDownloads && (
+            <HintIconButton
+              label={shuffle ? 'Disable shuffle' : 'Enable shuffle'}
+              keys={SHUFFLE_KEYS}
+              className={cn(shuffle && toggledClass)}
+              onClick={() => player.setShuffle(!shuffle)}
+            >
+              <ShuffleIcon />
+            </HintIconButton>
+          )}
           <HintIconButton label="Previous" keys={PREVIOUS_KEYS} disabled={!hasTrack} onClick={player.previous}>
             <SkipBackIcon className="fill-current" />
           </HintIconButton>
@@ -158,20 +180,22 @@ export function Transport({
           <HintIconButton label="Next" keys={NEXT_KEYS} disabled={!hasTrack} onClick={player.next}>
             <SkipForwardIcon className="fill-current" />
           </HintIconButton>
-          <HintIconButton
-            label={{ off: 'Enable repeat', all: 'Enable repeat one', one: 'Disable repeat' }[repeat]}
-            keys={REPEAT_KEYS}
-            className={cn(repeat !== 'off' && toggledClass)}
-            onClick={() => player.setRepeat(nextRepeat[repeat])}
-          >
-            <RepeatModeIcon />
-          </HintIconButton>
+          {!inDownloads && (
+            <HintIconButton
+              label={{ off: 'Enable repeat', all: 'Enable repeat one', one: 'Disable repeat' }[repeat]}
+              keys={REPEAT_KEYS}
+              className={cn(repeat !== 'off' && toggledClass)}
+              onClick={() => player.setRepeat(nextRepeat[repeat])}
+            >
+              <RepeatModeIcon />
+            </HintIconButton>
+          )}
         </div>
-        {showChapters && editChapters !== undefined && (
+        {showChapters && editChapters !== undefined && chapters != null && chapters.length > 0 && (
           <PlaybackChaptersPopover key={queueKey} chapters={chapters} onEdit={editChapters} />
         )}
       </div>
-      <PlaybackSeekBar key={queueKey} track={track} chapters={chapters} onEdit={editChapters} />
+      <PlaybackSeekBar inDownloads={inDownloads} key={queueKey} track={track} chapters={chapters} onEdit={editChapters} />
       {chapterTrack !== null && <TrackChaptersDialog track={chapterTrack} onClose={() => setChapterTrack(null)} />}
     </div>
   )
@@ -183,7 +207,7 @@ function PlaybackChaptersPopover({
   chapters,
   onEdit,
 }: {
-  chapters: readonly TrackChapter[] | null | undefined
+  chapters: readonly TrackChapter[]
   onEdit: () => void
 }) {
   const { openAfterClose, onCloseAutoFocus } = useOpenDialogAfterClose(onEdit)
@@ -213,7 +237,7 @@ function PlaybackChaptersPopover({
         }}
         onCloseAutoFocus={onCloseAutoFocus}
       >
-        {chapters != null && chapters.length > 0 && <PlaybackChapterList chapters={chapters} />}
+        <PlaybackChapterList chapters={chapters} />
         <div className="flex items-center gap-2">
           <PopoverClose asChild>
             <Button type="button" variant="secondary" size="sm" className="flex-1" onClick={openAfterClose}>
@@ -276,10 +300,12 @@ function PlaybackChapterList({ chapters }: { chapters: readonly TrackChapter[] }
 }
 
 function PlaybackSeekBar({
+  inDownloads,
   track,
   chapters,
   onEdit,
 }: {
+  inDownloads: boolean
   track: Track | undefined
   chapters: readonly TrackChapter[] | null | undefined
   onEdit: (() => void) | undefined
@@ -290,12 +316,13 @@ function PlaybackSeekBar({
   const seekBar = (
     <SeekBar
       loading={streamLoading}
-      aria-label="Seek"
+      aria-label={inDownloads ? 'Preview position' : 'Seek'}
+      disabled={track === undefined || (inDownloads && track.durationMs === 0)}
       durationMs={track?.durationMs}
       chapters={chapters}
       positionMs={positionMs}
       onSeek={player.seek}
-      showPlaybackPosition
+      showPlaybackPosition={!inDownloads}
     />
   )
 

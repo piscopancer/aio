@@ -830,19 +830,12 @@ function SearchResults({
   onPick,
   onPickPlaylist,
   detail,
-}: {
-  query: string
+}: ComponentProps<typeof SongSearchResults> & {
   filter: ReactNode
   setupFeedback: ReactNode
-  scroll: SearchScroll
-  onQueued: (song: FoundSong) => void
-  search: UseInfiniteQueryResult<InfiniteData<SongSearchPage>>
-  songs: FoundSong[]
-  origin: Origin
   tab: string
   onTabChange: (value: string) => void
   onBack: () => void
-  onPick: (found: FoundSong) => void
   onPickPlaylist: (playlist: FoundPlaylist) => void
   detail: SearchDetail | null
 }) {

@@ -1,7 +1,7 @@
+use crate::domain::tags::LyricVersion;
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::thread;
 
 use super::downloads::now;
 use super::error::{AppError, AppResult, Missing};
@@ -9,15 +9,14 @@ use super::playback::PlayerHandle;
 use super::ports::{
   LibraryQueries, LyricsFind, LyricsFinder, LyricsQuery, LyricsRecord, LyricsState, LyricsStore, SongFiles,
 };
-use super::views::{LyricLine, LyricWord, LyricsMatch, LyricsOrigin, LyricsView, SearchLyrics, Track};
+use super::views::{LyricLine, LyricWord, LyricsMatch, LyricsOrigin, LyricsView, SearchLyrics, SongLyrics, Track};
 use crate::domain::ids::TrackId;
 use crate::domain::lyrics::{Lyrics, same_recording};
 
 /// How long a song LRCLIB had no lyrics for is not asked about again.
 const MISSING_RETRY_SECS: i64 = 24 * 60 * 60;
 
-/// Finding the lyrics of songs: in their files first, then on LRCLIB, whose finds are written into the files once
-/// they are not playing.
+/// File lyrics and read-only previews from LRCLIB.
 pub struct LyricsService {
   songs: Arc<dyn SongFiles>,
   finder: Arc<dyn LyricsFinder>,
@@ -26,7 +25,7 @@ pub struct LyricsService {
   player: Arc<PlayerHandle>,
   /// Serializes storing a lookup result with invalidation after a tag edit.
   lookup_cache: Mutex<()>,
-  /// Held while finds are written into files, so two passes never rewrite the same file at once.
+  /// Serializes manual saves.
   writing: Mutex<()>,
 }
 
@@ -49,27 +48,22 @@ impl LyricsService {
     }
   }
 
-  pub fn lyrics(self: &Arc<Self>, id: TrackId) -> AppResult<LyricsView> {
+  pub fn lyrics(&self, id: TrackId) -> AppResult<SongLyrics> {
     let track = self.track(id)?;
-    let lookup = query(&track);
-    // the song asked about is usually the one starting to play, so the one before it can now be written
-    self.write_unwritten_later();
+    let (id3_lyrics, versions) = self.songs.lyrics(Path::new(&track.path))?;
+    let views = versions.iter().map(|v| view(&v.text, LyricsOrigin::File)).collect();
+    let fallback = if versions.is_empty() { Some(self.preview(&track)?) } else { None };
+    Ok(SongLyrics { id3_lyrics, versions, views, fallback })
+  }
+
+  fn preview(&self, track: &Track) -> AppResult<LyricsView> {
+    let id = track.id;
+    let lookup = query(track);
     let record = self
       .store
       .lyrics_record(id)?
       .filter(|record| same_recording(record.length_ms, track.duration_ms));
 
-    if let Some(text) = self.songs.lyrics(Path::new(&track.path))? {
-      let origin = match &record {
-        Some(LyricsRecord {
-          state: LyricsState::Written { origin },
-          ..
-        }) => *origin,
-        _ => LyricsOrigin::File,
-      };
-      return Ok(view(&text, origin));
-    }
-    // lyrics written into a file that lost them since are looked up again
     match record {
       Some(LyricsRecord {
         state: LyricsState::Unwritten { text, origin },
@@ -92,7 +86,9 @@ impl LyricsService {
     let find = found.map_or(LyricsFind::Missing, |found| found.find);
     // Tags can change while the provider is responding. Keep that old response out of the cache.
     let _cache = self.lookup_cache.lock().unwrap_or_else(PoisonError::into_inner);
-    if query(&self.track(id)?) == lookup {
+    if !matches!(find, LyricsFind::Text { .. }) && query(&self.track(id)?) == lookup
+      && !matches!(self.store.lyrics_record(id)?.map(|r| r.state), Some(LyricsState::Unwritten { .. }))
+    {
       self.store.save_lyrics_record(
         id,
         &LyricsRecord {
@@ -111,6 +107,9 @@ impl LyricsService {
 
   pub fn forget_edited_lyrics(&self, id: TrackId) -> AppResult<()> {
     let _cache = self.lookup_cache.lock().unwrap_or_else(PoisonError::into_inner);
+    if matches!(self.store.lyrics_record(id)?.map(|r| r.state), Some(LyricsState::Unwritten { .. })) {
+      return Ok(());
+    }
     self.store.forget_lyrics(id)
   }
 
@@ -137,16 +136,14 @@ impl LyricsService {
     Ok(tracks
       .into_iter()
       .filter_map(|track| {
-        let text = self.songs.lyrics(Path::new(&track.path)).ok().flatten().or_else(|| {
-          unwritten
-            .remove(&track.id)
-            .filter(|song| same_recording(song.length_ms, track.duration_ms))
-            .map(|song| song.text)
-        })?;
-        let text = match Lyrics::parse(&text)? {
-          Lyrics::Plain(text) => text,
-          Lyrics::Synced(lines) => lines.into_iter().map(|line| line.text).collect::<Vec<_>>().join("\n"),
-        };
+        let (_, versions) = self.songs.lyrics(Path::new(&track.path)).ok()?;
+        let pending = unwritten.remove(&track.id).filter(|song| same_recording(song.length_ms, track.duration_ms));
+        let text = versions.into_iter().map(|v| v.text).chain(pending.map(|s| s.text))
+          .filter_map(|text| Lyrics::parse(&text)).map(|lyrics| match lyrics {
+            Lyrics::Plain(text) => text,
+            Lyrics::Synced(lines) => lines.into_iter().map(|line| line.text).collect::<Vec<_>>().join("\n"),
+          }).collect::<Vec<_>>().join("\n");
+        if text.is_empty() { return None; }
         Some(SearchLyrics { track_id: track.id, text })
       })
       .collect())
@@ -163,35 +160,41 @@ impl LyricsService {
   /// What LRCLIB has for a song whose file holds lyrics of its own, when its words or timing differ from the file's.
   pub fn lrclib_lyrics(&self, id: TrackId) -> AppResult<Option<LyricsView>> {
     let track = self.track(id)?;
-    let Some(own) = self.songs.lyrics(Path::new(&track.path))? else {
-      return Ok(None);
-    };
+    let (_, own) = self.songs.lyrics(Path::new(&track.path))?;
+    if let Some(LyricsRecord { state: LyricsState::Unwritten { text, origin }, length_ms, .. }) = self.store.lyrics_record(id)?
+      && same_recording(length_ms, track.duration_ms) {
+      return Ok(Some(view(&text, origin)));
+    }
     let found = self.finder.find(&query(&track))?;
     Ok(match found.map(|found| found.find) {
-      Some(LyricsFind::Text { text, origin }) if Lyrics::parse(&text) != Lyrics::parse(&own) => {
+      Some(LyricsFind::Text { text, origin }) if own.iter().all(|v| Lyrics::parse(&text) != Lyrics::parse(&v.text)) => {
         Some(view(&text, origin))
       }
       _ => None,
     })
   }
 
-  /// Writes `text` into the song's file over the lyrics it holds, letting go of the file meanwhile when it plays.
-  pub fn save(&self, id: TrackId, text: &str, origin: LyricsOrigin) -> AppResult<()> {
+  pub fn languages(&self, artist: &str, except: TrackId) -> AppResult<Vec<String>> {
+    let mut counts = HashMap::new();
+    for track in self.queries.tracks()? {
+      if track.id == except || !track.artists.first().is_some_and(|a| a.name == artist) { continue; }
+      if let Ok((true, versions)) = self.songs.lyrics(Path::new(&track.path)) {
+        for version in versions { *counts.entry(version.language).or_insert(0usize) += 1; }
+      }
+    }
+    let mut languages: Vec<_> = counts.into_iter().collect();
+    languages.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
+    Ok(languages.into_iter().map(|(lang, _)| lang).collect())
+  }
+
+  pub fn save(&self, id: TrackId, expected: &[LyricVersion], versions: &[LyricVersion]) -> AppResult<()> {
     let track = self.track(id)?;
     let _writing = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
     self.player.while_released(vec![track.path.clone()], || {
-      let written = self.songs.write_lyrics(Path::new(&track.path), text);
+      let written = self.songs.write_lyrics(Path::new(&track.path), expected, versions);
       (written, self.queries.tracks_by_ids(&[id]).unwrap_or_default())
     })?;
-    // remembered as written, so the panel credits where the words came from
-    self.store.save_lyrics_record(
-      id,
-      &LyricsRecord {
-        state: LyricsState::Written { origin },
-        length_ms: track.duration_ms,
-        checked_at: now(),
-      },
-    )
+    self.store.forget_lyrics(id)
   }
 
   fn track(&self, id: TrackId) -> AppResult<Track> {
@@ -201,35 +204,6 @@ impl LyricsService {
       .into_iter()
       .next()
       .ok_or(AppError::NotFound(Missing::Track(id)))
-  }
-
-  pub fn write_unwritten_later(self: &Arc<Self>) {
-    let service = self.clone();
-    thread::spawn(move || {
-      if let Err(error) = service.write_unwritten() {
-        eprintln!("writing lyrics into files failed: {error}");
-      }
-    });
-  }
-
-  /// Writes found lyrics into their song files, except the file playing now, which waits for the next pass.
-  fn write_unwritten(&self) -> AppResult<()> {
-    let _writing = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
-    let state = self.player.state();
-    let playing = state
-      .index
-      .and_then(|index| state.queue.get(index as usize))
-      .map(|item| item.track.id);
-    for song in self.store.unwritten_lyrics()? {
-      if Some(song.track) == playing {
-        continue;
-      }
-      match self.songs.write_lyrics(Path::new(&song.path), &song.text) {
-        Ok(()) => self.store.mark_lyrics_written(song.track)?,
-        Err(error) => eprintln!("cannot write lyrics into {}: {error}", song.path),
-      }
-    }
-    Ok(())
   }
 }
 

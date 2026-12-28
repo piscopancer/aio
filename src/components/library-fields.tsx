@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Disc3Icon, MicVocalIcon, PencilIcon, PlusIcon, TagsIcon, XIcon } from 'lucide-react'
 import { type ComponentProps, useRef, useState } from 'react'
 import type { Album, TrackId } from '@/bindings'
-import { ChipLabel } from '@/components/chip-label'
+import { ChipLabel, ChipRemoveButton } from '@/components/chip-label'
 import { AlbumCover, Cover } from '@/components/cover'
 import { Combobox } from '@/components/ui/combobox'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from '@/components/ui/context-menu'
@@ -206,14 +206,7 @@ function ChipsField({
                 >
                   {picture(name, 'size-6')}
                   <ChipLabel>{name}</ChipLabel>
-                  <button
-                    type="button"
-                    aria-label={`Remove ${name}`}
-                    onClick={() => remove(index)}
-                    className="flex size-6 cursor-pointer items-center justify-center rounded-full text-muted-foreground hover:bg-foreground/10 hover:text-foreground"
-                  >
-                    <XIcon className="size-3.5" />
-                  </button>
+                  <ChipRemoveButton aria-label={`Remove ${name}`} onClick={() => remove(index)} />
                 </li>
               </ContextMenuTrigger>
               {/* the field takes the focus only once the menu is gone, as the open menu keeps it inside */}

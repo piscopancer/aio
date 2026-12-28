@@ -1,3 +1,4 @@
+use crate::domain::tags::LyricVersion;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -342,7 +343,7 @@ pub async fn import_found_cover(state: Ctx<'_>, url: String) -> AppResult<String
 /// Lyrics of a song, from its file or else looked up on LRCLIB.
 #[tauri::command]
 #[specta::specta]
-pub async fn track_lyrics(state: Ctx<'_>, id: TrackId) -> AppResult<LyricsView> {
+pub async fn track_lyrics(state: Ctx<'_>, id: TrackId) -> AppResult<crate::application::views::SongLyrics> {
   let lyrics = state.lyrics.clone();
   blocking(move || lyrics.lyrics(id)).await
 }
@@ -371,12 +372,19 @@ pub async fn lrclib_lyrics(state: Ctx<'_>, id: TrackId) -> AppResult<Option<Lyri
   blocking(move || lyrics.lrclib_lyrics(id)).await
 }
 
-/// Writes lyrics into the song's file over those it holds.
 #[tauri::command]
 #[specta::specta]
-pub async fn save_lyrics(state: Ctx<'_>, id: TrackId, text: String, origin: LyricsOrigin) -> AppResult<()> {
+pub async fn lyric_languages(state: Ctx<'_>, artist: String, id: TrackId) -> AppResult<Vec<String>> {
   let lyrics = state.lyrics.clone();
-  blocking(move || lyrics.save(id, &text, origin)).await
+  blocking(move || lyrics.languages(&artist, id)).await
+}
+
+/// Saves the edited list only if the file still contains the versions shown.
+#[tauri::command]
+#[specta::specta]
+pub async fn save_lyrics(state: Ctx<'_>, id: TrackId, expected: Vec<LyricVersion>, versions: Vec<LyricVersion>) -> AppResult<()> {
+  let lyrics = state.lyrics.clone();
+  blocking(move || lyrics.save(id, &expected, &versions)).await
 }
 
 /// Tags of a song as the edit dialog shows them.

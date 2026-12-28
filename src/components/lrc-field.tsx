@@ -1,10 +1,11 @@
 import type { EditorView } from '@codemirror/view'
 import { useQuery } from '@tanstack/react-query'
 import { AudioLinesIcon, Maximize2Icon } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import type { Track } from '@/bindings'
 import { TranscriptionPopover, useTranscriptionStatus } from '@/components/transcription-popover'
 import { LrcEditor } from '@/components/lrc-editor'
+import type { VersionDraft } from '@/components/lyric-versions'
 import { LyricsEditorDialog } from '@/components/lyrics-editor-dialog'
 import { FieldLabel, type FieldLabelProps } from '@/components/ui/field-label'
 import { Popover, PopoverAnchor, PopoverTrigger } from '@/components/ui/popover'
@@ -22,6 +23,8 @@ export function LrcField({
   value,
   onChange,
   className,
+  children,
+  versionDraft,
 }: FieldLabelProps & {
   track: Track
   popoverBoundary: Element | null
@@ -30,6 +33,8 @@ export function LrcField({
   value: string
   onChange: (value: string) => void
   className?: string
+  children?: ReactNode
+  versionDraft: VersionDraft | undefined
 }) {
   const { id: trackId } = track
   const view = useRef<EditorView>(null)
@@ -108,9 +113,12 @@ export function LrcField({
           />
         )}
       </Popover>
-      <LrcEditor label={label} value={value} onChange={onChange} size="field" viewRef={view} />
+      {children}
+      {children && <FieldLabel onClick={() => view.current?.focus()}>Text</FieldLabel>}
+      <LrcEditor key={versionDraft?.selected} label={label} value={value} onChange={onChange} size="field" viewRef={view} />
       {expanded && (
         <LyricsEditorDialog
+          versionDraft={versionDraft}
           track={track}
           label={label}
           value={value}
@@ -125,4 +133,4 @@ export function LrcField({
 }
 
 const actionClass =
-  'flex cursor-pointer items-center gap-1.5 text-sm font-semibold text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:text-foreground'
+  'flex cursor-pointer items-center gap-1.5 text-sm font-normal text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:text-foreground'

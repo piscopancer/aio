@@ -18,13 +18,12 @@ import {
   type DownloadId,
   type DownloadRequest,
   type FolderId,
-  type LyricsOrigin,
+  type LyricVersion,
   type PinTarget,
   type Playlist,
   type PlaylistDetail,
   type PlaylistId,
   type PlaylistPreview,
-  type SearchLyrics,
   type Service,
   type SongSearchCursor,
   type TagSearchQuery,
@@ -222,17 +221,7 @@ export const queries = {
   lyrics: (id: TrackId) =>
     queryOptions({
       queryKey: [...roots.lyrics, id],
-      queryFn: async () => {
-        const lyrics = await unwrap(commands.trackLyrics(id))
-        if (
-          (lyrics.kind === 'plain' || lyrics.kind === 'synced') &&
-          lyrics.origin.kind === 'lrclib' &&
-          !queryClient.getQueryData<SearchLyrics[]>(searchLyricsKey)?.some((entry) => entry.trackId === id)
-        ) {
-          void queryClient.invalidateQueries({ queryKey: searchLyricsKey })
-        }
-        return lyrics
-      },
+      queryFn: () => unwrap(commands.trackLyrics(id)),
       staleTime: Infinity,
       retry: false,
       meta: { inline: true },
@@ -242,6 +231,11 @@ export const queries = {
       queryKey: searchLyricsKey,
       queryFn: () => unwrap(commands.searchLyrics()),
       meta: { inline: true },
+    }),
+  lyricLanguages: (artist: string, id: TrackId) =>
+    queryOptions({
+      queryKey: [...roots.library, 'lyric-languages', artist, id],
+      queryFn: () => unwrap(commands.lyricLanguages(artist, id)),
     }),
   lyricsMatches: (id: TrackId) =>
     queryOptions({
@@ -520,11 +514,10 @@ export const mutations = {
         unwrap(commands.addToGenre(name, trackIds)),
       onSettled: invalidateLibrary,
     }),
-  /** Writes lyrics into the song's file over those it holds. */
   saveLyrics: () =>
     mutationOptions({
-      mutationFn: ({ id, text, origin }: { id: TrackId; text: string; origin: LyricsOrigin }) =>
-        unwrap(commands.saveLyrics(id, text, origin)),
+      mutationFn: ({ id, expected, versions }: { id: TrackId; expected: LyricVersion[]; versions: LyricVersion[] }) =>
+        unwrap(commands.saveLyrics(id, expected, versions)),
       onSettled: (_, __, { id }) =>
         Promise.all([
           queryClient.invalidateQueries({ queryKey: queries.lyrics(id).queryKey }),

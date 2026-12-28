@@ -41,8 +41,8 @@ export function AlbumEditSection({
 
   return (
     <section aria-labelledby={headingId} className="flex flex-col gap-3 rounded-lg border p-3">
-      <h3 id={headingId} className="flex items-center gap-1.5 text-sm font-semibold">
-        <Disc3Icon className="size-4 text-muted-foreground" />
+      <h3 id={headingId} className="flex items-center gap-1.5 text-sm font-semibold text-muted-foreground">
+        <Disc3Icon className="size-4" />
         Album
       </h3>
       {fields}

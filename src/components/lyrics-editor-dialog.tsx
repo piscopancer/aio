@@ -51,6 +51,7 @@ import { PreviewIcon } from '@/components/found-song-row'
 import { Hint } from '@/components/hint'
 import { Halftone } from '@/components/halftone'
 import { HintIconButton } from '@/components/hint-icon-button'
+import { VersionPicker, type VersionDraft } from '@/components/lyric-versions'
 import { LrcEditor } from '@/components/lrc-editor'
 import { FindLyricsDialog, LyricsPreview, lyricsPreviewDialogClass } from '@/components/find-lyrics-dialog'
 import { type LyricCursor, LyricProgress, createLyricPainter } from '@/components/lyric-progress'
@@ -110,10 +111,12 @@ export function LyricsEditorDialog({
   track,
   label,
   value,
+  versionDraft,
   onClose,
 }: Song & {
   label: string
   value: string
+  versionDraft: VersionDraft | undefined
   onClose: (value: string) => void
 }) {
   const { id: trackId, durationMs } = track
@@ -242,9 +245,25 @@ export function LyricsEditorDialog({
       element.blur()
   }
 
-  function close() {
+  function readSource() {
     finishInput()
-    onClose(view.current?.state.doc.toString() ?? text)
+    return view.current?.state.doc.toString() ?? text
+  }
+
+  function close() {
+    onClose(readSource())
+  }
+
+  function selectVersion(index: number) {
+    const next = versionDraft?.versions[index]
+    if (!versionDraft || !next || next.key === versionDraft.selected) return
+    const source = readSource()
+    if (source !== value) versionDraft.update({ ...versionDraft.active, text: source })
+    versionDraft.select(next.key)
+    setSnapshot({ text: next.text, draft: new LyricsDraft(next.text, durationMs) })
+    pendingCaret.current = null
+    select(lineTarget(0))
+    setAvailable({ undo: false, redo: false })
   }
 
   function applyLyrics(source: string) {
@@ -307,6 +326,14 @@ export function LyricsEditorDialog({
   const previewProps = { transport: <Transport {...playback} />, clock: getPosition, onApply: applyLyrics }
   const tools = (
     <div className="flex shrink-0 flex-wrap items-center gap-1 px-4 py-3">
+      {versionDraft && (
+        <VersionPicker
+          className="mr-2 w-48"
+          versions={versionDraft.versions}
+          selected={versionDraft.versions.findIndex((v) => v.key === versionDraft.selected)}
+          onSelect={selectVersion}
+        />
+      )}
       <TabsList aria-label="Lyrics view" className={cn(tabPillListClass, 'mr-2')}>
         <PillTabsTrigger value="sync" activeLayoutId={sync ? 'lyrics-editor-tab' : undefined}>
           Sync
@@ -386,10 +413,7 @@ export function LyricsEditorDialog({
       <div className="ml-auto flex items-center gap-2">
         <TokenizeDialog
           {...previewProps}
-          readSource={() => {
-            finishInput()
-            return view.current?.state.doc.toString() ?? text
-          }}
+          readSource={readSource}
           duration={durationMs}
         />
         <FindLyricsDialog {...previewProps} track={track} onSeek={seek} />
@@ -456,7 +480,7 @@ export function LyricsEditorDialog({
         >
           <DialogHeader heading={label} className="items-center py-4" />
           {tools}
-          <div data-lyrics-workspace="" className="relative flex min-h-0 flex-1">
+          <div key={versionDraft?.selected} data-lyrics-workspace="" className="relative flex min-h-0 flex-1">
             <TabsContent
               forceMount
               inert={!sync}

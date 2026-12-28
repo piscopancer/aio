@@ -181,7 +181,7 @@ pub struct SongTags {
   lyricists: Vec<String>,
   comment: Option<String>,
   /// The words of the song, plain or timed as LRC.
-  lyrics: Option<String>,
+  lyrics: Vec<LyricVersion>,
 }
 
 /// Trimmed text, or nothing when it is blank.
@@ -228,7 +228,7 @@ impl SongTags {
       composers: Vec::new(),
       lyricists: Vec::new(),
       comment: None,
-      lyrics: None,
+      lyrics: Vec::new(),
     })
   }
 
@@ -272,9 +272,9 @@ impl SongTags {
     }
   }
 
-  pub fn with_lyrics(self, lyrics: Option<&str>) -> Self {
+  pub fn with_lyrics(self, lyrics: Vec<LyricVersion>) -> Self {
     Self {
-      lyrics: text(lyrics),
+      lyrics: lyrics.into_iter().filter(|v| !v.text.trim().is_empty()).collect(),
       ..self
     }
   }
@@ -345,8 +345,8 @@ impl SongTags {
     self.comment.as_deref()
   }
 
-  pub fn lyrics(&self) -> Option<&str> {
-    self.lyrics.as_deref()
+  pub fn lyrics(&self) -> &[LyricVersion] {
+    &self.lyrics
   }
 
   /// Whose the song's album is: its album artists, or else its main artist; nobody's when it names no artist.
@@ -411,6 +411,13 @@ pub fn album_move<A: PartialEq>(current: A, existing: Option<A>) -> AlbumMove<A>
     Some(album) => AlbumMove::Joins(album),
     None => AlbumMove::Starts,
   }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct LyricVersion {
+  pub language: String,
+  pub description: String,
+  pub text: String,
 }
 
 #[cfg(test)]

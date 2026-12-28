@@ -161,6 +161,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
       commands::lyrics_matches,
       commands::lrclib_lyrics,
       commands::save_lyrics,
+      commands::lyric_languages,
       commands::start_transcription,
       commands::transcription_stage,
       commands::list_transcriptions,
@@ -370,8 +371,7 @@ pub fn run() {
         store.clone(),
         player.clone(),
       ));
-      // finds of the last session that could not be written while their song played
-      lyrics.write_unwritten_later();
+
       let tag_search = Arc::new(TagSearchService::new(
         vec![
           Arc::new(AcoustId::new()),

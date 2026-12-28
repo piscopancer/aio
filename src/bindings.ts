@@ -142,15 +142,16 @@ export const commands = {
   dismissDownload: (id: DownloadId) => __TAURI_INVOKE<void>("dismiss_download", { id }),
   clearFinishedDownloads: () => typedError<null, AppError>(__TAURI_INVOKE("clear_finished_downloads")),
   /**  Lyrics of a song, from its file or else looked up on LRCLIB. */
-  trackLyrics: (id: TrackId) => typedError<LyricsView, AppError>(__TAURI_INVOKE("track_lyrics", { id })),
+  trackLyrics: (id: TrackId) => typedError<SongLyrics, AppError>(__TAURI_INVOKE("track_lyrics", { id })),
   /**  The texts available locally for the library's songs. */
   searchLyrics: () => typedError<SearchLyrics[], AppError>(__TAURI_INVOKE("search_lyrics")),
   /**  LRCLIB texts for the lyrics editor, closest in duration first. */
   lyricsMatches: (id: TrackId) => typedError<LyricsMatch[], AppError>(__TAURI_INVOKE("lyrics_matches", { id })),
   /**  What LRCLIB has for a song whose file holds other lyrics, if anything. */
   lrclibLyrics: (id: TrackId) => typedError<LyricsView | null, AppError>(__TAURI_INVOKE("lrclib_lyrics", { id })),
-  /**  Writes lyrics into the song's file over those it holds. */
-  saveLyrics: (id: TrackId, text: string, origin: LyricsOrigin) => typedError<null, AppError>(__TAURI_INVOKE("save_lyrics", { id, text, origin })),
+  /**  Saves the edited list only if the file still contains the versions shown. */
+  saveLyrics: (id: TrackId, expected: LyricVersion[], versions: LyricVersion[]) => typedError<null, AppError>(__TAURI_INVOKE("save_lyrics", { id, expected, versions })),
+  lyricLanguages: (artist: string, id: TrackId) => typedError<string[], AppError>(__TAURI_INVOKE("lyric_languages", { artist, id })),
   startTranscription: (id: TrackId, mode: TranscriptionMode) => __TAURI_INVOKE<void>("start_transcription", { id, mode }),
   transcriptionStage: (id: TrackId) => __TAURI_INVOKE<TranscriptionView | null>("transcription_stage", { id }),
   listTranscriptions: () => __TAURI_INVOKE<TranscriptionTask[]>("list_transcriptions"),
@@ -474,6 +475,12 @@ export type LyricLine = {
   words: LyricWord[],
 };
 
+export type LyricVersion = {
+  language: string,
+  description: string,
+  text: string,
+};
+
 export type LyricWord = {
   startMs: number,
   text: string,
@@ -673,6 +680,13 @@ export type SongLink = {
 
 export type SongLinkReceived = null;
 
+export type SongLyrics = {
+  id3Lyrics: boolean,
+  versions: LyricVersion[],
+  views: LyricsView[],
+  fallback: LyricsView | null,
+};
+
 export type SongSearchContinuation = { kind: "query"; token: string } | { kind: "body"; token: string };
 
 export type SongSearchCursor = {
@@ -834,7 +848,7 @@ export type TrackEdit = {
   lyricists: string[],
   comment: string | null,
   /**  Blank clears them, and the song's lyrics are then looked up online like those of any song without. */
-  lyrics: string | null,
+  lyrics: LyricVersion[],
   cover: CoverChange,
 };
 
@@ -872,7 +886,8 @@ export type TrackTags = {
   lyricists: string[],
   comment: string | null,
   /**  The lyrics the file's own tag holds, plain or timed as LRC; lyrics kept in a separate `.lrc` file are not among them. */
-  lyrics: string | null,
+  lyrics: LyricVersion[],
+  id3Lyrics: boolean,
   /**  The file type by its extension, such as `MP3`. */
   format: string,
   bitrateKbps: number | null,

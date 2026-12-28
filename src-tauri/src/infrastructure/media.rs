@@ -418,7 +418,7 @@ impl MediaSource for YtDlpMedia {
   fn write_tags(&self, path: &Path, tags: &SongTags, cover: Option<&CoverSource>) -> AppResult<()> {
     let mut file = lofty::read_from_path(path).map_err(fetch_error)?;
     let tag = main_tag(&mut file).ok_or_else(|| AppError::Fetch(format!("{} cannot hold tags", path.display())))?;
-    set_song_tags(tag, tags);
+    set_song_tags(tag, tags)?;
     embed_cover(&self.http, tag, path, cover);
     file.save_to_path(path, WriteOptions::default()).map_err(fetch_error)
   }

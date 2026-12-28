@@ -6,9 +6,10 @@ use std::time::UNIX_EPOCH;
 
 use lofty::config::WriteOptions;
 use lofty::file::{AudioFile as _, TaggedFile, TaggedFileExt as _};
+use lofty::id3::v2::{Frame, Id3v2Tag, UnsynchronizedTextFrame};
 use lofty::picture::{Picture, PictureType};
 use lofty::tag::items::{Timestamp, UNKNOWN_LANGUAGE};
-use lofty::tag::{Accessor as _, ItemKey, ItemValue, Tag, TagItem, TagType};
+use lofty::tag::{Accessor as _, ItemKey, ItemValue, Tag, TagExt, TagItem, TagType};
 use tempfile::NamedTempFile;
 use walkdir::WalkDir;
 
@@ -20,7 +21,7 @@ use crate::application::views::{TrackFileInfo, TrackTags};
 use crate::domain::artists::{ArtistRename, Artists, distinct};
 use crate::domain::chapters::{Chapters, TrackChapter};
 use crate::domain::library::FolderPath;
-use crate::domain::tags::{AlbumTrackTags, ReleaseType, SongTags, is_placeholder};
+use crate::domain::tags::{AlbumTrackTags, LyricVersion, ReleaseType, SongTags, is_placeholder};
 
 const AUDIO_EXTENSIONS: &[&str] = &[
   "mp3", "flac", "ogg", "oga", "opus", "m4a", "m4b", "mp4", "aac", "wav", "aif", "aiff", "wv", "ape",
@@ -180,7 +181,8 @@ impl SongFiles for LocalAudioFiles {
       composers: text.composers,
       lyricists: text.lyricists,
       comment: text.comment,
-      lyrics: tag.and_then(embedded_lyrics).filter(|text| !text.trim().is_empty()),
+      lyrics: tag.map(embedded_lyrics).unwrap_or_default(),
+      id3_lyrics: tagged.primary_tag_type() == TagType::Id3v2,
       format: audio_extension(path).unwrap_or_default(),
       bitrate_kbps: tagged.properties().audio_bitrate(),
       duration_ms: duration_ms(&tagged),
@@ -200,7 +202,7 @@ impl SongFiles for LocalAudioFiles {
 
   fn write_song(&self, path: &Path, tags: &SongTags, cover: &CoverChange) -> AppResult<()> {
     rewrite(path, |tag| {
-      set_song_tags(tag, tags);
+      set_song_tags(tag, tags)?;
       set_cover(tag, cover)
     })
   }
@@ -384,24 +386,18 @@ impl SongFiles for LocalAudioFiles {
     Ok(genres)
   }
 
-  fn lyrics(&self, path: &Path) -> AppResult<Option<String>> {
-    let tagged = lofty::read_from_path(path).map_err(|e| unchangeable(path, e))?;
-    let embedded = tagged
-      .primary_tag()
-      .or_else(|| tagged.first_tag())
-      .and_then(embedded_lyrics);
-    // players that keep lyrics out of the tags save them as "<song>.lrc" in the same folder
-    let text = embedded.or_else(|| fs::read_to_string(path.with_extension("lrc")).ok());
-    Ok(text.filter(|text| !text.trim().is_empty()))
+  fn lyrics(&self, path: &Path) -> AppResult<(bool, Vec<LyricVersion>)> {
+    let file = lofty::read_from_path(path).map_err(|e| unchangeable(path, e))?;
+    let tag = file.primary_tag().or_else(|| file.first_tag());
+    Ok((file.primary_tag_type() == TagType::Id3v2, tag.map(embedded_lyrics).unwrap_or_default()))
   }
 
-  fn write_lyrics(&self, path: &Path, text: &str) -> AppResult<()> {
+  fn write_lyrics(&self, path: &Path, expected: &[LyricVersion], versions: &[LyricVersion]) -> AppResult<()> {
     rewrite(path, |tag| {
-      // ID3 keeps it in USLT, MP4 in ©lyr and Vorbis comments in LYRICS; synced players read the LRC stamps there
-      let key = lyrics_key(tag.tag_type());
-      tag.remove_key(key);
-      tag.push_unchecked(TagItem::new(key, ItemValue::Text(text.to_owned())));
-      Ok(())
+      if embedded_lyrics(tag) != expected {
+        return Err(unchangeable(path, "Lyrics have changed since they were opened"));
+      }
+      set_lyrics(tag, versions)
     })
   }
 }
@@ -537,6 +533,35 @@ fn rewrite(path: &Path, change: impl FnOnce(&mut Tag) -> AppResult<()>) -> AppRe
 }
 
 fn save_tags(path: &Path, file: &TaggedFile) -> AppResult<()> {
+  // Lofty converts generic USLT items through an unordered map. Preserve the file order even on unrelated edits.
+  if let Some(tag) = file.tag(TagType::Id3v2)
+    && tag.get_items(ItemKey::UnsyncLyrics).count() > 1
+  {
+    for current in file.tags() {
+      if !file.tag_support(current.tag_type()).is_writable() { continue; }
+      let options = WriteOptions::default();
+      if current.tag_type() != TagType::Id3v2 {
+        current.save_to_path(path, options).map_err(|e| unchangeable(path, explained(&e)))?;
+        continue;
+      }
+      let mut rest = tag.clone();
+      rest.remove_key(ItemKey::UnsyncLyrics);
+      let mut id3 = Id3v2Tag::from(rest);
+      for item in tag.get_items(ItemKey::UnsyncLyrics) {
+        let frame = UnsynchronizedTextFrame::new(
+          lofty::TextEncoding::UTF8,
+          *item.lang(),
+          item.description().to_owned(),
+          item.value().text().unwrap_or_default().to_owned(),
+        );
+        if id3.insert(Frame::UnsynchronizedText(frame)).is_some() {
+          return Err(unchangeable(path, "Use a different description for lyrics in the same language"));
+        }
+      }
+      id3.save_to_path(path, options).map_err(|e| unchangeable(path, explained(&e)))?;
+    }
+    return Ok(());
+  }
   file
     .save_to_path(path, WriteOptions::default())
     .map_err(|e| unchangeable(path, explained(&e)))
@@ -567,12 +592,51 @@ fn save_genres(path: &Path, file: &mut TaggedFile, kind: Option<TagType>, genres
 /// The keys lyrics are found under: lofty files ID3's USLT frame under its own key, other formats under the general one.
 const LYRICS_KEYS: [ItemKey; 2] = [ItemKey::Lyrics, ItemKey::UnsyncLyrics];
 
-/// The lyrics a tag holds, under whichever key its format keeps them.
-fn embedded_lyrics(tag: &Tag) -> Option<String> {
-  LYRICS_KEYS
-    .into_iter()
-    .find_map(|key| tag.get_string(key))
-    .map(str::to_owned)
+fn embedded_lyrics(tag: &Tag) -> Vec<LyricVersion> {
+  LYRICS_KEYS.into_iter().flat_map(|key| tag.get_items(key)).filter_map(|item| {
+    let text = item.value().text()?.to_owned();
+    if text.trim().is_empty() { return None; }
+    Some(LyricVersion {
+      language: String::from_utf8_lossy(item.lang()).to_ascii_lowercase(),
+      description: item.description().to_owned(),
+      text,
+    })
+  }).collect()
+}
+
+fn set_lyrics(tag: &mut Tag, versions: &[LyricVersion]) -> AppResult<()> {
+  let existing = embedded_lyrics(tag);
+  if existing == versions { return Ok(()); }
+  if tag.tag_type() != TagType::Id3v2 {
+    if existing.first() == versions.first() { return Ok(()); }
+    let key = LYRICS_KEYS.into_iter().find(|key| tag.get_strings(*key).any(|s| !s.trim().is_empty()))
+      .unwrap_or_else(|| lyrics_key(tag.tag_type()));
+    let mut items: Vec<_> = tag.take(key).collect();
+    if let Some(i) = items.iter().position(|v| v.value().text().is_some_and(|s| !s.trim().is_empty())) {
+      items.remove(i);
+    }
+    if let Some(version) = versions.first() {
+      tag.push_unchecked(TagItem::new(key, ItemValue::Text(version.text.clone())));
+    }
+    for item in items { tag.push_unchecked(item); }
+    return Ok(());
+  }
+  let mut seen = std::collections::HashSet::new();
+  let mut frames = Vec::new();
+  for v in versions {
+    let lang = v.language.as_bytes().try_into().ok().filter(|code: &[u8; 3]| code.iter().all(u8::is_ascii_alphabetic))
+      .unwrap_or(UNKNOWN_LANGUAGE);
+    if !seen.insert((lang, &v.description)) {
+      return Err(AppError::SongFile("Use a different description for lyrics in the same language".into()));
+    }
+    let mut frame = TagItem::new(ItemKey::UnsyncLyrics, ItemValue::Text(v.text.clone()));
+    frame.set_lang(lang);
+    frame.set_description(v.description.clone());
+    frames.push(frame);
+  }
+  tag.remove_key(ItemKey::UnsyncLyrics);
+  for frame in frames { tag.push_unchecked(frame); }
+  Ok(())
 }
 
 /// The key a tag of `kind` keeps lyrics under; ID3 has no frame for the general key and would drop them.
@@ -640,7 +704,7 @@ pub(super) fn set_catalog_tags<'a>(file: &'a mut TaggedFile, tags: &SongTags) ->
 }
 
 /// Writes every song tag, removing the ones `tags` leaves empty.
-pub fn set_song_tags(tag: &mut Tag, tags: &SongTags) {
+pub fn set_song_tags(tag: &mut Tag, tags: &SongTags) -> AppResult<()> {
   match tags.title() {
     Some(title) => tag.set_title(title.to_owned()),
     None => tag.remove_title(),
@@ -669,16 +733,7 @@ pub fn set_song_tags(tag: &mut Tag, tags: &SongTags) {
     Some(comment) => tag.set_comment(comment.to_owned()),
     None => tag.remove_comment(),
   }
-  for key in LYRICS_KEYS {
-    tag.remove_key(key);
-  }
-  if let Some(lyrics) = tags.lyrics() {
-    // ID3 keeps them in a frame of their own, which the checked push turns down
-    tag.push_unchecked(TagItem::new(
-      lyrics_key(tag.tag_type()),
-      ItemValue::Text(lyrics.to_owned()),
-    ));
-  }
+  set_lyrics(tag, tags.lyrics())
 }
 
 /// Replaces the values under `key` with these, which lofty writes as one field holding several values.
@@ -810,6 +865,33 @@ mod tests {
   }
 
   #[test]
+  fn lyric_versions_keep_order_and_leave_sylt_intact() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("lyrics.mp3");
+    silent_mp3(&path);
+    let frame = b"SYLT\0\0\0\x0f\0\0\x03eng\x02\x01\0abc\0\0\0\0\x10";
+    let audio = fs::read(&path).unwrap();
+    fs::write(&path, [b"ID3\x04\0\0\0\0\0\x19".as_slice(), frame, &audio].concat()).unwrap();
+    fs::write(path.with_extension("lrc"), "external").unwrap();
+    let files = LocalAudioFiles::new(dir.path().join("covers"), Arc::new(ToolKit::new(dir.path().join("tools"))));
+    assert!(files.lyrics(&path).unwrap().1.is_empty());
+    let version = |lang: &str, description: &str| LyricVersion {
+      language: lang.into(), description: description.into(), text: format!("{lang} words"),
+    };
+    let mut list = vec![version("jpn", ""), version("rus", ""), version("jpn", "Romanization")];
+    files.write_lyrics(&path, &[], &list).unwrap();
+    assert_eq!(files.lyrics(&path).unwrap().1, list);
+    let before = list.clone();
+    list.swap(0, 2);
+    files.write_lyrics(&path, &before, &list).unwrap();
+    assert_eq!(files.lyrics(&path).unwrap().1, list);
+    assert!(files.write_lyrics(&path, &list, &[list[0].clone(), list[0].clone()]).is_err());
+    files.write_lyrics(&path, &list, &list[..2]).unwrap();
+    assert_eq!(files.lyrics(&path).unwrap().1, list[..2]);
+    assert!(fs::read(path).unwrap().windows(frame.len()).any(|bytes| bytes == frame));
+  }
+
+  #[test]
   fn lists_and_album_parts_survive_a_round_trip() {
     let dir = std::env::temp_dir().join(format!("aio-tags-{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
@@ -832,7 +914,10 @@ mod tests {
       .with_genres(["Rap", "Soul"])
       .with_writers(["Jay", "Ye"], ["Frank"])
       .with_comment(Some("first take"))
-      .with_lyrics(Some("[00:01.00]la la"));
+      .with_lyrics(vec![
+        LyricVersion { language: "jpn".into(), description: "Original".into(), text: "[00:01.00]la la".into() },
+        LyricVersion { language: "jpn".into(), description: "Romanization".into(), text: "La".into() },
+      ]);
     files.write_song(&path, &tags, &CoverChange::Keep).unwrap();
 
     let read = files.tags(&path).unwrap();
@@ -844,11 +929,11 @@ mod tests {
       (vec!["Jay".to_owned(), "Ye".to_owned()], vec!["Frank".to_owned()])
     );
     assert_eq!(read.comment.as_deref(), Some("first take"));
-    assert_eq!(read.lyrics.as_deref(), Some("[00:01.00]la la"));
+    assert_eq!(read.lyrics, tags.lyrics());
     files
-      .write_song(&path, &tags.clone().with_lyrics(Some("  ")), &CoverChange::Keep)
+      .write_song(&path, &tags.clone().with_lyrics(vec![]), &CoverChange::Keep)
       .unwrap();
-    assert_eq!(files.tags(&path).unwrap().lyrics, None);
+    assert!(files.tags(&path).unwrap().lyrics.is_empty());
     let tagged = lofty::read_from_path(&path).unwrap();
     let kinds: Vec<&str> = listed(tagged.primary_tag().unwrap(), ItemKey::MusicBrainzReleaseType, &['/']).collect();
     assert_eq!(kinds, ["ep", "compilation"]);

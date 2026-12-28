@@ -28,6 +28,7 @@ import {
   albumYearValid,
 } from '@/components/album-edit-section'
 import { shownCover, useCoverChange } from '@/components/cover-picker'
+import { VersionTabs, duplicateLyrics, useVersionDraft } from '@/components/lyric-versions'
 import { LrcField } from '@/components/lrc-field'
 import { CoverVariants, FoundPanel, Variants, variantsOf } from '@/components/found-tags'
 import {
@@ -120,7 +121,7 @@ function TagsForm({ track, tags }: { track: Track; tags: TrackTags }) {
   const [composers, setComposers] = useState(tags.composers)
   const [lyricists, setLyricists] = useState(tags.lyricists)
   const [comment, setComment] = useState(tags.comment ?? '')
-  const [lyrics, setLyrics] = useState(tags.lyrics ?? '')
+  const draft = useVersionDraft(tags.id3Lyrics ? tags.lyrics : tags.lyrics.slice(0, 1))
   const { cover, pickCover, removeCover, resetCover } = useCoverChange()
   const save = useMutation(mutations.editTrack())
   const search = useMutation(mutations.searchTags())
@@ -182,7 +183,7 @@ function TagsForm({ track, tags }: { track: Track; tags: TrackTags }) {
   const destination = joined ?? own
 
   const yearValid = albumYearValid(year)
-  const blocked = !yearValid || !numberValid(trackNo) || !numberValid(discNo)
+  const blocked = duplicateLyrics(draft.versions) || !yearValid || !numberValid(trackNo) || !numberValid(discNo)
   const coverNow = shownCover(cover, joined === null ? track.cover : joined.cover)
   const contributors = [
     { key: 'composers', label: 'Composers', icon: PianoIcon, value: composers, change: setComposers },
@@ -197,6 +198,7 @@ function TagsForm({ track, tags }: { track: Track; tags: TrackTags }) {
     <DialogForm
       className="group-data-expanded/tags:flex-1"
       onSubmit={() => {
+        if (blocked) return
         save.mutate(
           {
             id: track.id,
@@ -214,7 +216,7 @@ function TagsForm({ track, tags }: { track: Track; tags: TrackTags }) {
               composers,
               lyricists,
               comment: comment.trim() === '' ? null : comment,
-              lyrics: lyrics.trim() === '' ? null : lyrics,
+              lyrics: draft.versions.map(({ language, description, text }) => ({ language, description, text })),
               cover,
             },
           },
@@ -278,16 +280,19 @@ function TagsForm({ track, tags }: { track: Track; tags: TrackTags }) {
                       ))}
                     </div>
                     <LrcField
+                      className="col-span-2 min-w-0 rounded-lg border p-3"
+                      versionDraft={tags.id3Lyrics ? draft : undefined}
                       track={track}
                       popoverBoundary={popoverBoundary}
                       openTranscription={openTranscription}
                       label="Lyrics"
                       icon={ScrollTextIcon}
                       hint={HINTS.lyrics}
-                      value={lyrics}
-                      onChange={setLyrics}
-                      className="col-span-2"
-                    />
+                      value={draft.active.text}
+                      onChange={(text) => draft.update({ ...draft.active, text })}
+                    >
+                      {tags.id3Lyrics && <VersionTabs draft={draft} artist={artists[0] ?? ''} id={track.id} />}
+                    </LrcField>
                     <TextAreaField
                       label="Comment"
                       icon={MessageSquareTextIcon}

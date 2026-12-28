@@ -20,10 +20,11 @@ function InputFrame({
   art,
   onClear,
   children,
+  className,
   ...props
 }: ComponentProps<'div'> & { art?: ReactNode; onClear?: (() => void) | undefined }) {
   return (
-    <div className="relative flex items-center" {...props}>
+    <div className={cn('relative flex items-center', className)} {...props}>
       {art !== undefined && <div className="pointer-events-none absolute left-1.5 size-6 *:size-full">{art}</div>}
       {children}
       {onClear !== undefined && <ClearButton onClear={onClear} />}

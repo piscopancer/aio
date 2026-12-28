@@ -1,5 +1,6 @@
 //! Read models handed to the interface; they are plain data and carry no rules.
 
+use crate::domain::tags::LyricVersion;
 use serde::Serialize;
 use specta::Type;
 
@@ -133,7 +134,8 @@ pub struct TrackTags {
   pub lyricists: Vec<String>,
   pub comment: Option<String>,
   /// The lyrics the file's own tag holds, plain or timed as LRC; lyrics kept in a separate `.lrc` file are not among them.
-  pub lyrics: Option<String>,
+  pub lyrics: Vec<LyricVersion>,
+  pub id3_lyrics: bool,
   /// The file type by its extension, such as `MP3`.
   pub format: String,
   pub bitrate_kbps: Option<u32>,
@@ -783,4 +785,13 @@ pub struct TagMatch {
 pub struct TagSearch {
   pub matches: Vec<TagMatch>,
   pub failed: Vec<TagSource>,
+}
+
+#[derive(Debug, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SongLyrics {
+  pub id3_lyrics: bool,
+  pub versions: Vec<LyricVersion>,
+  pub views: Vec<LyricsView>,
+  pub fallback: Option<LyricsView>,
 }

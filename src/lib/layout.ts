@@ -15,6 +15,7 @@ export type PlaylistOrder = (typeof PLAYLIST_ORDERS)[number]
 const initialLayout: {
   panel: SidePanel | null
   lyricsView: LyricsView
+  showTranslation: boolean
   lyricsCoverVisible: boolean
   sidebarCompact: boolean
   sourcesCompact: boolean
@@ -23,6 +24,7 @@ const initialLayout: {
 } = {
   panel: null,
   lyricsView: 'panel',
+  showTranslation: false,
   lyricsCoverVisible: true,
   sidebarCompact: false,
   sourcesCompact: false,
@@ -34,11 +36,12 @@ const initialLayout: {
 export const useLayout = create<typeof initialLayout>()(
   persist(() => initialLayout, {
     name: 'aio-layout',
-    partialize: ({ sidebarCompact, sourcesCompact, playlistOrder, lyricsCoverVisible }) => ({
+    partialize: ({ sidebarCompact, sourcesCompact, playlistOrder, lyricsCoverVisible, showTranslation }) => ({
       sidebarCompact,
       sourcesCompact,
       playlistOrder,
       lyricsCoverVisible,
+      showTranslation,
     }),
   }),
 )

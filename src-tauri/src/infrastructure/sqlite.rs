@@ -2057,32 +2057,23 @@ impl LyricsStore for SqliteStore {
   }
 
   fn unwritten_lyrics(&self) -> AppResult<Vec<UnwrittenLyrics>> {
-    let rows: Vec<(i32, String, Option<String>, i32)> = lyrics::table
+    let rows: Vec<(i32, Option<String>, i32)> = lyrics::table
       .inner_join(tracks::table)
       .filter(lyrics::kind.eq(LYRICS_UNWRITTEN))
       .filter(present())
-      .select((lyrics::track_id, tracks::path, lyrics::text, lyrics::length_ms))
+      .select((lyrics::track_id, lyrics::text, lyrics::length_ms))
       .load(&mut *self.conn())?;
     rows
       .into_iter()
-      .filter_map(|(id, path, text, length_ms)| text.map(|text| (id, path, text, length_ms)))
-      .map(|(id, path, text, length_ms)| {
+      .filter_map(|(id, text, length_ms)| text.map(|text| (id, text, length_ms)))
+      .map(|(id, text, length_ms)| {
         Ok(UnwrittenLyrics {
           track: TrackId(stored(id)?),
-          path,
           text,
           length_ms: stored(length_ms)?,
         })
       })
       .collect()
-  }
-
-  fn mark_lyrics_written(&self, track: TrackId) -> AppResult<()> {
-    diesel::update(lyrics::table.find(column(track.0)?))
-      // the file holds the text now, so only where it came from is kept
-      .set((lyrics::kind.eq(LYRICS_WRITTEN), lyrics::text.eq(None::<String>)))
-      .execute(&mut *self.conn())?;
-    Ok(())
   }
 
   fn forget_lyrics(&self, track: TrackId) -> AppResult<()> {

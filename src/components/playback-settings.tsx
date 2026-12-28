@@ -1,4 +1,5 @@
-import { ChartBellCurveIcon, OpacityIcon } from 'lucide-react'
+import { ChartBellCurveIcon, LanguagesIcon, OpacityIcon } from 'lucide-react'
+import { useLayout } from '@/lib/layout'
 import { useId } from 'react'
 import { PlayerSlider, useSliderDraft } from '@/components/player-slider'
 import { Field, SwitchField } from '@/components/settings-field'
@@ -6,6 +7,7 @@ import { CROSSFADE_MAX, player, usePlayer } from '@/lib/player'
 
 /** How songs fade as they start, stop, pause and resume, and how far one song plays over the next. */
 export function PlaybackSettings() {
+  const showTranslation = useLayout((state) => state.showTranslation)
   const fades = usePlayer((state) => state.fades)
   const crossfade = usePlayer((state) => state.crossfade)
   const [shown, setDraft, sliding] = useSliderDraft(crossfade)
@@ -44,6 +46,13 @@ export function PlaybackSettings() {
             </span>
           </div>
         }
+      />
+      <SwitchField
+        title="Show translation below lyrics"
+        icon={LanguagesIcon}
+        hint="Match non-empty lines in order"
+        checked={showTranslation}
+        onCheckedChange={(showTranslation) => useLayout.setState({ showTranslation })}
       />
     </>
   )

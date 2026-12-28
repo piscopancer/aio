@@ -1,5 +1,6 @@
 //! What the use cases need from the outside world; infrastructure and interface implement these.
 
+use crate::domain::tags::LyricVersion;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
@@ -179,10 +180,8 @@ pub trait SongFiles: Send + Sync {
     rename: &ArtistRename<'_>,
     index: &mut dyn FnMut(&[AudioFile]) -> AppResult<()>,
   ) -> AppResult<()>;
-  /// The lyrics the file holds in its tags, or else in a `.lrc` file beside it; blank text counts as none.
-  fn lyrics(&self, path: &Path) -> AppResult<Option<String>>;
-  /// Writes LRC or plain text into the file's lyrics tag.
-  fn write_lyrics(&self, path: &Path, text: &str) -> AppResult<()>;
+  fn lyrics(&self, path: &Path) -> AppResult<(bool, Vec<LyricVersion>)>;
+  fn write_lyrics(&self, path: &Path, expected: &[LyricVersion], versions: &[LyricVersion]) -> AppResult<()>;
 }
 
 pub trait AudioFiles: Send + Sync {
@@ -559,7 +558,6 @@ pub struct LyricsRecord {
 /// Found lyrics still waiting to be written into their song file.
 pub struct UnwrittenLyrics {
   pub track: TrackId,
-  pub path: String,
   pub text: String,
   pub length_ms: u32,
 }
@@ -568,7 +566,6 @@ pub trait LyricsStore: Send + Sync {
   fn lyrics_record(&self, track: TrackId) -> AppResult<Option<LyricsRecord>>;
   fn save_lyrics_record(&self, track: TrackId, record: &LyricsRecord) -> AppResult<()>;
   fn unwritten_lyrics(&self) -> AppResult<Vec<UnwrittenLyrics>>;
-  fn mark_lyrics_written(&self, track: TrackId) -> AppResult<()>;
   /// Drops what was found or checked for the song, so its lyrics are looked up afresh.
   fn forget_lyrics(&self, track: TrackId) -> AppResult<()>;
   fn forget_missing_lyrics(&self, track: TrackId) -> AppResult<()>;

@@ -30,12 +30,13 @@ import {
 import {
   type LyricsView as FoundLyrics,
   type LyricLine,
+  type SongLyrics,
   type LyricsOrigin,
   PLAYBACK_FADE_MS,
   type Track,
   type TrackId,
 } from '@/bindings'
-import { ConfirmationDialogContent } from '@/components/confirmation-dialog-content'
+import { DuplicateWarning, VersionFields, VersionPicker, duplicateLyrics, emptyVersion, translation } from '@/components/lyric-versions'
 import { Cover, SourceCover } from '@/components/cover'
 import { CoverGradient } from '@/components/cover-gradient'
 import { HintIconButton } from '@/components/hint-icon-button'
@@ -43,8 +44,8 @@ import { type BlossomTiming, LyricBlossom, useActiveBlossom } from '@/components
 import { Marquee } from '@/components/marquee'
 import { Transport, VolumeControl } from '@/components/player-bar'
 import { TumbleweedMessage } from '@/components/tumbleweed-message'
-import { Dialog } from '@/components/ui/dialog'
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader } from '@/components/ui/dialog'
+import { Button } from '@/components/ui/button'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { ScreenReaderStatus } from '@/components/ui/screen-reader-status'
 import { TextSkeletonLine } from '@/components/ui/text-skeleton'
@@ -62,7 +63,7 @@ import {
 } from '@/lib/layout'
 import { type Backing, USER_SCROLL_HOLD_MS, backingByLine, lyricGraphemes, lyricProgress } from '@/lib/lrc'
 import { currentItem, player, usePlayer } from '@/lib/player'
-import { mutations, queries, queryClient } from '@/lib/query'
+import { mutations, queries } from '@/lib/query'
 import { cn } from '@/lib/utils'
 import { create } from 'zustand'
 
@@ -89,19 +90,38 @@ type TextLyrics = Extract<FoundLyrics, { text: string }>
 const hasText = (lyrics: FoundLyrics | null | undefined): lyrics is TextLyrics =>
   lyrics !== undefined && lyrics !== null && 'text' in lyrics
 
-/** The song whose lyrics show as LRCLIB has them rather than as its file holds them, if any. */
-const useLrclibChoice = create<{ track: TrackId | null }>()(() => ({ track: null }))
+const useChoice = create<{ track: TrackId | null; index: number }>()(() => ({ track: null, index: 0 }))
 
-/** The lyrics of a song as its file or LRCLIB gives them, what LRCLIB has when it differs from the file's, and which of the two the panel shows. */
 function useShownLyrics(track: TrackId) {
   const lyrics = useQuery(queries.lyrics(track))
-  // LRCLIB is asked again only about words the file had before Aio looked
-  const fromFile = hasText(lyrics.data) && lyrics.data.origin.kind === 'file'
+  const song = lyrics.data
+  const fromFile = !!song?.versions.length
   const { data } = useQuery({ ...queries.lrclibLyrics(track), enabled: fromFile })
-  // a disabled query keeps what it had, which no longer stands once LRCLIB's words are in the file
-  const lrclib = (fromFile && data) || null
-  const showsLrclib = useLrclibChoice((state) => state.track === track) && lrclib !== null
-  return { lyrics, lrclib, shown: showsLrclib ? lrclib : lyrics.data }
+  const preview = (fromFile ? data : song?.fallback) ?? undefined
+  const lrclib = hasText(preview) ? preview : null
+  const showTranslation = useLayout((state) => state.showTranslation)
+  const choice = useChoice((state) => state.track === track ? state.index : 0)
+  const versions = song?.id3Lyrics ? song.versions : song?.versions.slice(0, 1) ?? []
+  const isTranslation = (i: number) => versions[i]?.description.trim().toLowerCase() === translation.toLowerCase()
+  const translated = showTranslation ? versions.findIndex((_, i) => isTranslation(i)) : -1
+  const originals = versions.flatMap((_, i) => translated >= 0 && isTranslation(i) ? [] : [i])
+  const onlyTranslations = fromFile && !originals.length
+  const available = onlyTranslations ? [0] : originals
+  const selected = choice === -1 && lrclib && !onlyTranslations ? -1 : available.includes(choice) ? choice : available[0] ?? -1
+  const shown = selected === -1 ? preview : song?.views[selected]
+  const subtitle = onlyTranslations ? undefined : song?.views[translated]
+  return { lyrics, lrclib: onlyTranslations ? null : lrclib, shown, subtitle, available, selected }
+}
+
+function subtitles(main: TextLyrics, subtitle: TextLyrics) {
+  const words = (value: TextLyrics) => value.kind === 'plain' ? value.text.split('\n') : value.lines.map((l) => l.text)
+  const lines = words(subtitle).filter((text) => text.trim())
+  let next = 0
+  return words(main).map((text) => text.trim() ? lines[next++] : undefined)
+}
+
+function TranslationLine({ text }: { text: string }) {
+  return <span className="block text-[0.7em] font-normal italic opacity-75">{text}</span>
 }
 
 /** A round button over the tinted lyrics, with its hint. */
@@ -166,6 +186,9 @@ function ViewButtons({ view }: { view: LyricsView }) {
 export function LyricsPanel() {
   const track = usePlayingTrack()
   const visible = useLayout((state) => state.lyricsView === 'panel')
+  useLayoutEffect(() => {
+    useChoice.setState({ track: null, index: 0 })
+  }, [track?.id])
 
   return (
     <aside data-lyrics-view className="relative isolate flex w-105 shrink-0 flex-col overflow-hidden rounded-lg">
@@ -372,7 +395,8 @@ function PlayingLyrics({ track, size }: { track: Track | undefined; size: Size }
 }
 
 function TrackLyrics({ track, size }: { track: Track; size: Size }) {
-  const { lyrics, shown: data } = useShownLyrics(track.id)
+  const { lyrics, shown: data, subtitle, selected } = useShownLyrics(track.id)
+  const translations = useMemo(() => hasText(data) && hasText(subtitle) ? subtitles(data, subtitle) : undefined, [data, subtitle])
   const message = (icon: ReactNode, text: string) => (
     <LyricsArea size={size}>
       <Message icon={icon}>{text}</Message>
@@ -399,13 +423,20 @@ function TrackLyrics({ track, size }: { track: Track; size: Size }) {
     case 'plain':
       return (
         <LyricsArea size={size} scrolls>
-          <p className={cn(lineText[size], 'py-6 font-bold whitespace-pre-line select-text')}>{data.text}</p>
+          <p className={cn(lineText[size], 'py-6 font-bold whitespace-pre-line select-text')}>
+            {translations ? data.text.split('\n').map((line, i) => (
+              <span className="block min-h-[1lh]" key={i}>
+                {line}
+                {translations[i] && <TranslationLine text={translations[i]} />}
+              </span>
+            )) : data.text}
+          </p>
           <Credit origin={data.origin} />
         </LyricsArea>
       )
     case 'synced':
       // the other version starts afresh, following the song from its own lines
-      return <PlayingSyncedLyrics key={data.origin.kind} lyrics={data} duration={track.durationMs} size={size} />
+      return <PlayingSyncedLyrics key={selected} translations={translations} lyrics={data} duration={track.durationMs} size={size} />
     default:
       return data satisfies never
   }
@@ -504,7 +535,8 @@ function usePlaybackClock(duration: Track['durationMs']) {
   return { clock, pausedPosition }
 }
 
-function PlayingSyncedLyrics({ lyrics, duration, size }: {
+function PlayingSyncedLyrics({ lyrics, translations, duration, size }: {
+  translations: (string | undefined)[] | undefined
   lyrics: Extract<FoundLyrics, { kind: 'synced' }>
   duration: Track['durationMs']
   size: Size
@@ -516,6 +548,7 @@ function PlayingSyncedLyrics({ lyrics, duration, size }: {
   return (
     <SyncedLyrics
       lines={lyrics.lines}
+      translations={translations}
       backing={backing}
       duration={duration}
       origin={lyrics.origin}
@@ -531,6 +564,7 @@ function PlayingSyncedLyrics({ lyrics, duration, size }: {
 
 export function SyncedLyrics({
   lines,
+  translations,
   backing,
   duration,
   origin,
@@ -542,6 +576,7 @@ export function SyncedLyrics({
   animateLetters = true,
 }: {
   lines: LyricLine[]
+  translations?: (string | undefined)[] | undefined
   backing: (Backing | null)[]
   duration: Track['durationMs']
   origin?: LyricsOrigin
@@ -695,6 +730,7 @@ export function SyncedLyrics({
             key={index}
             line={line}
             onSeek={seekLine}
+            subtitle={translations?.[index]}
             backing={backing[index]}
             backingActive={isBackingActive(backing[index], position)}
             backingReleasing={isBackingReleasing(backing[index], position, releaseStart)}
@@ -719,6 +755,7 @@ const voiceTransition = { type: 'spring', stiffness: 200, damping: 26 } as const
 /** A line of timed lyrics, dimmed and blurred by its distance from the sung one. */
 const SungLine = memo(function SungLine({
   line,
+  subtitle,
   onSeek,
   backing,
   backingActive,
@@ -733,6 +770,7 @@ const SungLine = memo(function SungLine({
   releasing,
 }: {
   line: LyricLine
+  subtitle: string | undefined
   onSeek: (ms: number) => void
   backing: Backing | null | undefined
   backingActive: boolean
@@ -796,6 +834,7 @@ const SungLine = memo(function SungLine({
         ) : (
           restingVoice(line, mainWave)
         )}
+        {subtitle && <TranslationLine text={subtitle} />}
       </motion.span>
       {backing?.text && (
         <motion.span
@@ -1003,69 +1042,77 @@ function letterWave(line: LyricLine, endMs: number) {
   return { content, accents }
 }
 
-/** Switches between the file's lyrics and the different ones LRCLIB has, saves LRCLIB's into the file, and copies the lyrics shown. */
 function LyricsActions({ track }: { track: Track }) {
-  const { lrclib, shown } = useShownLyrics(track.id)
-  if (!hasText(shown)) return null
+  const { lyrics, shown, lrclib, available, selected } = useShownLyrics(track.id)
+  const song = lyrics.data
+  if (!song || !hasText(shown)) return null
+  const versions = song.versions.filter((_, i) => available.includes(i))
   return (
     <div className="flex items-center gap-1">
-      {lrclib !== null && (
-        <Tabs
-          value={shown === lrclib ? 'lrclib' : 'file'}
-          onValueChange={(source) => useLrclibChoice.setState({ track: source === 'lrclib' ? track.id : null })}
-        >
-          <TabsList className="gap-0.5 rounded-md bg-foreground/10 p-0.5">
-            {LYRICS_SOURCES.map(({ value, label }) => (
-              <TabsTrigger
-                key={value}
-                value={value}
-                className="rounded-sm px-2 py-0.5 text-xs text-foreground/60 data-[state=active]:bg-foreground/15"
-              >
-                {label}
-              </TabsTrigger>
-            ))}
-          </TabsList>
-        </Tabs>
+      {versions.length + Number(!!lrclib) > 1 && (
+        <VersionPicker
+          className="h-7 w-28 text-xs font-normal"
+          versions={versions}
+          selected={available.indexOf(selected)}
+          extra={lrclib ? 'LRCLIB' : undefined}
+          onSelect={(index) => useChoice.setState({ track: track.id, index: available[index] ?? -1 })}
+        />
       )}
-      {shown === lrclib && <SaveLyrics track={track} lyrics={lrclib} />}
-      <CopyLyrics text={shown.text} />
+      <div className="grid auto-cols-fr grid-flow-col gap-1">
+        <CopyLyrics text={shown.text} />
+        {lrclib && (shown === lrclib ? <SaveLyrics key={track.id} track={track} song={song} lyrics={lrclib} /> : <span aria-hidden />)}
+      </div>
     </div>
   )
 }
 
-/** The two versions of a song's lyrics the switch moves between. */
-const LYRICS_SOURCES = [
-  { value: 'file', label: 'File' },
-  { value: 'lrclib', label: 'LRCLIB' },
-] as const
-
-/** Writes LRCLIB's lyrics into the song file over its own, once the user confirms. */
-function SaveLyrics({ track, lyrics }: { track: Track; lyrics: TextLyrics }) {
+function SaveLyrics({ track, song, lyrics }: { track: Track; song: SongLyrics; lyrics: TextLyrics }) {
   const [open, setOpen] = useState(false)
+  const [target, setTarget] = useState(-1)
+  const [value, setValue] = useState(emptyVersion)
+  const choose = (index: number) => {
+    setTarget(index)
+    setValue(song.versions[index] ?? emptyVersion)
+  }
   const save = useMutation({
     ...mutations.saveLyrics(),
-    onSuccess: (_, { id }) => {
-      // the file now holds these very words, so they stay on screen while the file is read again
-      queryClient.setQueryData(queries.lyrics(id).queryKey, lyrics)
-      useLrclibChoice.setState({ track: null })
+    onSuccess: () => {
+      setOpen(false)
+      useChoice.setState({ track: null, index: 0 })
     },
   })
+  const version = { ...value, text: lyrics.text }
+  const replacing = target >= 0
+  const versions = replacing ? song.versions.with(target, version) : [...song.versions, version]
+  const duplicate = song.id3Lyrics && duplicateLyrics(versions)
   return (
     <>
-      <StageButton label="Save to the song file" onClick={() => setOpen(true)}>
+      <StageButton label="Save to the song file" onClick={() => {
+        choose(!song.id3Lyrics && song.versions.length ? 0 : -1)
+        setOpen(true)
+      }}>
         <SaveIcon />
       </StageButton>
       <Dialog open={open} onOpenChange={setOpen}>
-        <ConfirmationDialogContent
-          title="Overwrite lyrics?"
-          action="Overwrite"
-          pending={save.isPending}
-          variant="light"
-          onConfirm={() => save.mutate({ id: track.id, text: lyrics.text, origin: lyrics.origin })}
-        >
-          The lyrics in the file of <span className="font-semibold text-foreground">{track.title}</span> are replaced
-          with the ones from LRCLIB.
-        </ConfirmationDialogContent>
+        <DialogContent className="max-w-sm">
+          <DialogHeader heading="Save lyrics" />
+          <DialogBody className="gap-3">
+            {song.id3Lyrics && <>
+              {song.versions.length > 0 && (
+                <VersionPicker versions={song.versions} selected={target} extra="Add as new" onSelect={choose} />
+              )}
+              <VersionFields artist={track.artists[0]?.name ?? ''} id={track.id} value={value} onChange={setValue} />
+              {duplicate && <DuplicateWarning />}
+            </>}
+            {replacing && <p>The lyrics in the file of <strong>{track.title}</strong> are replaced with the ones from LRCLIB.</p>}
+          </DialogBody>
+          <DialogFooter cancel>
+            <Button variant={replacing ? 'destructive' : 'light'} disabled={duplicate || save.isPending}
+              onClick={() => save.mutate({ id: track.id, expected: song.versions, versions })}>
+              {replacing ? 'Overwrite' : 'Save'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
       </Dialog>
     </>
   )

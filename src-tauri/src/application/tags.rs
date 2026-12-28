@@ -1,3 +1,4 @@
+use crate::domain::tags::LyricVersion;
 use std::collections::HashSet;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -41,7 +42,7 @@ pub struct TrackEdit {
   pub lyricists: Vec<String>,
   pub comment: Option<String>,
   /// Blank clears them, and the song's lyrics are then looked up online like those of any song without.
-  pub lyrics: Option<String>,
+  pub lyrics: Vec<LyricVersion>,
   pub cover: CoverChange,
 }
 
@@ -183,13 +184,13 @@ impl TagService {
     .with_genres(&edit.genres)
     .with_writers(&edit.composers, &edit.lyricists)
     .with_comment(edit.comment.as_deref())
-    .with_lyrics(edit.lyrics.as_deref())
+    .with_lyrics(edit.lyrics)
     .with_album_artists(Artists::new(&edit.album_artists).ok())
     .with_release_type(edit.release_type);
     let owners_before = Artists::new(&before.album_artists).ok();
     let can_rehome_album = !edit.keep_source_album
       && tags.album_artists() != own_album_artists(owners_before.as_ref(), before.artists.first().map(String::as_str));
-    let lyrics_edited = tags.lyrics() != before.lyrics.as_deref().map(str::trim).filter(|text| !text.is_empty());
+    let lyrics_edited = tags.lyrics() != before.lyrics.as_slice();
     let plan = self.plan(&track, tags, edit.cover, can_rehome_album)?;
 
     let (ids, paths): (Vec<_>, Vec<_>) = std::iter::once((id, track.path.clone()))
@@ -201,7 +202,7 @@ impl TagService {
       let refreshed = self.lyrics.refresh_missing_after_tag_edit(std::slice::from_ref(&track), &fresh);
       (written.and(refreshed), fresh)
     });
-    if lyrics_edited {
+    if result.is_ok() && lyrics_edited {
       // whatever was found online before no longer stands, nor may it be written over the new words
       self.lyrics.forget_edited_lyrics(id)?;
     }

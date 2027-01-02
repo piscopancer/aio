@@ -9,6 +9,13 @@ import { queryClient } from '@/lib/query'
 import { scheduleUpdateChecks } from '@/lib/updates'
 import { routeTree } from '@/routeTree.gen'
 
+// WebView2's browser shortcuts are disabled. Capture F5 before fields and dialogs handle it.
+window.addEventListener('keydown', (event) => {
+  if (event.key !== 'F5' || event.ctrlKey || event.altKey || event.shiftKey || event.metaKey) return
+  event.preventDefault()
+  if (!event.repeat) window.location.reload()
+}, true)
+
 const router = createRouter({
   routeTree,
   context: { queryClient },

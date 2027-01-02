@@ -3,7 +3,7 @@ import { ChevronDownIcon, PlusIcon } from 'lucide-react'
 import { Reorder } from 'motion/react'
 import { type KeyboardEvent, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { LyricVersion, TrackId } from '@/bindings'
-import { ChipRemoveButton } from '@/components/chip-label'
+import { ChipLabel, ChipRemoveButton, FilledChip } from '@/components/chip-label'
 import { ConfirmationDialogContent } from '@/components/confirmation-dialog-content'
 import { Dialog } from '@/components/ui/dialog'
 import { Marquee } from '@/components/marquee'
@@ -282,11 +282,20 @@ export function VersionFields({ artist, id, value, onChange, inline = false }: F
         <Input id={descriptionId} className="font-normal text-foreground" value={value.description} onChange={(e) => onChange({ ...value, description: e.target.value })} />
       </LabeledField>
       <div className={cn('flex flex-wrap gap-1', inline && 'col-start-2')}>
-        {suggestions.map((description) => (
-          <button type="button" key={description} aria-pressed={value.description === description}
-            className="rounded-full bg-foreground/5 px-2 py-1 text-xs hover:bg-foreground/10 aria-pressed:bg-foreground/20"
-            onClick={() => onChange({ ...value, description })}>{description}</button>
-        ))}
+        {suggestions.map((description) => {
+          const button = (
+            <button type="button" key={description} aria-pressed={value.description === description}
+              className={inline ? undefined : 'rounded-full bg-foreground/5 px-2 py-1 text-xs hover:bg-foreground/10 aria-pressed:bg-foreground/20'}
+              onClick={() => onChange({ ...value, description })}>
+              {inline ? <ChipLabel>{description}</ChipLabel> : description}
+            </button>
+          )
+          return inline ? (
+            <FilledChip key={description} className="cursor-pointer pr-2.5 hover:bg-foreground/15 aria-pressed:bg-foreground/20">
+              {button}
+            </FilledChip>
+          ) : button
+        })}
       </div>
     </div>
   )

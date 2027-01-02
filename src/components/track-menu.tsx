@@ -46,8 +46,10 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { CountPill } from '@/components/ui/tab-pills'
 import { supportsChapters } from '@/lib/chapters'
 import { reportError } from '@/lib/errors'
+import { errorContext } from '@/lib/toasts'
 import { credit, plural } from '@/lib/format'
 import { commands, unwrap } from '@/lib/ipc'
 import { currentItem, player, usePlayer } from '@/lib/player'
@@ -316,7 +318,7 @@ export function copyTrackFiles(tracks: readonly Track[]) {
   const ids = tracks.filter(isPresent).map(({ id }) => id)
   if (ids.length === 0) return
   void unwrap(commands.copyTrackFiles(ids)).catch((error: unknown) =>
-    reportError(error, ids.length === 1 ? 'Copying the song file' : 'Copying the song files'),
+    reportError(error, errorContext.files(ids.length)),
   )
 }
 
@@ -334,7 +336,7 @@ function ShareTracksMenu({ tracks, dropdown = false }: ShareTracksProps & { drop
         return artists === '' ? track.title : `${artists} — ${track.title}`
       })
       .join('\n')
-    const context = tracks.length === 1 ? 'Copying the song title and artist' : 'Copying song titles and artists'
+    const context = errorContext.titles(tracks.length)
     void writeText(text).catch((error: unknown) => reportError(error, context))
   }
 
@@ -343,6 +345,11 @@ function ShareTracksMenu({ tracks, dropdown = false }: ShareTracksProps & { drop
       <Trigger>
         <Share2Icon />
         Share
+        {!dropdown && tracks.length > 1 && (
+          <span className="flex flex-1 justify-end">
+            <CountPill count={tracks.length} />
+          </span>
+        )}
       </Trigger>
       <Content {...(!dropdown && { alignOffset: submenuItemAlignOffset })}>
         <Item disabled={tracks.length === 0} onSelect={copyText}>

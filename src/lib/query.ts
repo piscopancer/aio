@@ -34,9 +34,9 @@ import {
   type TranscriptionStage,
   type WindowSettings,
 } from '@/bindings'
-import { toast } from 'sonner'
+import type { DownloadOrigin } from '@/lib/download-dialog-history'
 import { reportError } from '@/lib/errors'
-import { plural } from '@/lib/format'
+import { toasts } from '@/lib/toasts'
 import { type CommandError, type LibraryDetailKind, commands, isMissingLibraryDetail, unwrap } from '@/lib/ipc'
 
 declare module '@tanstack/react-query' {
@@ -147,6 +147,11 @@ export const queries = {
     queryOptions({
       queryKey: [...roots.library, 'artistGenres', artist, exclude],
       queryFn: artist ? () => unwrap(commands.getArtistGenres(artist, exclude)) : skipToken,
+    }),
+  artistWriters: (artist: string | undefined, exclude: TrackId) =>
+    queryOptions({
+      queryKey: [...roots.library, 'artistWriters', artist, exclude],
+      queryFn: artist ? () => unwrap(commands.getArtistWriters(artist, exclude)) : skipToken,
     }),
   genreTracks: (name: string) =>
     queryOptions({ queryKey: [...roots.library, 'genre', name], queryFn: () => unwrap(commands.getGenreTracks(name)) }),
@@ -403,7 +408,10 @@ export const mutations = {
       mutationKey: [...roots.downloads, 'qwen', 'cancel'],
       mutationFn: (tool: Tool) => unwrap(commands.cancelTranscriptionDownload(tool)),
     }),
-  startDownload: (videoUrl: string, { resolveMissingArtists = false } = {}) =>
+  startDownload: (videoUrl: string, { origin, resolveMissingArtists = false }: {
+    origin?: DownloadOrigin | undefined
+    resolveMissingArtists?: boolean
+  } = {}) =>
     mutationOptions({
       mutationKey: [...roots.downloads, 'start', videoUrl],
       mutationFn: async (request: DownloadRequest) => {
@@ -413,7 +421,7 @@ export const mutations = {
         }
         return unwrap(commands.startDownload(request))
       },
-      onSuccess: (_, { title }) => toast(`Downloading ${title}`),
+      onSuccess: (id, request) => toasts.downloading(request, id, origin),
     }),
   startPlaylistDownload: (link: string) =>
     mutationOptions({
@@ -430,7 +438,7 @@ export const mutations = {
         savePlaylist: boolean | null
       }) => unwrap(commands.startPlaylistDownload(preview, folder, destination, savePlaylist)),
       onSuccess: (count) => {
-        if (count > 0) toast(`Queued ${plural(count, 'song')}`)
+        if (count > 0) toasts.queued(count)
       },
     }),
   dismissDownload: () => mutationOptions({ mutationFn: (id: DownloadId) => commands.dismissDownload(id) }),
@@ -485,7 +493,7 @@ export const mutations = {
   editTrack: () =>
     mutationOptions({
       mutationFn: ({ id, edit }: { id: TrackId; edit: TrackEdit }) => unwrap(commands.editTrack(id, edit)),
-      onSuccess: (_, { edit }) => toast.success(`Saved ${edit.title.trim() || 'the song'}`),
+      onSuccess: (_, { id, edit }) => toasts.saved({ id, title: edit.title }),
       // the lyrics live outside the library queries, and an edit may have changed them
       onSettled: (_, __, { id }) => Promise.all([invalidateLibrary(), refreshLyrics(id)]),
     }),
@@ -569,10 +577,8 @@ export const mutations = {
     mutationOptions({
       mutationFn: ({ id, trackIds }: { id: PlaylistId; name: string; trackIds: TrackId[] }) =>
         unwrap(commands.addToPlaylist(id, trackIds)),
-      onSuccess: ({ added, skipped }, { name }) => {
-        if (skipped === 0) toast.success(`Added to ${name}`)
-        else if (added === 0) toast.info(`Already in ${name}`)
-        else toast.success(`Added ${plural(added, 'song')} to ${name}, skipped ${skipped} already there`)
+      onSuccess: (outcome, { id, name, trackIds }) => {
+        toasts.playlist({ id, name }, outcome, trackIds[0])
       },
       onSettled: invalidatePlaylists,
     }),

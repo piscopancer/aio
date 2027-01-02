@@ -1,4 +1,4 @@
-import { CalendarDaysIcon, Disc3Icon, ShapesIcon, UsersIcon } from 'lucide-react'
+import { CalendarDaysIcon, Disc3Icon, ShapesIcon } from 'lucide-react'
 import { type ComponentProps, type ReactNode, useId } from 'react'
 import type { ReleaseType } from '@/bindings'
 import { AlbumCover } from '@/components/cover'
@@ -70,7 +70,6 @@ export function AlbumArtistsField({
 }: Pick<ComponentProps<typeof ArtistsField>, 'value' | 'onValueChange' | 'placeholder'>) {
   return (
     <ArtistsField
-      icon={UsersIcon}
       hint="Whose album this is, kept in the album artist tag (`TPE2`). Players group albums by it, so every song of the album carries the same artists."
       placeholder={placeholder}
       value={value}

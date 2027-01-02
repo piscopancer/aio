@@ -1,5 +1,4 @@
 import { replaceEqualDeep } from '@tanstack/react-query'
-import { toast } from 'sonner'
 import { create } from 'zustand'
 import {
   type PlaybackContext,
@@ -10,7 +9,7 @@ import {
   events,
 } from '@/bindings'
 import { reportError } from '@/lib/errors'
-import { plural } from '@/lib/format'
+import { toasts } from '@/lib/toasts'
 import { commands, unwrap } from '@/lib/ipc'
 import { invalidatePlaylists } from '@/lib/query'
 
@@ -143,7 +142,7 @@ export const player = {
   enqueue: (trackIds: TrackId[]) =>
     report(
       unwrap(commands.enqueueTracks(trackIds)).then(() =>
-        toast.success(`Added ${plural(trackIds.length, 'song')} to queue`),
+        toasts.enqueued(trackIds.length),
       ),
     ),
   jump: (key: QueueKey) => report(commands.playQueueEntry(key)),

@@ -1,10 +1,15 @@
 import { useCallback } from 'react'
-import type { DownloadRequest, FoundPlaylist, FoundSong, OnlineSong, PlaylistId } from '@/bindings'
+import type { Album, Artist, DownloadRequest, FoundPlaylist, FoundSong, OnlineSong, PlaylistId } from '@/bindings'
 import type { SearchSource } from '@/lib/downloads'
 import { createDialogHistory } from '@/lib/dialog-history'
 
-/** Where the dialog was opened from: the playlist it pre-checks, or the folder it saves into. */
-export type DownloadOrigin = { playlistId: PlaylistId } | { folder: string } | { defaultFolder: true }
+/** The page that opened Download more, also used to locate the pending song. */
+export type DownloadOrigin =
+  | { playlistId: PlaylistId }
+  | { folder: string }
+  | { album: Album }
+  | { artist: Artist }
+  | { defaultFolder: true }
 
 /** The folder a download from `origin` saves into, null for the one in the settings. */
 export const originFolder = (origin: DownloadOrigin) => ('folder' in origin ? origin.folder : null)

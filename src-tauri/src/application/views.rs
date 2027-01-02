@@ -11,6 +11,15 @@ use crate::domain::ids::{AlbumId, ArtistId, DownloadId, FolderId, PlaylistId, Tr
 use crate::domain::playback::{PlaybackContext, QueueKey, RepeatMode};
 use crate::domain::tags::ReleaseType;
 
+#[derive(Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportCandidate {
+  pub file_name: String,
+  pub title: String,
+  pub artists: Vec<String>,
+  pub duration_ms: u32,
+}
+
 #[derive(Debug, Clone, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Folder {

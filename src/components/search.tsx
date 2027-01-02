@@ -1,19 +1,22 @@
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import { MicVocalIcon, XIcon } from 'lucide-react'
-import { type KeyboardEvent, type ReactNode, memo, useCallback, useDeferredValue, useMemo, useRef, useState } from 'react'
-import type { Album, Artist, FoundSong, Genre, Playlist, Track } from '@/bindings'
-import { ArtistCounts } from '@/components/count'
-import { AlbumCover, Cover, PlaylistArtwork } from '@/components/cover'
+import { type LucideIcon, MicVocalIcon, TagsIcon } from 'lucide-react'
+import { type ComponentProps, type KeyboardEvent, type ReactNode, memo, useCallback, useDeferredValue, useMemo, useRef, useState } from 'react'
+import type { Album, Artist, FoundSong, Genre, PlaybackContext, Playlist, Track } from '@/bindings'
+import { ArtistLinkList } from '@/components/artist-menu'
+import { ChipRemoveButton } from '@/components/chip-label'
+import { ArtistCounts, Count, Counts } from '@/components/count'
+import { AlbumCover, Cover, PlaylistArtwork, coverIcons } from '@/components/cover'
 // import { CompactDownloadMoreButton } from '@/components/downloads-button'
 import { FoundSongRow } from '@/components/found-song-row'
 import { GenreArtwork } from '@/components/genre-artwork'
 import { Hint } from '@/components/hint'
+import { OverlayBadge } from '@/components/overlay-badge'
 import { PasteDownloadLinkButton, pasteDownloadLink, useClipboardDownloadLink } from '@/components/paste-download-link-button'
+import { PlayButton } from '@/components/play-button'
 import { isPlaylistLink, isSpotifyProfileLink, linkService } from '@/components/service-icon'
 import { /* SongResultSkeletons, */ songResultLayout } from '@/components/song-result-skeletons'
 import { TrackMenu } from '@/components/track-menu'
-import { Button } from '@/components/ui/button'
 import { ClearButton } from '@/components/ui/clear-button'
 import { Popover, PopoverAnchor, PopoverContent, fieldPopoverProps } from '@/components/ui/popover'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -21,9 +24,9 @@ import { SearchInput } from '@/components/ui/search-input'
 import { Shortcut } from '@/components/ui/shortcut'
 import { useActiveOptionList } from '@/lib/active-option'
 import { useDebounced } from '@/lib/debounce'
-import { albumCreditAndYear, credit, plural } from '@/lib/format'
 import { useLibrarySongMatches } from '@/lib/library-song-matches'
-import { player, songsContext } from '@/lib/player'
+import { contextLink, trackLocationContext, useLocateTrack } from '@/lib/locate'
+import { songsContext } from '@/lib/player'
 import { OnlineLocation } from '@/components/online-playback'
 import { queries } from '@/lib/query'
 import { type RecentEntry, clearSearches, forgetSearch, rememberSearch, useRecentSearches } from '@/lib/recent-searches'
@@ -39,11 +42,13 @@ type Section = LibrarySection | 'online'
 type LibraryRow = {
   key: string
   section: LibrarySection
-  entry?: RecentEntry
+  entry: RecentEntry
+  context: PlaybackContext
+  finish: () => void
   cover: ReactNode
+  coverBadge: LucideIcon | null
   title: string
-  subtitle: string
-  counts?: ReactNode
+  subtitle: ReactNode
   lyricsMatch?: boolean
   activate: () => void
   /** Songs keep their usual right-click menu. */
@@ -262,7 +267,7 @@ export function Search({
         </div>
       </PopoverAnchor>
       <PopoverContent
-        {...fieldPopoverProps(anchorRef, 'p-0')}
+        {...fieldPopoverProps(anchorRef, 'bg-card p-0')}
         ref={contentRef}
         // a press on the results leaves the focus in the field, so they stay open until the click lands
         onMouseDown={(event) => event.preventDefault()}
@@ -343,7 +348,7 @@ function SearchSectionHeading({
   className?: string
 }) {
   return (
-    <div className={cn('sticky top-0 z-20 flex items-center justify-between gap-2 bg-popover px-4 py-1', className)}>
+    <div className={cn('sticky top-0 z-20 flex items-center justify-between gap-2 bg-card px-4 py-1', className)}>
       <h3 className="text-sm font-semibold text-muted-foreground">{sectionTitles[section]}</h3>
       {children}
     </div>
@@ -365,6 +370,7 @@ const SearchRow = memo(function SearchRow({
   onLocateMatch: () => void
 }) {
   const recent = row.section === 'recent' ? row.entry : undefined
+  const KindIcon = row.section === 'recent' && row.coverBadge
   const item = row.section === 'online' ? (
     <FoundSongRow
       compact
@@ -384,13 +390,29 @@ const SearchRow = memo(function SearchRow({
       onClick={row.activate}
       className={cn(songResultLayout.compactRow, 'group cursor-pointer rounded-md data-[active=true]:bg-foreground/10')}
     >
-      <div className={cn(songResultLayout.compactCover, 'shrink-0 *:size-full')}>{row.cover}</div>
+      <div className={cn(songResultLayout.compactCover, 'relative shrink-0 [&>*:first-child]:size-full')}>
+        {row.cover}
+        <PlayButton
+          look="ghost"
+          context={row.context}
+          trackId={row.entry.kind === 'songs' ? row.entry.id : undefined}
+          onToggle={row.finish}
+          className={cn(
+            'absolute inset-0 size-full bg-black/50 text-white opacity-0 transition-opacity hover:bg-black/50 hover:opacity-100 focus-visible:opacity-100 [&_svg]:size-5',
+            (row.entry.kind === 'songs' || row.entry.kind === 'playlists') && 'rounded-sm',
+            row.entry.kind === 'genres' && 'rounded-md',
+          )}
+        />
+        {KindIcon && (
+          <OverlayBadge layout="icon" aria-hidden="true" className="-right-1 -bottom-1 size-4">
+            <KindIcon className="size-3" />
+          </OverlayBadge>
+        )}
+        {recent && <span className="sr-only">{kindLabels[recent.kind]}</span>}
+      </div>
       <div className={songResultLayout.text}>
         <span className={cn(songResultLayout.title, 'truncate')}>{row.title}</span>
-        {row.counts ??
-          (row.subtitle !== '' && (
-            <span className={cn(songResultLayout.subtitle, 'truncate text-muted-foreground')}>{row.subtitle}</span>
-          ))}
+        {row.subtitle}
       </div>
       {row.lyricsMatch && (
         <Hint label="Lyrics match">
@@ -401,27 +423,33 @@ const SearchRow = memo(function SearchRow({
         </Hint>
       )}
       {recent && (
-        <Button
-          variant="ghost"
-          size="icon-sm"
+        <ChipRemoveButton
           aria-label={`Remove ${row.title} from recent searches`}
           className="opacity-0 group-hover:opacity-100 group-data-[active=true]:opacity-100"
           onClick={(event) => {
             event.stopPropagation()
             forgetSearch(recent)
           }}
-        >
-          <XIcon />
-        </Button>
+        />
       )}
     </div>
   )
   return row.section === 'online' || row.wrap === undefined ? item : row.wrap(item)
 })
 
+function collectionSubtitle({ trackCount }: Pick<Playlist | Genre, 'trackCount'>) {
+  return (
+    <Counts>
+      <Count kind="songs" value={trackCount} />
+    </Counts>
+  )
+}
+
 /** Rows of the popover: matches of the query in section order, or the recent picks that still exist when the query is empty; choosing a row remembers it, then runs `done`. */
 function useRows(query: string, done: () => void, open: boolean) {
   const navigate = useNavigate()
+  const locate = useLocateTrack()
+  const { data: folders = noLibraryResults } = useQuery(queries.folders())
   const recent = useRecentSearches((state) => state.entries)
   const { data: tracks = noLibraryResults } = useQuery(queries.tracks())
   const { data: albums = noLibraryResults } = useQuery(queries.albums())
@@ -433,23 +461,39 @@ function useRows(query: string, done: () => void, open: boolean) {
 
   // the compiler leaves these rows unmemoized, and fresh rows on every keystroke or highlight move would render every `SearchRow` again
   return useMemo(() => {
+    const finishSearch = (entry: RecentEntry) => {
+      rememberSearch(entry)
+      done()
+    }
+    const onArtistNavigate: ComponentProps<typeof ArtistLinkList>['onNavigate'] = (event, id) => {
+      event.stopPropagation()
+      finishSearch({ kind: 'artists', id })
+    }
+    const artistSubtitle = (credits: ComponentProps<typeof ArtistLinkList>['artists']) =>
+      credits.length > 0 && (
+        <span className={cn(songResultLayout.subtitle, 'truncate text-muted-foreground')}>
+          <ArtistLinkList artists={credits} onNavigate={onArtistNavigate} />
+        </span>
+      )
     const libraryRow = (
       entry: RecentEntry,
       section: LibrarySection,
-      { activate, subtitle, ...details }: Omit<LibraryRow, 'key' | 'section' | 'entry'>,
+      { context, ...details }: Omit<LibraryRow, 'key' | 'section' | 'entry' | 'finish' | 'activate'>,
+      openItem: LibraryRow['activate'] = () => void navigate(contextLink(context)),
     ): LibraryRow => {
       const kind = kindLabels[entry.kind]
       const id = entry.kind === 'genres' ? entry.name : entry.id
+      const finish = () => finishSearch(entry)
       return {
         key: `${section}:${kind.toLowerCase()}:${id}`,
         section,
         entry,
+        context,
+        finish,
         ...details,
-        subtitle: section === 'recent' ? [kind, subtitle].filter((part) => part !== '').join(' • ') : subtitle,
         activate: () => {
-          rememberSearch(entry)
-          activate()
-          done()
+          openItem()
+          finish()
         },
       }
     }
@@ -457,44 +501,48 @@ function useRows(query: string, done: () => void, open: boolean) {
       songs: (track: Track, section: LibrarySection, lyricsMatch = false) =>
         libraryRow({ kind: 'songs', id: track.id }, section, {
           cover: <Cover src={track.cover} kind="track" className="rounded-sm" />,
+          coverBadge: track.cover === null ? null : coverIcons.track,
           title: track.title,
-          subtitle: credit(track.artists),
+          subtitle: artistSubtitle(track.artists),
           lyricsMatch,
-          activate: () => player.play(songsContext, track.id),
+          context: songsContext,
           wrap: (row) => (
             <TrackMenu track={track} context={songsContext}>
               {row}
             </TrackMenu>
           ),
-        }),
+        }, () => locate(trackLocationContext(track, folders), track.id)),
       artists: (artist: Artist, section: LibrarySection) =>
         libraryRow({ kind: 'artists', id: artist.id }, section, {
           cover: <Cover src={artist.cover} kind="artist" />,
+          coverBadge: artist.cover === null ? null : coverIcons.artist,
           title: artist.name,
-          subtitle: plural(artist.trackCount, 'song'),
-          counts: section === 'artists' ? <ArtistCounts artist={artist} /> : undefined,
-          activate: () => void navigate({ to: '/artists/$artistId', params: { artistId: artist.id } }),
+          subtitle: <ArtistCounts artist={artist} />,
+          context: { kind: 'artist', id: artist.id },
         }),
       albums: (album: Album, section: LibrarySection) =>
         libraryRow({ kind: 'albums', id: album.id }, section, {
           cover: <AlbumCover src={album.cover} albumId={album.id} />,
+          coverBadge: coverIcons.album,
           title: album.title,
-          subtitle: albumCreditAndYear(album),
-          activate: () => void navigate({ to: '/albums/$albumId', params: { albumId: album.id } }),
+          subtitle: artistSubtitle(album.artists),
+          context: { kind: 'album', id: album.id },
         }),
       playlists: (playlist: Playlist, section: LibrarySection) =>
         libraryRow({ kind: 'playlists', id: playlist.id }, section, {
           cover: <PlaylistArtwork playlist={playlist} className="rounded-sm" />,
+          coverBadge: playlist.ownCover !== null || playlist.songCovers.length > 0 ? coverIcons.playlist : null,
           title: playlist.name,
-          subtitle: plural(playlist.trackCount, 'song'),
-          activate: () => void navigate({ to: '/playlists/$playlistId', params: { playlistId: playlist.id } }),
+          subtitle: collectionSubtitle(playlist),
+          context: { kind: 'playlist', id: playlist.id },
         }),
       genres: (genre: Genre, section: LibrarySection) =>
         libraryRow({ kind: 'genres', name: genre.name }, section, {
           cover: <GenreArtwork covers={genre.covers} />,
+          coverBadge: TagsIcon,
           title: genre.name,
-          subtitle: plural(genre.trackCount, 'song'),
-          activate: () => void navigate({ to: '/genres/$genreName', params: { genreName: genre.name } }),
+          subtitle: collectionSubtitle(genre),
+          context: { kind: 'genre', name: genre.name },
         }),
     }
 
@@ -538,5 +586,5 @@ function useRows(query: string, done: () => void, open: boolean) {
         }
       })
       .filter((row): row is LibraryRow => row !== undefined)
-  }, [query, recent, tracks, albums, artists, playlists, genres, lyricsIndex, navigate, done])
+  }, [query, recent, tracks, albums, artists, playlists, genres, lyricsIndex, navigate, locate, folders, done])
 }

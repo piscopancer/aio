@@ -17,7 +17,7 @@ use crate::application::playback::{PlayerCommand, PlayerHandle};
 use crate::application::playlists::PlaylistService;
 use crate::application::ports::{LibraryQueries, WindowSettingsStore};
 use crate::application::tag_search::{TagSearchQuery, TagSearchService};
-use crate::application::tags::{AlbumEdit, AlbumEditOutcome, ArtistEdit, ArtistEditOutcome, TagService, TrackEdit};
+use crate::application::tags::{AlbumEdit, AlbumEditOutcome, ArtistEdit, ArtistEditOutcome, ArtistWriters, TagService, TrackEdit};
 use crate::application::transcription::TranscriptionService;
 use crate::application::views::*;
 use crate::domain::chapters::TrackChapter;
@@ -149,6 +149,27 @@ pub async fn get_folder(state: Ctx<'_>, id: FolderId) -> AppResult<FolderDetail>
   .await
 }
 
+#[tauri::command]
+#[specta::specta]
+pub async fn import_candidate(state: Ctx<'_>, source: String) -> AppResult<ImportCandidate> {
+  let library = state.library.clone();
+  blocking(move || library.import_candidate(&source)).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn import_song(state: Ctx<'_>, folder: String, source: String, allow_copy: bool) -> AppResult<Option<Track>> {
+  let (q, library) = (queries(&state), state.library.clone());
+  blocking(move || {
+    let Some(id) = library.import_song(&folder, &source, allow_copy)? else {
+      return Ok(None);
+    };
+    let track = q.tracks_by_ids(&[id])?.pop().ok_or(AppError::NotFound(crate::application::error::Missing::Track(id)))?;
+    Ok(Some(track))
+  })
+  .await
+}
+
 /// Adds a folder to the library and scans it.
 #[tauri::command]
 #[specta::specta]
@@ -238,6 +259,13 @@ pub async fn list_genres(state: Ctx<'_>) -> AppResult<Vec<Genre>> {
 pub async fn get_artist_genres(state: Ctx<'_>, artist: String, exclude: TrackId) -> AppResult<Vec<String>> {
   let q = queries(&state);
   blocking(move || q.artist_genres(&artist, exclude)).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_artist_writers(state: Ctx<'_>, artist: String, exclude: TrackId) -> AppResult<ArtistWriters> {
+  let tags = state.tags.clone();
+  blocking(move || tags.artist_writers(&artist, exclude)).await
 }
 
 #[tauri::command]

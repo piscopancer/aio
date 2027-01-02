@@ -185,6 +185,15 @@ pub trait SongFiles: Send + Sync {
 }
 
 pub trait AudioFiles: Send + Sync {
+  fn import_candidate(&self, source: &Path) -> AppResult<ImportCandidate>;
+  /// None means the original name is taken and the user has not yet agreed to another copy.
+  fn copy_song(
+    &self,
+    source: &Path,
+    folder: &FolderPath,
+    allow_copy: bool,
+    index: &mut dyn FnMut(&Path) -> AppResult<TrackId>,
+  ) -> AppResult<Option<TrackId>>;
   fn creation_time(&self, path: &Path) -> Option<i64>;
   fn list(&self, folder: &FolderPath) -> AudioListing;
   fn read(&self, file: &AudioFile) -> Option<ScannedTrack>;

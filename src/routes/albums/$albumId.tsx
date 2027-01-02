@@ -71,7 +71,7 @@ function AlbumPage() {
         <TrackSearchActions query={query} onQueryChange={setQuery}>
           <DownloadMoreButton
             key={album.id}
-            origin={{ defaultFolder: true }}
+            origin={{ album }}
             initialSearch={{ query: downloadQuery }}
           />
         </TrackSearchActions>

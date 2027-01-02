@@ -11,6 +11,8 @@ export const commands = {
   getScenario: () => __TAURI_INVOKE<Scenario | null>("get_scenario"),
   listFolders: () => typedError<Folder[], AppError>(__TAURI_INVOKE("list_folders")),
   getFolder: (id: FolderId) => typedError<FolderDetail, AppError>(__TAURI_INVOKE("get_folder", { id })),
+  importCandidate: (source: string) => typedError<ImportCandidate, AppError>(__TAURI_INVOKE("import_candidate", { source })),
+  importSong: (folder: string, source: string, allowCopy: boolean) => typedError<Track | null, AppError>(__TAURI_INVOKE("import_song", { folder, source, allowCopy })),
   /**  Adds a folder to the library and scans it. */
   addFolder: (path: string) => typedError<null, AppError>(__TAURI_INVOKE("add_folder", { path })),
   removeFolder: (path: string) => typedError<null, AppError>(__TAURI_INVOKE("remove_folder", { path })),
@@ -23,6 +25,7 @@ export const commands = {
   listArtists: () => typedError<Artist[], AppError>(__TAURI_INVOKE("list_artists")),
   listGenres: () => typedError<Genre[], AppError>(__TAURI_INVOKE("list_genres")),
   getArtistGenres: (artist: string, exclude: TrackId) => typedError<string[], AppError>(__TAURI_INVOKE("get_artist_genres", { artist, exclude })),
+  getArtistWriters: (artist: string, exclude: TrackId) => typedError<ArtistWriters, AppError>(__TAURI_INVOKE("get_artist_writers", { artist, exclude })),
   getGenreTracks: (name: string) => typedError<Track[], AppError>(__TAURI_INVOKE("get_genre_tracks", { name })),
   getArtist: (id: ArtistId) => typedError<ArtistDetail, AppError>(__TAURI_INVOKE("get_artist", { id })),
   listPlaylists: () => typedError<Playlist[], AppError>(__TAURI_INVOKE("list_playlists")),
@@ -176,6 +179,8 @@ export const events = {
 };
 
 /* Constants */
+export const AUDIO_EXTENSIONS = ["mp3","flac","ogg","oga","opus","m4a","m4b","mp4","aac","wav","aif","aiff","wv","ape"] as const;
+
 export const CHAPTER_EXTENSIONS = ["mp3","m4a","m4b","flac","ogg","oga","opus"] as const;
 
 export const PLAYBACK_FADE_MS = 500 as const;
@@ -272,6 +277,11 @@ export type ArtistId = number;
 export type ArtistName = {
   id: ArtistId,
   name: string,
+};
+
+export type ArtistWriters = {
+  composers: string[],
+  lyricists: string[],
 };
 
 export type AudioBitrateMode = "constant" | "variable";
@@ -462,6 +472,13 @@ export type Home = {
 
 /**  One card of a home page section. */
 export type HomeEntry = { kind: "track"; track: Track } | { kind: "album"; album: Album } | { kind: "artist"; artist: Artist } | { kind: "playlist"; playlist: Playlist };
+
+export type ImportCandidate = {
+  fileName: string,
+  title: string,
+  artists: string[],
+  durationMs: number,
+};
 
 /**  Tracks, albums or artists changed, so every library view is stale. */
 export type LibraryChanged = null;

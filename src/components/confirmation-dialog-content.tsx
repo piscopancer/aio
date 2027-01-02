@@ -13,7 +13,7 @@ export function ConfirmationDialogContent({
   children,
   action,
   pending,
-  variant = 'destructive',
+  variant = 'light',
   onConfirm,
   ...contentProps
 }: {

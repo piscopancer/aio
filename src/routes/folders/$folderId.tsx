@@ -5,14 +5,16 @@ import { FolderOpenIcon } from 'lucide-react'
 import { Cover } from '@/components/cover'
 import { DownloadMoreButton } from '@/components/download-dialog'
 import { EmptyState } from '@/components/empty-state'
+import { ImportSongsButton } from '@/components/import-songs-button'
 import { PageHeader, TrackMetaStats } from '@/components/page-header'
 import { PlayButton } from '@/components/play-button'
 import { PageHeaderTrackMenu } from '@/components/track-menu'
 import { TrackSearchActions, useTrackSearch } from '@/components/track-search-field'
-import { TrackTable } from '@/components/track-table'
+import { TrackTable, useTrackDownloads } from '@/components/track-table'
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu'
 import { reportError } from '@/lib/errors'
 import { trackListDuration } from '@/lib/format'
+import { folderContains } from '@/lib/locate'
 import { idParam } from '@/lib/params'
 import { queries } from '@/lib/query'
 
@@ -27,12 +29,15 @@ function folderName(path: string) {
   return path.split(/[\\/]/).findLast((part) => part !== '') ?? path
 }
 
+const folderActionClass = 'rounded-md text-base font-normal first:rounded-l-[1.25rem] last:rounded-r-[1.25rem]'
+
 function FolderPage() {
   const { folderId } = Route.useParams()
   const {
     data: { folder, tracks },
   } = useSuspenseQuery(queries.folder(folderId))
   const context = { kind: 'folder', id: folder.id } as const
+  const downloads = useTrackDownloads(download => folderContains(folder, download.folder))
   const [query, setQuery] = useTrackSearch(context)
   const name = folderName(folder.path)
 
@@ -55,13 +60,16 @@ function FolderPage() {
           </DropdownMenuItem>
         </PageHeaderTrackMenu>
         <TrackSearchActions query={query} onQueryChange={setQuery}>
-          <DownloadMoreButton key={folder.id} origin={{ folder: folder.path }} />
+          <div className="flex items-center gap-0.5">
+            <DownloadMoreButton key={folder.id} className={folderActionClass} origin={{ folder: folder.path }} />
+            <ImportSongsButton key={folder.path} className={folderActionClass} folder={folder} tracks={tracks} />
+          </div>
         </TrackSearchActions>
       </PageHeader>
-      {tracks.length === 0 ? (
+      {tracks.length === 0 && downloads.length === 0 ? (
         <EmptyState title="No songs in this folder">Press Download more to get a song from YouTube or Spotify.</EmptyState>
       ) : (
-        <TrackTable tracks={tracks} context={context} query={query} />
+        <TrackTable tracks={tracks} downloads={downloads} context={context} query={query} />
       )}
     </>
   )

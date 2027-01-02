@@ -1,5 +1,5 @@
 use crate::domain::tags::LyricVersion;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -79,6 +79,12 @@ pub enum ArtistEditOutcome {
   NeedsMerge { artist: Artist },
 }
 
+#[derive(Serialize, Type)]
+pub struct ArtistWriters {
+  pub composers: Vec<String>,
+  pub lyricists: Vec<String>,
+}
+
 /// Reading and editing the tags of songs, keeping every song of an album on that album's artists, cover, year and
 /// release type.
 pub struct TagService {
@@ -121,6 +127,29 @@ impl TagService {
       notifier,
       writing: Mutex::new(()),
     }
+  }
+
+  pub fn artist_writers(&self, artist: &str, exclude: TrackId) -> AppResult<ArtistWriters> {
+    fn ranked(counts: HashMap<String, usize>) -> Vec<String> {
+      let mut names: Vec<_> = counts.into_iter().collect();
+      names.sort_unstable_by(|(a, x), (b, y)| y.cmp(x).then_with(|| a.cmp(b)));
+      names.into_iter().map(|(name, _)| name).collect()
+    }
+
+    let mut composers = HashMap::new();
+    let mut lyricists = HashMap::new();
+    for track in self.queries.tracks()? {
+      if track.id == exclude || !track.artists.iter().any(|a| a.name == artist) {
+        continue;
+      }
+      let Ok(tags) = self.songs.tags(Path::new(&track.path)) else { continue };
+      for (counts, names) in [(&mut composers, tags.composers), (&mut lyricists, tags.lyricists)] {
+        for name in names {
+          *counts.entry(name).or_default() += 1;
+        }
+      }
+    }
+    Ok(ArtistWriters { composers: ranked(composers), lyricists: ranked(lyricists) })
   }
 
   /// The song's tags as its file holds them, with the year and release type of its album, which all its songs share.

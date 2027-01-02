@@ -1,10 +1,10 @@
-import { toast } from 'sonner'
 import { create } from 'zustand'
 import { type DownloadView, type ScanProgress, type Tool, type ToolsView, events } from '@/bindings'
 import { reportError } from '@/lib/errors'
 import { CommandError } from '@/lib/ipc'
 import { syncPlayer } from '@/lib/player'
 import { invalidateLibrary, queries, queryClient } from '@/lib/query'
+import { toasts } from '@/lib/toasts'
 
 /** Progress of the running library scan, `null` while no scan runs. */
 export const useScan = create<ScanProgress | null>()(() => null)
@@ -75,8 +75,8 @@ function announceFinished(before: DownloadView[], after: DownloadView[]) {
     if (previous === download.stage.kind) continue
     if (download.stage.kind === 'done') {
       for (const id of download.playlistIds) void queryClient.invalidateQueries(queries.playlist(id))
-      toast.success(`Downloaded ${download.title}`)
+      toasts.downloaded({ id: download.stage.trackId, title: download.title })
     } else if (download.stage.kind === 'failed')
-      reportError(new CommandError(download.stage.error), `${download.title} failed`)
+      toasts.downloadFailed(download, new CommandError(download.stage.error))
   }
 }

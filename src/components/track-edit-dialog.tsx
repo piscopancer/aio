@@ -185,6 +185,7 @@ function TagsForm({ track, tags }: { track: Track; tags: TrackTags }) {
   const yearValid = albumYearValid(year)
   const blocked = duplicateLyrics(draft.versions) || !yearValid || !numberValid(trackNo) || !numberValid(discNo)
   const coverNow = shownCover(cover, joined === null ? track.cover : joined.cover)
+  const { data: writers } = useQuery(queries.artistWriters(artists[0]?.trim(), track.id))
   const contributors = [
     { key: 'composers', label: 'Composers', icon: PianoIcon, value: composers, change: setComposers },
     { key: 'lyricists', label: 'Lyricists', icon: PenLineIcon, value: lyricists, change: setLyricists },
@@ -275,7 +276,14 @@ function TagsForm({ track, tags }: { track: Track; tags: TrackTags }) {
                     <div className="col-span-2 grid grid-cols-2 gap-3">
                       {contributors.map(({ key, label, icon, value, change }) => (
                         <Field key={key} variants={foundNames((match) => match[key], value)} onPick={addTo(value, change)}>
-                          <ArtistsField label={label} icon={icon} hint={HINTS[key]} value={value} onValueChange={change} />
+                          <ArtistsField
+                            label={label}
+                            icon={icon}
+                            hint={HINTS[key]}
+                            value={value}
+                            onValueChange={change}
+                            ranked={writers?.[key]}
+                          />
                         </Field>
                       ))}
                     </div>

@@ -1,6 +1,6 @@
 import { Link, useNavigate } from '@tanstack/react-router'
 import { MicVocalIcon } from 'lucide-react'
-import { type ComponentProps, Fragment, type ReactNode, useContext } from 'react'
+import { type ComponentProps, Fragment, type MouseEvent, type ReactNode, useContext } from 'react'
 import type { ArtistId, ArtistName } from '@/bindings'
 import { CollectionContextMenu } from '@/components/collection-context-menu'
 import { Marquee, MarqueeCopyContext } from '@/components/marquee'
@@ -55,7 +55,7 @@ export function ArtistLinkList({
   onNavigate,
 }: {
   artists: readonly ArtistName[]
-  onNavigate?: (() => void) | undefined
+  onNavigate?: ((event: MouseEvent<HTMLAnchorElement>, artistId: ArtistId) => void) | undefined
 }) {
   const repeated = useContext(MarqueeCopyContext)
   return artists.map((artist, index) => (
@@ -67,7 +67,7 @@ export function ArtistLinkList({
           params={{ artistId: artist.id }}
           tabIndex={repeated ? -1 : undefined}
           className="hover:text-foreground hover:underline"
-          onClick={onNavigate}
+          onClick={onNavigate && ((event) => onNavigate(event, artist.id))}
         >
           {artist.name}
         </Link>

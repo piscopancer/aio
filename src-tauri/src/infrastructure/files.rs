@@ -17,13 +17,14 @@ use super::covers::CoverStore;
 use super::{audio_file_info, tools::ToolKit};
 use crate::application::error::{AppError, AppResult, Missing};
 use crate::application::ports::{AlbumShare, AudioFile, AudioFiles, AudioListing, CoverChange, ScannedTrack, SongFiles};
-use crate::application::views::{TrackFileInfo, TrackTags};
+use crate::application::views::{ImportCandidate, TrackFileInfo, TrackTags};
+use crate::domain::ids::TrackId;
 use crate::domain::artists::{ArtistRename, Artists, distinct};
 use crate::domain::chapters::{Chapters, TrackChapter};
 use crate::domain::library::FolderPath;
 use crate::domain::tags::{AlbumTrackTags, LyricVersion, ReleaseType, SongTags, is_placeholder};
 
-const AUDIO_EXTENSIONS: &[&str] = &[
+pub(crate) const AUDIO_EXTENSIONS: &[&str] = &[
   "mp3", "flac", "ogg", "oga", "opus", "m4a", "m4b", "mp4", "aac", "wav", "aif", "aiff", "wv", "ape",
 ];
 
@@ -101,7 +102,62 @@ impl LocalAudioFiles {
   }
 }
 
+fn import_name(source: &Path) -> AppResult<&str> {
+  source.file_name().and_then(|name| name.to_str()).filter(|_| is_audio(source))
+    .ok_or_else(|| unchangeable(source, "unsupported audio file"))
+}
+
 impl AudioFiles for LocalAudioFiles {
+  fn import_candidate(&self, source: &Path) -> AppResult<ImportCandidate> {
+    let file_name = import_name(source)?.to_owned();
+    let tagged = lofty::read_from_path(source).map_err(|e| unchangeable(source, e))?;
+    let text = SongText::of(tagged.primary_tag().or_else(|| tagged.first_tag()), source);
+    Ok(ImportCandidate {
+      file_name,
+      title: text.title,
+      artists: names(text.artists.as_ref()),
+      duration_ms: duration_ms(&tagged),
+    })
+  }
+
+  fn copy_song(
+    &self,
+    source: &Path,
+    folder: &FolderPath,
+    allow_copy: bool,
+    index: &mut dyn FnMut(&Path) -> AppResult<TrackId>,
+  ) -> AppResult<Option<TrackId>> {
+    let name = import_name(source)?;
+    let (stem, ext) = name.rsplit_once('.').ok_or_else(|| unchangeable(source, "missing extension"))?;
+    let root = folder.as_path();
+    let mut target = root.join(name);
+    if !allow_copy && target.exists() {
+      return Ok(None);
+    }
+    let mut input = fs::File::open(source).map_err(|e| unchangeable(source, e))?;
+    let mut temp = NamedTempFile::new_in(root).map_err(|e| unchangeable(root, e))?;
+    io::copy(&mut input, &mut temp).map_err(|e| unchangeable(source, e))?;
+    for number in 1u32.. {
+      match temp.persist_noclobber(&target) {
+        Ok(file) => {
+          drop(file);
+          return index(&target).map(Some).inspect_err(|_| {
+            let _ = fs::remove_file(&target);
+          });
+        }
+        Err(e) if e.error.kind() == io::ErrorKind::AlreadyExists => {
+          if !allow_copy {
+            return Ok(None);
+          }
+          temp = e.file;
+          target = root.join(format!("{stem} ({number}).{ext}"));
+        }
+        Err(e) => return Err(unchangeable(&target, e.error)),
+      }
+    }
+    Err(unchangeable(source, "no available file name"))
+  }
+
   fn creation_time(&self, path: &Path) -> Option<i64> {
     let metadata = fs::metadata(path).ok()?;
     let since_epoch = metadata.created().ok()?.duration_since(UNIX_EPOCH).ok()?;

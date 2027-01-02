@@ -69,7 +69,7 @@ function ArtistPage() {
         <TrackSearchActions query={query} onQueryChange={setQuery}>
           <DownloadMoreButton
             key={`download-${artist.id}`}
-            origin={{ defaultFolder: true }}
+            origin={{ artist }}
             initialSearch={{ query: artist.name }}
           />
         </TrackSearchActions>

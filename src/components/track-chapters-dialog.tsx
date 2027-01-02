@@ -10,7 +10,6 @@ import {
   Trash2Icon,
 } from 'lucide-react'
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
-import { toast } from 'sonner'
 import type { Track, TrackChapter } from '@/bindings'
 import { ChapterHint } from '@/components/chapter-list'
 import { Cover } from '@/components/cover'
@@ -32,6 +31,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { chapterTimePattern, parseChapterTime } from '@/lib/chapters'
+import { chapterEndMessage, toasts } from '@/lib/toasts'
 import { reportError } from '@/lib/errors'
 import { MS_PER_SECOND, credit, formatClock } from '@/lib/format'
 import { commands, unwrap } from '@/lib/ipc'
@@ -196,7 +196,7 @@ function ChapterForm({
         const invalidInput = event.currentTarget.querySelector<HTMLInputElement>('input:invalid')
         if (invalidInput !== null) {
           invalidInput.focus()
-          toast.error(invalidInput.validationMessage)
+          toasts.invalidChapter(invalidInput.validationMessage)
           return
         }
         onSeekIdle(currentPosition())
@@ -531,7 +531,7 @@ function ChapterFields({
         <Input
           ref={(input) => {
             timeInput.current = input
-            input?.setCustomValidity(start >= duration ? 'Each chapter must start before the end of the song.' : '')
+            input?.setCustomValidity(start >= duration ? chapterEndMessage : '')
           }}
           aria-label={`Time for chapter ${number}`}
           className="pr-18 pl-9 tabular-nums"

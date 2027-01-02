@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use super::error::{AppError, AppResult};
 use super::ports::{AudioFiles, FolderRepository, Notifier, TrackIndex};
-use super::views::{Folder, FolderCheck, Track};
+use super::views::{Folder, FolderCheck, ImportCandidate, Track};
 use crate::domain::ids::{ArtistId, TrackId};
 use crate::domain::library::{FolderPath, LibraryError, LibraryFolders};
 
@@ -152,6 +152,19 @@ impl LibraryService {
     self.folders.save_folders(&library)?;
     self.scan()?;
     Ok(folder)
+  }
+
+  pub fn import_candidate(&self, source: &str) -> AppResult<ImportCandidate> {
+    self.files.import_candidate(Path::new(source))
+  }
+
+  pub fn import_song(&self, folder: &str, source: &str, allow_copy: bool) -> AppResult<Option<TrackId>> {
+    let target = FolderPath::new(folder)?;
+    self.while_not_scanning(|| {
+      let library = self.registered_folders()?;
+      let root = library.folders().iter().find(|f| **f == target).ok_or(LibraryError::NotInLibrary)?;
+      self.files.copy_song(Path::new(source), root, allow_copy, &mut |path| self.index_file(root, path))
+    })
   }
 
   /// Indexes one new file of a library folder at once, without a scan, and returns its track.

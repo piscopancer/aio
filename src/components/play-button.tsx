@@ -15,12 +15,14 @@ const looks = {
 export function PlayButton({
   context,
   trackId,
+  onToggle,
   look = 'accent',
   disabled,
   className,
 }: {
   context: PlaybackContext
   trackId?: TrackId | undefined
+  onToggle?: () => void
   look?: keyof typeof looks
   disabled?: boolean | undefined
   className?: string | undefined
@@ -36,6 +38,7 @@ export function PlayButton({
       onClick={(event) => {
         event.stopPropagation()
         player.playOrToggle(context, trackId)
+        onToggle?.()
       }}
     />
   )

@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Disc3Icon, MicVocalIcon, PencilIcon, PlusIcon, TagsIcon, XIcon } from 'lucide-react'
 import { type ComponentProps, useRef, useState } from 'react'
 import type { Album, TrackId } from '@/bindings'
-import { ChipLabel, ChipRemoveButton } from '@/components/chip-label'
+import { ChipLabel, ChipRemoveButton, FilledChip, chipClass } from '@/components/chip-label'
 import { AlbumCover, Cover } from '@/components/cover'
 import { Combobox } from '@/components/ui/combobox'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from '@/components/ui/context-menu'
@@ -14,9 +14,7 @@ import { cn } from '@/lib/utils'
 
 /** How many suggestions the artist, album and genre fields show. */
 const SUGGESTIONS = 8
-const ARTIST_GENRE_LIMIT = 4
-const chipClass = 'flex items-center gap-1.5 rounded-full py-0.5 pr-0.5 text-sm'
-const genreChipClass = cn(chipClass, 'pl-2.5')
+const ARTIST_SUGGESTION_LIMIT = 4
 
 function fieldSuggestions<T>(query: string, candidates: T[], name: (item: T) => string) {
   return query.trim() === '' ? candidates.slice(0, SUGGESTIONS) : suggest(query, candidates, SUGGESTIONS, name)
@@ -60,7 +58,7 @@ function ChipsField({
   value,
   onValueChange,
   known,
-  suggested = [],
+  ranked = [],
   kind,
   placeholder,
   className,
@@ -69,11 +67,21 @@ function ChipsField({
   value: readonly string[]
   onValueChange: (value: string[]) => void
   known: readonly Known[]
-  suggested?: readonly string[]
+  ranked?: readonly string[] | undefined
   kind?: ComponentProps<typeof Cover>['kind']
   placeholder?: string | undefined
   className?: string
 }) {
+  const seen = new Set(value.map((name) => name.toLowerCase()))
+  const suggested: string[] = []
+  for (const name of ranked) {
+    const key = name.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    suggested.push(name)
+    if (suggested.length === ARTIST_SUGGESTION_LIMIT) break
+  }
+
   const [draft, setDraft] = useState('')
   const dragged = useRef<number | null>(null)
   const input = useRef<HTMLInputElement>(null)
@@ -183,31 +191,29 @@ function ChipsField({
           {value.map((name, index) => (
             <ContextMenu key={name}>
               <ContextMenuTrigger asChild>
-                <li
-                  draggable
-                  onDragStart={(event) => {
-                    dragged.current = index
-                    event.dataTransfer.effectAllowed = 'move'
-                  }}
-                  onDragOver={(event) => {
-                    if (dragged.current === null) return
-                    event.preventDefault()
-                    if (dragged.current !== index) {
-                      move(dragged.current, index)
+                <FilledChip className={cn('cursor-grab active:cursor-grabbing', kind && 'pl-0.5')}>
+                  <li
+                    draggable
+                    onDragStart={(event) => {
                       dragged.current = index
-                    }
-                  }}
-                  onDragEnd={() => (dragged.current = null)}
-                  onDoubleClick={() => editHere(index)}
-                  className={cn(
-                    kind === undefined ? genreChipClass : cn(chipClass, 'pl-0.5'),
-                    'cursor-grab bg-foreground/10 active:cursor-grabbing',
-                  )}
-                >
-                  {picture(name, 'size-6')}
-                  <ChipLabel>{name}</ChipLabel>
-                  <ChipRemoveButton aria-label={`Remove ${name}`} onClick={() => remove(index)} />
-                </li>
+                      event.dataTransfer.effectAllowed = 'move'
+                    }}
+                    onDragOver={(event) => {
+                      if (dragged.current === null) return
+                      event.preventDefault()
+                      if (dragged.current !== index) {
+                        move(dragged.current, index)
+                        dragged.current = index
+                      }
+                    }}
+                    onDragEnd={() => (dragged.current = null)}
+                    onDoubleClick={() => editHere(index)}
+                  >
+                    {picture(name, 'size-6')}
+                    <ChipLabel>{name}</ChipLabel>
+                    <ChipRemoveButton aria-label={`Remove ${name}`} onClick={() => remove(index)} />
+                  </li>
+                </FilledChip>
               </ContextMenuTrigger>
               {/* the field takes the focus only once the menu is gone, as the open menu keeps it inside */}
               <ContextMenuContent
@@ -234,7 +240,8 @@ function ChipsField({
                 aria-label={`Add ${name}`}
                 onClick={() => add([name])}
                 className={cn(
-                  genreChipClass,
+                  chipClass,
+                  'pl-2.5',
                   'relative cursor-pointer text-muted-foreground hover:bg-foreground/10 hover:text-foreground',
                   'after:pointer-events-none after:absolute after:inset-0 after:rounded-full after:border after:border-dashed after:border-muted-foreground/40',
                 )}
@@ -252,7 +259,7 @@ function ChipsField({
   )
 }
 
-type LibraryChipsProps = Omit<ComponentProps<typeof ChipsField>, 'label' | 'known' | 'kind' | 'suggested'>
+type LibraryChipsProps = Omit<ComponentProps<typeof ChipsField>, 'label' | 'known' | 'kind'>
 
 /** Field of people as chips in order, the first one leading, that suggests the library's artists with their pictures; the credited artists of a song by default, and also its album artists and writers. */
 export function ArtistsField({
@@ -282,17 +289,8 @@ export function GenresField({
 }) {
   const { data: genres = [] } = useQuery(queries.genres())
   const { data: ranked = [] } = useQuery(queries.artistGenres(artist?.trim(), trackId))
-  const seen = new Set(props.value.map((name) => name.toLowerCase()))
-  const suggested: string[] = []
-  for (const name of ranked) {
-    const key = name.toLowerCase()
-    if (seen.has(key)) continue
-    seen.add(key)
-    suggested.push(name)
-    if (suggested.length === ARTIST_GENRE_LIMIT) break
-  }
   const known = genres.map((item) => ({ key: item.name, label: item.name, subtitle: plural(item.trackCount, 'song') }))
-  return <ChipsField {...props} label="Genres" icon={icon} known={known} suggested={suggested} />
+  return <ChipsField {...props} label="Genres" icon={icon} known={known} ranked={ranked} />
 }
 
 /** Album field that suggests the library's named albums, only those of `owners` once they are given, with the cover of the one the text names. */

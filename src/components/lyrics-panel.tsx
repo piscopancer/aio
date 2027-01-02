@@ -50,6 +50,7 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { ScreenReaderStatus } from '@/components/ui/screen-reader-status'
 import { TextSkeletonLine } from '@/components/ui/text-skeleton'
 import { reportError } from '@/lib/errors'
+import { errorContext } from '@/lib/toasts'
 import { credit, webCoverSource } from '@/lib/format'
 import {
   FULLSCREEN_LYRICS_KEYS,
@@ -1104,10 +1105,13 @@ function SaveLyrics({ track, song, lyrics }: { track: Track; song: SongLyrics; l
               <VersionFields artist={track.artists[0]?.name ?? ''} id={track.id} value={value} onChange={setValue} />
               {duplicate && <DuplicateWarning />}
             </>}
+            {!song.id3Lyrics && !replacing && (
+              <p>Save lyrics from LRCLIB to the file for <strong>{track.title}</strong>?</p>
+            )}
             {replacing && <p>The lyrics in the file of <strong>{track.title}</strong> are replaced with the ones from LRCLIB.</p>}
           </DialogBody>
           <DialogFooter cancel>
-            <Button variant={replacing ? 'destructive' : 'light'} disabled={duplicate || save.isPending}
+            <Button variant="light" disabled={duplicate || save.isPending}
               onClick={() => save.mutate({ id: track.id, expected: song.versions, versions })}>
               {replacing ? 'Overwrite' : 'Save'}
             </Button>
@@ -1132,7 +1136,7 @@ function CopyLyrics({ text }: { text: string }) {
       onClick={() =>
         void writeText(text).then(
           () => setCopied(true),
-          (error: unknown) => reportError(error, 'Copying the lyrics'),
+          (error: unknown) => reportError(error, errorContext.lyrics),
         )
       }
     >

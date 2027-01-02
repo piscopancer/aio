@@ -21,7 +21,7 @@ import {
   useRef,
   useState,
 } from 'react'
-import type { Album, DownloadView, PlaybackContext, Presence, Track, TrackId } from '@/bindings'
+import type { Album, DownloadId, DownloadView, PlaybackContext, Presence, Track, TrackId } from '@/bindings'
 import { ArtistLinks } from '@/components/artist-menu'
 import { Cover, SourceCover } from '@/components/cover'
 import { Equalizer } from '@/components/equalizer'
@@ -176,6 +176,8 @@ function TrackTableView({
   }, [context, sort, grouped, trackRows, visible])
   const { listRef, items, totalSize, rowTransform, centerRow } = useMainListVirtualizer(rows.length, trackRowHeight)
   const { selected, select, selectOnly, selectAll, clear } = useTrackSelection(trackRows)
+  // Pending downloads have their own IDs and must never participate in file or playlist actions.
+  const [selectedDownload, setSelectedDownload] = useState<DownloadId | null>(null)
   const [recycling, setRecycling] = useState<readonly Track[] | null>(null)
   const { mutate: removeFromPlaylist } = useMutation(mutations.removeFromPlaylist())
   const selectedTracks = useMemo(
@@ -186,6 +188,7 @@ function TrackTableView({
   const selectRow = useCallback(
     (id: TrackId, event: MouseEvent<HTMLDivElement>) => {
       listRef.current?.focus({ preventScroll: true })
+      setSelectedDownload(null)
       select(id, event)
     },
     [listRef, select],
@@ -197,12 +200,14 @@ function TrackTableView({
     const withControl = event.ctrlKey || event.metaKey
     if (withControl && event.code === 'KeyA') {
       event.preventDefault()
+      setSelectedDownload(null)
       selectAll()
     } else if (withControl && event.code === 'KeyC' && selectedTracks.length > 0) {
       event.preventDefault()
       if (!event.repeat) copyTrackFiles(selectedTracks)
-    } else if (!withControl && event.key === 'Escape' && selectedTracks.length > 0) {
+    } else if (!withControl && event.key === 'Escape' && (selectedTracks.length > 0 || selectedDownload !== null)) {
       event.preventDefault()
+      setSelectedDownload(null)
       clear()
     } else if (!withControl && event.key === 'Delete' && selectedTracks.length > 0) {
       event.preventDefault()
@@ -217,15 +222,44 @@ function TrackTableView({
   }
 
   const locate = useLocateRequest((state) => (state.request?.key === key ? state.request : null))
+  const downloadId = locate && 'downloadId' in locate ? locate.downloadId : selectedDownload
+  const { data: downloadTarget } = useQuery({
+    ...queries.downloads(),
+    enabled: downloadId !== null,
+    select: list => {
+      if (downloadId === null) return null
+      const stage = list.find(download => download.id === downloadId)?.stage
+      if (!stage || stage.kind === 'failed') return null
+      return stage.kind === 'done' ? stage.trackId : 'pending' as const
+    },
+  })
   // Wait until the destination viewport is visible before centring the selected song.
   useEffect(() => {
-    if (!visible || locate?.key !== key) return
-    const index = rows.findIndex(({ item }) => !('kind' in item) && item.id === locate.trackId)
+    if (!visible || (!locate && selectedDownload === null)) return
+    const target = locate && 'trackId' in locate ? locate.trackId : downloadTarget
+    if (target === undefined) return
+    if (target === null) {
+      if (locate) useLocateRequest.setState({ request: null })
+      setSelectedDownload(null)
+      return
+    }
+    if (target === 'pending') {
+      if (!locate) return
+      const index = rows.findIndex(({ item }) => 'kind' in item && item.id === downloadId)
+      if (index < 0) return
+      useLocateRequest.setState({ request: null })
+      clear()
+      setSelectedDownload(downloadId)
+      centerRow(index)
+      return
+    }
+    const index = rows.findIndex(({ item }) => !('kind' in item) && item.id === target)
     if (index < 0) return
-    useLocateRequest.setState({ request: null })
-    selectOnly(locate.trackId)
+    if (locate) useLocateRequest.setState({ request: null })
+    setSelectedDownload(null)
+    selectOnly(target)
     centerRow(index)
-  }, [locate, key, rows, selectOnly, centerRow, visible])
+  }, [locate, selectedDownload, downloadId, downloadTarget, rows, selectOnly, clear, centerRow, visible])
   const playlistReorder = usePlaylistReorder(context, tracks)
   // drag positions refer to the playlist's own order, so pause reordering while the table groups matches
   const reorder = sort === undefined && !grouped ? playlistReorder : undefined
@@ -268,7 +302,7 @@ function TrackTableView({
               style={{ height: trackRowHeight, transform: rowTransform(item.start) }}
             >
               {'kind' in track ? (
-                <DownloadingTrackRow download={track} layout={layout} dimmed={!match} />
+                <DownloadingTrackRow download={track} layout={layout} dimmed={!match} selected={selectedDownload === track.id} />
               ) : (
                 <TrackRow
                   track={track}
@@ -304,10 +338,12 @@ const DownloadingTrackRow = memo(function DownloadingTrackRow({
   download,
   layout,
   dimmed,
+  selected,
 }: {
   download: TrackDownload
   layout: keyof typeof columns
   dimmed: boolean
+  selected: boolean
 }) {
   const cancel = useMutation(mutations.cancelDownload())
   const { data: stage } = useQuery({
@@ -318,7 +354,7 @@ const DownloadingTrackRow = memo(function DownloadingTrackRow({
   const { label, percent } = songDownloadProgress(stage)
 
   return (
-    <div className={cn('size-full', dimmed && 'opacity-35')}>
+    <div className={cn('size-full rounded-md', selected && selectedTrackRowClass, dimmed && 'opacity-35')}>
       <div className={cn('grid size-full items-center gap-4 rounded-md px-4 motion-safe:animate-pulse', columns[layout])}>
         <Hint label={label}>
           <button

@@ -491,6 +491,7 @@ function ResultRow({
     <SongDownloadButton
       song={song}
       activeDownloadsOnly={false}
+      origin={origin}
       showDownloadHint={!tracks.length}
       folder={originFolder(origin)}
       playlistIds={originPlaylists(origin)}

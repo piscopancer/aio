@@ -4,6 +4,7 @@ import type { DownloadRequest, DownloadView, FoundSong } from '@/bindings'
 import { DownloadButton, DownloadProgressButton, downloadButtonSize } from '@/components/download-progress-button'
 import { linkService } from '@/components/service-icon'
 import { Hint } from '@/components/hint'
+import type { DownloadOrigin } from '@/lib/download-dialog-history'
 import { foundDownloadRequest, isActiveDownload, songDownloadProgress, useDownloadStart } from '@/lib/downloads'
 import { mutations, queries } from '@/lib/query'
 import { cn } from '@/lib/utils'
@@ -31,9 +32,9 @@ function songDownloadIndex(downloads: readonly DownloadView[]) {
   return index
 }
 
-export function useSongDownload(song: FoundSong, activeDownloadsOnly: boolean) {
+export function useSongDownload(song: FoundSong, activeDownloadsOnly: boolean, origin?: DownloadOrigin) {
   const { start, starting } = useDownloadStart(
-    mutations.startDownload(song.videoUrl, { resolveMissingArtists: linkService(song.videoUrl) !== null }),
+    mutations.startDownload(song.videoUrl, { origin, resolveMissingArtists: linkService(song.videoUrl) !== null }),
   )
   const { data: download } = useQuery({
     ...queries.downloads(),
@@ -51,6 +52,7 @@ export function useSongDownload(song: FoundSong, activeDownloadsOnly: boolean) {
 export function SongDownloadButton({
   song,
   activeDownloadsOnly,
+  origin,
   folder,
   playlistIds,
   showDownloadHint = true,
@@ -59,13 +61,14 @@ export function SongDownloadButton({
 }: {
   song: FoundSong
   activeDownloadsOnly: boolean
+  origin?: DownloadOrigin
   folder?: DownloadRequest['folder']
   playlistIds?: DownloadRequest['playlistIds']
   showDownloadHint?: boolean
   onQueued?: () => void
   className?: string
 }) {
-  const { start, starting, download } = useSongDownload(song, activeDownloadsOnly)
+  const { start, starting, download } = useSongDownload(song, activeDownloadsOnly, origin)
   const cancel = useMutation(mutations.cancelDownload())
   if (download !== undefined) {
     const { id, stage } = download

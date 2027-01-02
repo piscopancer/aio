@@ -1,6 +1,6 @@
 import type { QueryClient } from '@tanstack/react-query'
 import { Link, createRootRouteWithContext } from '@tanstack/react-router'
-import { useCallback } from 'react'
+import { Suspense, lazy, useCallback } from 'react'
 import { DownloadDialogWindow } from '@/components/download-dialog'
 import { LibraryTabs } from '@/components/library-tabs'
 import { PlayerBar } from '@/components/player-bar'
@@ -19,6 +19,8 @@ import { useDiscordSongLinks } from '@/lib/discord-song-link'
 import { useOpenDownloadDialog } from '@/lib/download-dialog-history'
 import { useLayout } from '@/lib/layout'
 import { useAppShortcuts } from '@/lib/shortcuts'
+
+const DevMenu = import.meta.env.DEV ? lazy(() => import('@/components/dev-menu')) : null
 
 export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()({
   component: Shell,
@@ -67,6 +69,11 @@ function Shell() {
       <TrackEditDialog />
       <ErrorDialog />
       <Toaster />
+      {DevMenu && (
+        <Suspense fallback={null}>
+          <DevMenu />
+        </Suspense>
+      )}
     </TooltipProvider>
   )
 }

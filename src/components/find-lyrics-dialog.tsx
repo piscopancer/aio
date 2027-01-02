@@ -15,6 +15,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTrigger } from
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { TextSkeletonLine } from '@/components/ui/text-skeleton'
 import { reportError } from '@/lib/errors'
+import { errorContext } from '@/lib/toasts'
 import { LyricsDraft } from '@/lib/lrc'
 import { usePausedPreviewPosition } from '@/lib/preview'
 import { queries } from '@/lib/query'
@@ -169,7 +170,7 @@ export function FindLyricsDialog({
               type="button"
               variant="secondary"
               onClick={() =>
-                void writeText(current.text).catch((cause: unknown) => reportError(cause, 'Copying the lyrics'))
+                void writeText(current.text).catch((cause: unknown) => reportError(cause, errorContext.lyrics))
               }
             >
               Copy

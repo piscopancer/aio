@@ -1,7 +1,7 @@
 import { useOpenDownloadDialog } from '@/lib/download-dialog-history'
 import { type NavigateOptions, linkOptions, useNavigate } from '@tanstack/react-router'
 import { create } from 'zustand'
-import type { Folder, OnlineSong, PlaybackContext, Track, TrackId } from '@/bindings'
+import type { DownloadId, Folder, OnlineSong, PlaybackContext, Track, TrackId } from '@/bindings'
 import { contextKey, currentItem, songsContext, usePlayer } from '@/lib/player'
 
 /** The page of the library a playback context is started from. */
@@ -30,26 +30,32 @@ export function contextLink(context: PlaybackContext) {
 /** A song's album, or its visible library folder when it has no album. */
 export function trackLocationContext(track: Track, folders: readonly Folder[]): PlaybackContext {
   if (track.albumId !== null) return { kind: 'album', id: track.albumId }
+  const folder = folders.find(entry => folderContains(entry, track.path))
+  return folder ? { kind: 'folder', id: folder.id } : songsContext
+}
 
-  const windows = /^[a-z]:/i.test(track.path) || track.path.startsWith('\\\\')
+export function folderContains(folder: Folder, target: string) {
+  const windows = /^[a-z]:/i.test(target) || target.startsWith('\\\\')
   const normalize = (path: string) =>
     (windows ? path.replaceAll('\\', '/').toLowerCase() : path).replace(/\/+$/, '')
-  const path = normalize(track.path)
-  const folder = folders.find((entry) => !entry.hidden && path.startsWith(`${normalize(entry.path)}/`))
-  return folder ? { kind: 'folder', id: folder.id } : songsContext
+  const path = normalize(target)
+  const root = normalize(folder.path)
+  return !folder.hidden && (path === root || path.startsWith(`${root}/`))
 }
 
 /** A song waiting to be shown by the song table of the context it plays from, keyed by `contextKey`; the table
  * selects it, centres it and clears the request. */
-export const useLocateRequest = create<{ request: { key: string; trackId: TrackId } | null }>(() => ({
+type LocateTarget = { trackId: TrackId } | { downloadId: DownloadId }
+export const useLocateRequest = create<{ request: ({ key: string } & LocateTarget) | null }>(() => ({
   request: null,
 }))
 
 /** Opens a track table and asks it to select and centre the song. */
 export function useLocateTrack() {
   const navigate = useNavigate()
-  return (context: PlaybackContext, trackId: TrackId, options?: Pick<NavigateOptions, 'replace'>) => {
-    useLocateRequest.setState({ request: { key: contextKey(context), trackId } })
+  return (context: PlaybackContext, target: TrackId | { downloadId: DownloadId }, options?: Pick<NavigateOptions, 'replace'>) => {
+    const request = typeof target === 'number' ? { trackId: target } : target
+    useLocateRequest.setState({ request: { key: contextKey(context), ...request } })
     void navigate({ ...contextLink(context), ...options })
   }
 }

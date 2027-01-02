@@ -1,5 +1,7 @@
-import { toast } from 'sonner'
+import type { ReactNode } from 'react'
+import { type ExternalToast, toast } from 'sonner'
 import { create } from 'zustand'
+import { ToastAction } from '@/components/toast-action'
 import { type CommandCall, CommandError } from '@/lib/ipc'
 
 /** What the details dialog shows of a failure: the readable message, the backend call it came from, the error as it arrived and where the frontend threw it. */
@@ -28,21 +30,25 @@ function describe(error: unknown) {
   return { message: String(error), call: null, raw: error, stack: null }
 }
 
-/** Toasts `error`, after `context` when given; clicking the toast opens the details dialog with everything known about it. */
-export function reportError(error: unknown, context?: string) {
+/** Keep the report readable as plain text even when the toast includes artwork. */
+export function reportError(error: unknown, context?: string | { text: string; content: ReactNode }, options?: ExternalToast) {
   const described = describe(error)
+  const text = typeof context === 'object' ? context.text : context
   const report: ErrorReport = {
     ...described,
-    message: context === undefined ? described.message : `${context}: ${described.message}`,
+    message: text === undefined ? described.message : `${text}: ${described.message}`,
   }
-  toast.error(
-    // the button's overlay stretches over the whole toast, so a click anywhere on it opens the details
-    <button
-      type="button"
-      onClick={() => useErrorDetails.setState(report, true)}
-      className="text-left after:absolute after:inset-0 after:cursor-pointer"
-    >
-      {report.message}
-    </button>,
-  )
+  const message = typeof context === 'object' ? <>{context.content}: {described.message}</> : report.message
+  const id = toast.error(message, {
+    ...options,
+    action: (
+      <ToastAction
+        label="Details"
+        onOpen={() => {
+          useErrorDetails.setState(report, true)
+          if (options?.dismissible !== false) toast.dismiss(id)
+        }}
+      />
+    ),
+  })
 }

@@ -59,10 +59,13 @@ fn specta_builder() -> Builder<tauri::Wry> {
     .constant("PLAYBACK_FADE_MS", application::playback::FADE_MS)
     .constant("TRACK_NUMBER_MAX", SongTags::MAX_NUMBER)
     .constant("CHAPTER_EXTENSIONS", infrastructure::chapters::extensions())
+    .constant("AUDIO_EXTENSIONS", infrastructure::files::AUDIO_EXTENSIONS)
     .commands(collect_commands![
       commands::get_scenario,
       commands::list_folders,
       commands::get_folder,
+      commands::import_candidate,
+      commands::import_song,
       commands::add_folder,
       commands::remove_folder,
       commands::set_folder_hidden,
@@ -73,6 +76,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
       commands::list_artists,
       commands::list_genres,
       commands::get_artist_genres,
+      commands::get_artist_writers,
       commands::get_genre_tracks,
       commands::get_artist,
       commands::list_playlists,

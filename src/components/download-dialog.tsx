@@ -124,12 +124,17 @@ const playlistCardLayout = 'relative flex min-w-0 flex-col gap-2 rounded-md p-3'
 const playlistCardSubtitle = '-mt-2 text-sm text-muted-foreground'
 
 /** Triggers on library pages keep the download folder or playlist associated with their entry. */
-export function DownloadMoreButton({ origin, initialSearch }: { origin: Origin; initialSearch?: DownloadOpening }) {
+export function DownloadMoreButton({
+  origin,
+  initialSearch,
+  className,
+}: { origin: Origin; initialSearch?: DownloadOpening; className?: string }) {
   const openDownload = useOpenDownloadDialog()
   const id = useId()
   return (
     <Button
       variant="secondary"
+      className={className}
       id={id}
       aria-haspopup="dialog"
       onClick={() => openDownload(initialSearch, { id, origin })}
@@ -361,6 +366,10 @@ function DownloadForm({
     <DialogContent
       expandable
       className="h-[calc(100dvh-4rem)] w-[calc(100%-2rem)] max-w-[1200px] bg-background px-2 pb-2"
+      onPointerDownOutside={(event) => {
+        // Let the toast navigate before the dialog can pop its history entry.
+        if (event.target instanceof Element && event.target.closest('[data-locate-download]')) event.preventDefault()
+      }}
       onEscapeKeyDown={(event) => {
         event.preventDefault()
         if (showSources && sourceDraft !== null) {
@@ -1130,6 +1139,7 @@ function SongPanel({
   const { data: check } = useQuery(queries.downloadFolder(folder))
   const { start, starting } = useDownloadStart(
     mutations.startDownload(song.videoUrl, {
+      origin,
       resolveMissingArtists: source === 'youtubeMusic',
     }),
   )
@@ -1288,7 +1298,7 @@ function PreviewForm({
   const { title, artists, folder, playlistIds } = form
   const edit = (changes: Partial<DownloadRequest>) =>
     updateDraft((current) => ({ ...(current?.videoUrl === form.videoUrl ? current : form), ...changes }))
-  const { start, starting } = useDownloadStart(mutations.startDownload(form.videoUrl))
+  const { start, starting } = useDownloadStart(mutations.startDownload(form.videoUrl, { origin }))
   const { data: downloading = false } = useQuery({
     ...queries.downloads(),
     select: (downloads) =>
